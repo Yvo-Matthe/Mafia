@@ -1,0 +1,116 @@
+class_name Chief
+extends Node2D
+## A precinct's police chief. Works at the station by day, walks home along
+## the streets at nightfall and back to the office in the morning. Families
+## send a gangster to meet him to pay him off. He can also be shot, which
+## ends whatever deal he had and brings down the whole police force on the
+## shooter; a new chief takes the office a while later.
+##
+## Where he is follows from the city clock alone, so every player's game
+## works it out for itself and only his health travels over the network.
+
+const RADIUS := 11.0
+
+var main: Node
+var police: Node
+var precinct := 0
+var family := GameData.POLICE
+var hp := GameData.CHIEF_HP
+var radius := RADIUS
+## Station door, the street corner where he turns, and his front door.
+var route: Array[Vector2] = []
+var _flash := 0.0
+
+
+func setup(m: Node, p: Node, i: int, home: Vector2) -> void:
+	main = m
+	police = p
+	precinct = i
+	name = "Chief_%d" % i
+	z_index = 3
+	var door: Vector2 = police.precincts[i]["station"] + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0)
+	route = [door, Vector2(home.x, door.y), home]
+	position = door
+	add_to_group("chiefs")
+
+
+func is_alive() -> bool:
+	return hp > 0.0
+
+
+func _route_length() -> float:
+	return route[0].distance_to(route[1]) + route[1].distance_to(route[2])
+
+
+## Point `d` pixels along the way from the station to his home.
+func _along(d: float) -> Vector2:
+	var first := route[0].distance_to(route[1])
+	if d <= first:
+		return route[0].move_toward(route[1], d)
+	return route[1].move_toward(route[2], d - first)
+
+
+## Where the chief is at this hour, and what he's doing.
+func where(hours: float) -> Array:
+	var on := GameData.CHIEF_OFFICE_HOURS
+	var per_hour: float = main.seconds_per_hour()
+	var walk_hours := _route_length() / GameData.CHIEF_SPEED / per_hour
+	if hours >= on.x and hours < on.x + walk_hours:
+		var d := (hours - on.x) * per_hour * GameData.CHIEF_SPEED
+		return [_along(_route_length() - d), "walking to the station"]
+	if hours >= on.x and hours < on.y:
+		return [route[0], "at the station"]
+	if hours >= on.y and hours < on.y + walk_hours:
+		var d := (hours - on.y) * per_hour * GameData.CHIEF_SPEED
+		return [_along(d), "walking home"]
+	return [route[2], "at home"]
+
+
+func activity() -> String:
+	return where(main.clock_hours())[1]
+
+
+func take_damage(amount: float, from: Node2D) -> void:
+	if hp <= 0.0:
+		return
+	if from is Unit and is_instance_valid(from) and from.family != GameData.POLICE:
+		police.on_cop_attacked(from, precinct)
+		if from.heat < GameData.WANTED_HEAT:
+			from.add_heat(GameData.WANTED_HEAT - from.heat)
+	hp = maxf(hp - amount, 0.0)
+	_flash = 0.12
+	if hp <= 0.0:
+		if from is Unit and is_instance_valid(from):
+			from.add_heat(GameData.HEAT_PER_CHIEF_KILL)
+		police.on_chief_killed(precinct, from.family if from is Unit and is_instance_valid(from) else GameData.NEUTRAL)
+
+
+func _process(delta: float) -> void:
+	_flash = maxf(_flash - delta, 0.0)
+	if hp > 0.0:
+		position = where(main.clock_hours())[0]
+	visible = hp > 0.0
+	queue_redraw()
+
+
+func _draw() -> void:
+	var col := Color.WHITE if _flash > 0.0 else Color(0.16, 0.2, 0.42)
+	if main.selected_precinct == precinct:
+		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 24, Color(0.45, 1.0, 0.45), 2.0)
+	var payer: int = police.shown_payroll(precinct)
+	if payer >= 0:
+		# Only when one of ours is close enough to see whose envelope he takes.
+		draw_arc(Vector2.ZERO, radius + 4.0, 0.0, TAU, 24, GameData.FAMILY_COLORS[payer], 3.0)
+	draw_circle(Vector2(2, 3), radius, Color(0, 0, 0, 0.35))
+	draw_circle(Vector2.ZERO, radius, col.darkened(0.4))
+	draw_circle(Vector2.ZERO, radius - 2.0, col)
+	# White peaked cap with gold braid.
+	draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.4), Color(0.92, 0.92, 0.95))
+	draw_rect(Rect2(-radius * 0.9, -radius * 0.38, radius * 1.8, 2.0), Color(0.95, 0.8, 0.3))
+	var font := ThemeDB.fallback_font
+	draw_string(font, Vector2(-40, radius + 14.0), "Chief", HORIZONTAL_ALIGNMENT_CENTER, 80, 11, Color(0.85, 0.88, 1.0))
+	if hp < GameData.CHIEF_HP:
+		var w := radius * 2.4
+		var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))
+		draw_rect(bar, Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(bar.position, Vector2(w * hp / GameData.CHIEF_HP, 4.0)), Color(0.95, 0.4, 0.3))

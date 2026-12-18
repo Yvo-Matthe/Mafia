@@ -17,7 +17,7 @@ const NEUTRAL := -1
 ## Family index used by the police. They belong to no team.
 const POLICE := 4
 
-const START_MONEY := 600
+const START_MONEY := 900  # no starting turf, so a little more cash
 const INCOME_INTERVAL := 3.0  # seconds between payouts
 const HQ_INCOME := 25  # paid every interval while the HQ stands
 const POP_CAP := 30
@@ -30,24 +30,71 @@ const FAMILY_COLORS := [
 	Color(0.30, 0.80, 0.42), Color(0.95, 0.74, 0.20),
 ]
 
-const UNIT_ORDER := ["thug", "enforcer", "hitman"]
+const UNIT_ORDER := ["thug", "enforcer", "hitman", "lookout"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
 		"hp": 80.0, "damage": 8.0, "range": 40.0, "cooldown": 0.8,
-		"speed": 115.0, "radius": 10.0,
+		"speed": 115.0, "radius": 10.0, "spot": 150.0,
 	},
 	"enforcer": {
 		"name": "Enforcer", "letter": "E", "cost": 300, "build_time": 5.0,
 		"hp": 230.0, "damage": 14.0, "range": 45.0, "cooldown": 1.0,
-		"speed": 82.0, "radius": 13.0,
+		"speed": 82.0, "radius": 13.0, "spot": 130.0,
 	},
 	"hitman": {
 		"name": "Hitman", "letter": "H", "cost": 450, "build_time": 6.0,
 		"hp": 70.0, "damage": 32.0, "range": 170.0, "cooldown": 1.6,
-		"speed": 95.0, "radius": 9.0,
+		"speed": 95.0, "radius": 9.0, "spot": 260.0,
+	},
+	# A sharp-eyed runner: weak in a fight, but picks rival gangsters out of
+	# the crowd from far off and finds hidden headquarters.
+	"lookout": {
+		"name": "Lookout", "letter": "L", "cost": 100, "build_time": 2.5,
+		"hp": 45.0, "damage": 4.0, "range": 35.0, "cooldown": 1.0,
+		"speed": 135.0, "radius": 9.0, "spot": 420.0,
 	},
 }
+
+# --- Hidden families ------------------------------------------------------------
+# Rival gangsters dress like everyone else in the crowd. One of ours only
+# makes them out within its `spot` range (allies share what they see); until
+# then they look like any other passer-by. Firing a gun gives a gangster away
+# to anyone within EXPOSED_SIGHT for a few seconds. Every family's
+# headquarters stands somewhere random in the city and stays off the map
+# until one of our crew walks within HQ_REVEAL of it.
+const HQ_SPOT := 260.0  # how far an HQ's own guards make out gangsters
+const EXPOSE_TIME := 4.0
+const EXPOSED_SIGHT := 450.0
+const HQ_REVEAL := 380.0
+const HQ_MIN_DISTRICTS_APART := 3  # HQs are at least this many districts apart
+const CIVILIANS := 1000  # passers-by walking the streets (drawn locally)
+
+# --- Day and night ----------------------------------------------------------------
+# The city clock runs at the clock speed picked in the lobby, in game minutes
+# per real second: at 1 an hour takes a real minute and a day 24 minutes; at
+# 2 an hour takes 30 seconds; at 0.5 two minutes. Matches start in the
+# morning. At night everyone sees less far, and the streets empty out. Every
+# Sunday at midnight the newspaper sums up the week.
+const CLOCK_SPEEDS := [0.5, 1.0, 2.0]
+const DEFAULT_CLOCK_SPEED := 1
+const WEEKDAYS := ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const NEWSPAPER := "The City Gazette"
+const START_HOUR := 8.0
+const NIGHT_SIGHT := 0.65  # spot ranges are this much shorter at night
+const CHIEF_OFFICE_HOURS := Vector2(7.0, 19.0)  # leaves home, leaves the office
+const CHIEF_SPEED := 70.0
+const BRIBE_REACH := 110.0  # one of our crew must be this close to the chief
+const CHIEF_HP := 120.0
+const HEAT_PER_CHIEF_KILL := 4.0  # on top of being wanted for shooting at him
+const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office
+
+# --- Prison -----------------------------------------------------------------------
+# Arrested gangsters sit in the city prison, then walk home from its gate.
+# A gangster of ours standing at the gate can bail them all out early.
+const PRISON_CROSSING := Vector2i(8, 6)  # the street crossing it stands on
+const BAIL_COST := 250  # per gangster
+const PRISON_REACH := 140.0
 
 # --- Rackets -----------------------------------------------------------------
 # Crew standing at a business lean on it. A free business starts paying
@@ -162,7 +209,6 @@ const DISTRICTS := [
 	{"name": "Cannery Row", "wealth": 0.9, "bonus": 12, "mix": "industry"},
 	{"name": "Harlem Heights", "wealth": 0.9, "bonus": 10, "mix": "nightlife"},
 ]
-const HOME_DISTRICTS := [0, 47, 7, 40]  # HQ district per family: the four corners
 
 # --- Police --------------------------------------------------------------------
 # Every kill a gangster makes adds heat, and heat cools off over time. At
@@ -173,7 +219,7 @@ const HOME_DISTRICTS := [0, 47, 7, 40]  # HQ district per family: the four corne
 const COP_STATS := {
 	"name": "Cop", "letter": "P", "cost": 0, "build_time": 0.0,
 	"hp": 140.0, "damage": 10.0, "range": 60.0, "cooldown": 0.9,
-	"speed": 110.0, "radius": 11.0,
+	"speed": 110.0, "radius": 11.0, "spot": 0.0,
 }
 const COP_COLOR := Color(0.20, 0.30, 0.62)
 const HEAT_PER_KILL := 1.0
@@ -183,8 +229,15 @@ const WANTED_HEAT := 3.0  # kills (minus cool-off) before the police search for 
 const HUNT_HEAT := 5.0  # kills before they hunt it down wherever it goes
 const HUNTERS_WANTED := 2  # cops sent after a wanted gangster
 const HUNTERS_HUNTED := 4  # cops sent after a hunted one
-const PATROL_COPS := 12  # cops walking the beat, one per precinct
-const COP_MAX := 30
+const PATROLS := 12  # foot patrols walking the beat, one per precinct
+const COP_MAX_HUNTERS := 18  # cops on top of the patrols for manhunts
+# Police difficulty, picked in the lobby: how many cops walk each patrol
+# together, and how often the search for a wanted gangster is updated.
+const DIFFICULTIES := [
+	{"name": "Easy", "patrol": 1, "tip": 7.0},
+	{"name": "Medium", "patrol": 2, "tip": 5.0},
+	{"name": "Hard", "patrol": 4, "tip": 3.0},
+]
 const COP_SPAWN_TIME := 2.5  # seconds between new cops leaving the station
 const COP_SIGHT := 260.0  # how far a cop spots a wanted gangster
 const TIP_INTERVAL := 5.0  # how often the search area is updated

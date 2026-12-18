@@ -60,18 +60,48 @@ host leaves, the match ends. Online matches can't be paused.
 | Right-click | Move, attack the enemy under the cursor, or lean on the business under it |
 | Left-click a business | Show its details (owner, takings, takeover price) |
 | T | Take over the selected business |
-| Left-click a police station, then B | Bribe that precinct's chief |
+| Left-click a police station or chief, then B | Bribe that precinct's chief (one of your crew must be next to him) |
+| Left-click the prison, then B | Bail out your jailed crew (one of your crew must be at the gate) |
 | Tab | Territory screen: income per district |
 | A, then left-click | Attack-move (fight anything on the way) |
 | S | Stop |
 | F | Select your whole crew |
-| 1 / 2 / 3 | Recruit Thug / Enforcer / Hitman |
+| 1 / 2 / 3 / 4 | Recruit Thug / Enforcer / Hitman / Lookout |
 | Click your HQ, then right-click | Set the rally point |
 | Arrows, screen edge, middle-drag | Pan |
 | Mouse wheel | Zoom |
 | H or Space | Jump to your HQ |
 | P | Pause (single player only) |
 | R | After a match: play again (single player) or back to the menu (online) |
+
+**Hidden families.** Nobody sees the whole board. Every headquarters stands
+in a random district, at least three districts from the next, and stays off
+your map until one of your crew walks near it. The streets are full of
+ordinary people, and rival gangsters look just like them until one of your
+crew is close enough to make them out: Enforcers spot them at 130, Thugs at
+150, Hitmen at 260 and the cheap, fast Lookout at 420 (the faint ring around a
+selected gangster). Allies share what they see, and a gangster who fires a gun
+gives himself away to anyone within 450 for a few seconds. Rival turf shows as
+your crew last saw it, dimmed when it may be out of date. Computer families
+play by the same rules and send lookouts out to find you.
+
+**Day and night.** The city clock runs at the speed picked in the lobby: 0.5,
+1 or 2 game minutes per real second (at 1, an hour takes a minute and a day 24
+minutes). At night the streets empty out, which makes gangsters easier to pick
+out of the crowd, but everyone sees about a third less far. Every Sunday at
+midnight *The City Gazette* sums up the week: who took what, who runs most
+districts, the dead, the arrests and the rumours of bribes.
+
+**Police chiefs and the prison.** Each chief works at his station from 7:00
+to 19:00 and walks home through the streets in the evening. To bribe him, get
+one of your crew next to him, wherever he is. Whose payroll a chief is on only
+shows when one of your crew is close enough to watch him. A chief can be shot
+to end a rival's deal, but the shooter is wanted at once and the precinct
+waits 90 seconds for a new chief. Arrested gangsters sit in the city prison in
+the middle of the map and walk home from its gate; bail them out early for
+$250 a head with one of your crew at the gate. In the lobby, the police
+difficulty sets how many cops walk each foot patrol: 1 on Easy, 2 on Medium,
+4 on Hard.
 
 **Rackets.** Every block is lined with businesses, from barbers ($2) to
 casinos ($16+), and richer districts pay more. Send crew to a business
