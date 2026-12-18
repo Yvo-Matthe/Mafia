@@ -88,14 +88,14 @@ func _ready() -> void:
 	_queue = _label(col, 14)
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / lean on a business · A + click: attack-move · S: stop\nClick a business: details · T: take it over · Tab: territory · F: select all · 1/2/3: recruit · H: home\nP: pause · Arrows, screen edge or middle-drag: pan · Wheel: zoom"
+	help.text = "Left-drag: select · Right-click: move / attack / lean on a business\nA + click: attack-move · S: stop · F: select all · 1/2/3: recruit · H: home\nClick a business: details, T: take it over · Click a police station, B: bribe\nTab: territory · P: pause · Arrows, screen edge or middle-drag: pan · Wheel: zoom"
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
 	_minimap.main = main
 	_minimap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_minimap.offset_left = -312
-	_minimap.offset_top = -218
+	_minimap.offset_left = -372
+	_minimap.offset_top = -248
 	_minimap.offset_right = -12
 	_minimap.offset_bottom = -12
 	root.add_child(_minimap)
@@ -154,7 +154,7 @@ func _build_business_panel(root: Control) -> void:
 	_biz_info = _label(col, 14)
 	_biz_button = Button.new()
 	_biz_button.focus_mode = Control.FOCUS_NONE
-	_biz_button.pressed.connect(main.takeover_selected)
+	_biz_button.pressed.connect(_on_panel_button)
 	col.add_child(_biz_button)
 
 
@@ -241,7 +241,44 @@ func _refresh_territory() -> void:
 		total_ours, main.businesses.size(), main.businesses_held(p, true), main.districts_owned(p), main.districts.size()]
 
 
+func _on_panel_button() -> void:
+	if main.selected_precinct >= 0:
+		main.bribe_selected()
+	else:
+		main.takeover_selected()
+
+
+func _update_precinct_panel() -> void:
+	var i: int = main.selected_precinct
+	var pr: Dictionary = main.police.precincts[i]
+	var p: int = main.local_family
+	_biz_title.text = "%s police station" % pr["name"]
+	var lines := ["Run by %s" % pr["chief"]]
+	if pr["payroll"] == p:
+		lines.append("On our payroll for %d more seconds: his cops leave our crew alone here" % int(pr["time_left"]))
+	elif pr["payroll"] >= 0:
+		lines.append("On the %s payroll for %d more seconds" % [GameData.FAMILY_SHORT[pr["payroll"]], int(pr["time_left"])])
+	else:
+		lines.append("Nobody pays him off right now")
+	if pr["grudge"] == p:
+		lines.append("He holds a grudge: we shot his men, so he won't take our money for now")
+	lines.append("Paid off, his cops ignore our crew here, even wanted gangsters,")
+	lines.append("and kills here add no heat. Shooting a cop ends the deal.")
+	_biz_info.text = "\n".join(lines)
+	var cost: int = main.police.bribe_cost(i, p)
+	var err: String = main.police.bribe_error(i, p, main.money[p])
+	_biz_button.visible = true
+	_biz_button.disabled = err != ""
+	var verb := "Keep him paid" if pr["payroll"] == p else ("Buy him away" if pr["payroll"] >= 0 else "Bribe the chief")
+	_biz_button.text = "%s: $%d for %ds  [B]" % [verb, cost, GameData.BRIBE_TIME]
+	_biz_button.tooltip_text = err
+
+
 func _update_business_panel() -> void:
+	if main.selected_precinct >= 0:
+		_biz_panel.visible = true
+		_update_precinct_panel()
+		return
 	var b = main.selected_business
 	_biz_panel.visible = b != null
 	if b == null:
@@ -325,6 +362,11 @@ func _process(delta: float) -> void:
 	_districts.text = "Districts %d / %d" % [main.districts_owned(p), main.districts.size()]
 	_rackets.text = "Businesses %d (%d owned)" % [main.businesses_held(p), main.businesses_held(p, true)]
 	_army.text = "Crew %d / %d" % [units.size(), GameData.POP_CAP]
+	var wanted := units.filter(func(u): return u.is_wanted()).size()
+	if main.jailed(p) > 0:
+		_army.text += " · %d in jail" % main.jailed(p)
+	if wanted > 0:
+		_army.text += " · %d wanted" % wanted
 	for f in _rivals:
 		var tag := ""
 		if main.eliminated[f]:
@@ -354,6 +396,9 @@ func _process(delta: float) -> void:
 		for k in counts:
 			parts.append("%d %s%s" % [counts[k], k, "s" if counts[k] > 1 else ""])
 		_selection.text = "Selected: " + ", ".join(parts)
+		var wanted_sel: int = main.selected.filter(func(u): return u.is_wanted()).size()
+		if wanted_sel > 0:
+			_selection.text += "  ·  %d wanted by the police" % wanted_sel
 
 	_update_business_panel()
 	if _territory.visible:

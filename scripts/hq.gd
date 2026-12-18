@@ -47,7 +47,7 @@ func enqueue_error(t: String) -> String:
 		return "Headquarters destroyed"
 	if queue.size() >= GameData.QUEUE_MAX:
 		return "Recruitment queue full"
-	if main.get_units(family).size() + queue.size() >= GameData.POP_CAP:
+	if main.get_units(family).size() + queue.size() + main.jailed(family) >= GameData.POP_CAP:
 		return "Family is at full strength (%d)" % GameData.POP_CAP
 	if main.money[family] < GameData.UNIT_TYPES[t]["cost"]:
 		return "Not enough money"

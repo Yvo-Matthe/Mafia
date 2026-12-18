@@ -2,6 +2,7 @@ class_name Unit
 extends Node2D
 ## A family soldier. Walks where it's told, fights anything hostile nearby
 ## when idle or attack-moving, and takes districts just by standing in them.
+## Kills build up heat; a gangster with enough heat is wanted by the police.
 
 const AGGRO := 120.0  # extra sight beyond weapon range
 const LEASH := 320.0  # how far an auto-acquired chase may drag a unit
@@ -36,18 +37,24 @@ var shot_to: Vector2:
 	get:
 		return _shot_to
 var _net_pos := Vector2.ZERO
+## Police attention from recent kills; cools off over time.
+var heat := 0.0
+## Where the police last saw this gangster (its last kill, or a cop's sighting).
+var last_seen := Vector2.ZERO
+var leash := LEASH
 
 
 func setup(m: Node, f: int, t: String, pos: Vector2) -> void:
 	main = m
 	family = f
 	type_id = t
-	stats = GameData.UNIT_TYPES[t]
+	stats = GameData.stats_of(t)
 	hp = stats["hp"]
 	radius = stats["radius"]
 	position = pos
+	last_seen = pos
 	z_index = 2
-	add_to_group("units")
+	add_to_group("cops" if f == GameData.POLICE else "units")
 
 
 func is_alive() -> bool:
@@ -81,8 +88,28 @@ func command_stop() -> void:
 	attack_target = null
 
 
+func is_wanted() -> bool:
+	return heat >= GameData.WANTED_HEAT
+
+
+func is_hunted() -> bool:
+	return heat >= GameData.HUNT_HEAT
+
+
+func add_heat(amount: float) -> void:
+	var was_wanted := is_wanted()
+	var was_hunted := is_hunted()
+	heat = minf(heat + amount, 12.0)
+	last_seen = position
+	if is_wanted() != was_wanted or is_hunted() != was_hunted:
+		main.on_unit_heat_changed(self)
+
+
 func take_damage(amount: float, from: Node2D) -> void:
 	if hp <= 0.0:
+		return
+	if hp - amount <= 0.0 and from != null and is_instance_valid(from) and from.get("family") == GameData.POLICE and family != GameData.POLICE:
+		main.arrest(self)
 		return
 	hp -= amount
 	_flash = 0.12
@@ -118,7 +145,12 @@ func _die() -> void:
 
 
 ## Client side: take the host's latest state for this unit.
-func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2) -> void:
+func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new_heat := 0.0) -> void:
+	var was_wanted := is_wanted()
+	var was_hunted := is_hunted()
+	heat = new_heat
+	if is_wanted() != was_wanted or is_hunted() != was_hunted:
+		main.on_unit_heat_changed(self)
 	if _net_pos == Vector2.ZERO:
 		position = pos
 	_net_pos = pos
@@ -152,16 +184,14 @@ func _physics_process(delta: float) -> void:
 	_cooldown -= delta
 	_flash = maxf(_flash - delta, 0.0)
 	_shot_time = maxf(_shot_time - delta, 0.0)
+	heat = maxf(heat - GameData.HEAT_DECAY * delta, 0.0)
 
 	if attack_target != null and not _is_valid_target(attack_target):
 		attack_target = null
-	if attack_target != null and _auto_target and position.distance_to(_auto_anchor) > LEASH:
+	if attack_target != null and _auto_target and position.distance_to(_auto_anchor) > leash:
 		attack_target = null
 	if attack_target == null and (not has_move_order or attack_move):
-		# Idle crew only pick fights with gangsters; burning down an HQ takes
-		# an attack or attack-move order.
-		var reach: float = stats["range"] + AGGRO
-		var enemy = main.find_enemy_near(position, family, reach) if attack_move else main.find_enemy_unit_near(position, family, reach)
+		var enemy = _find_target(stats["range"] + AGGRO)
 		if enemy != null:
 			_acquire(enemy)
 
@@ -178,6 +208,8 @@ func _physics_process(delta: float) -> void:
 			_shot_time = SHOT_TIME
 			shots += 1
 			attack_target.take_damage(stats["damage"], self)
+			if attack_target is Unit and attack_target.hp <= 0.0:
+				_on_kill(attack_target)
 	elif has_move_order:
 		var to_goal := move_target - position
 		if to_goal.length() <= maxf(4.0, speed * delta):
@@ -187,13 +219,36 @@ func _physics_process(delta: float) -> void:
 		else:
 			step = to_goal.normalized() * speed * delta
 
+	_after_step()
 	position += step + main.separation(self) * delta
 	position = position.clamp(Vector2(radius, radius), GameData.WORLD_SIZE - Vector2(radius, radius))
 	queue_redraw()
 
 
+## Who this unit picks a fight with on its own. Idle crew only go for
+## gangsters; burning down an HQ takes an attack or attack-move order.
+func _find_target(reach: float):
+	if attack_move:
+		return main.find_enemy_near(position, family, reach)
+	return main.find_enemy_unit_near(position, family, reach)
+
+
+func _after_step() -> void:
+	pass
+
+
+func _on_kill(victim) -> void:
+	if family == GameData.POLICE or main.police.is_covered(self):
+		return  # the chief on our payroll looks the other way
+	add_heat(GameData.HEAT_PER_COP_KILL if victim.family == GameData.POLICE else GameData.HEAT_PER_KILL)
+
+
+func _body_color() -> Color:
+	return GameData.FAMILY_COLORS[family]
+
+
 func _draw() -> void:
-	var col: Color = GameData.FAMILY_COLORS[family]
+	var col: Color = _body_color()
 	if _flash > 0.0:
 		col = Color.WHITE
 	if selected:
@@ -212,6 +267,16 @@ func _draw() -> void:
 		var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))
 		draw_rect(bar, Color(0, 0, 0, 0.7))
 		draw_rect(Rect2(bar.position, Vector2(w * frac, 4.0)), Color(0.3, 0.9, 0.3).lerp(Color(0.95, 0.25, 0.2), 1.0 - frac))
+
+	if family != GameData.POLICE and heat >= 1.0:
+		# One pip per kill the police still remember; flashing lights once wanted.
+		var pips := int(heat)
+		for i in mini(pips, 6):
+			draw_circle(Vector2((i - (mini(pips, 6) - 1) / 2.0) * 6.0, -radius - 15.0), 2.2, Color(0.95, 0.3, 0.25) if is_wanted() else Color(0.9, 0.8, 0.4))
+		if is_wanted():
+			var blink := int(Time.get_ticks_msec() / 250) % 2 == 0
+			var ring := Color(0.95, 0.2, 0.2) if blink else Color(0.3, 0.5, 1.0)
+			draw_arc(Vector2.ZERO, radius + 8.0, 0.0, TAU, 24, ring, 3.0 if is_hunted() else 2.0)
 
 	if _shot_time > 0.0:
 		draw_line(Vector2.ZERO, _shot_to - position, Color(1.0, 0.9, 0.5, _shot_time / SHOT_TIME), 2.0)

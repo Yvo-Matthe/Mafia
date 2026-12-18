@@ -5,15 +5,17 @@ extends RefCounted
 # The city is a grid of blocks; every 2 x 2 blocks form one named district.
 const BLOCK := Vector2(380, 320)
 const STREET := 80.0
-const COLS := 8  # blocks across
-const ROWS := 6  # blocks down
+const COLS := 16  # blocks across
+const ROWS := 12  # blocks down
 const DISTRICT_SPAN := 2  # blocks per district side
-const DISTRICT_COLS := 4  # COLS / DISTRICT_SPAN
-const DISTRICT_ROWS := 3  # ROWS / DISTRICT_SPAN
+const DISTRICT_COLS := 8  # COLS / DISTRICT_SPAN
+const DISTRICT_ROWS := 6  # ROWS / DISTRICT_SPAN
 const WORLD_SIZE := Vector2(COLS * BLOCK.x + (COLS + 1) * STREET, ROWS * BLOCK.y + (ROWS + 1) * STREET)
 
 const MAX_FAMILIES := 4
 const NEUTRAL := -1
+## Family index used by the police. They belong to no team.
+const POLICE := 4
 
 const START_MONEY := 600
 const INCOME_INTERVAL := 3.0  # seconds between payouts
@@ -85,21 +87,127 @@ const BUSINESS_OWNERS := [
 	"Fat Joe's", "Lucky's", "Stella's", "Murph's", "Sid's", "Nico's", "Bella's", "Duke's",
 ]
 
-# Row-major, top-left to bottom-right. `wealth` scales every business's
-# takings; `bonus` is paid each interval to whoever runs the district;
-# `mix` is the kind of businesses it tends to have.
+# The kinds of businesses a district tends to have, by neighbourhood type.
+const MIXES := {
+	"italian": ["bakery", "restaurant", "diner", "bar", "grocer", "barber"],
+	"garment": ["laundry", "warehouse", "diner", "pawn", "grocer"],
+	"chinatown": ["restaurant", "laundry", "grocer", "bookie", "speakeasy"],
+	"docks": ["warehouse", "bar", "warehouse", "pawn", "speakeasy"],
+	"slum": ["bar", "pool", "pawn", "diner", "barber", "speakeasy"],
+	"casino": ["casino", "nightclub", "hotel", "bar", "bookie"],
+	"finance": ["hotel", "restaurant", "bookie", "diner", "barber"],
+	"industry": ["warehouse", "diner", "bar", "pawn", "grocer"],
+	"nightlife": ["nightclub", "bar", "speakeasy", "pool", "restaurant", "bookie"],
+	"homes": ["bakery", "barber", "grocer", "laundry", "diner", "restaurant"],
+	"uptown": ["hotel", "restaurant", "nightclub", "casino", "bookie"],
+}
+
+# Row-major, top-left to bottom-right: DISTRICT_COLS across, DISTRICT_ROWS
+# down. `wealth` scales every business's takings; `bonus` is paid each
+# interval to whoever runs the district; `mix` names an entry of MIXES.
+# The poorer neighbourhoods sit at the edges, the money in the middle.
 const DISTRICTS := [
-	{"name": "Little Italy", "wealth": 0.9, "bonus": 10, "mix": ["bakery", "restaurant", "diner", "bar", "grocer", "barber"]},
-	{"name": "Garment District", "wealth": 1.0, "bonus": 12, "mix": ["laundry", "warehouse", "diner", "pawn", "grocer"]},
-	{"name": "Chinatown", "wealth": 1.0, "bonus": 14, "mix": ["restaurant", "laundry", "grocer", "bookie", "speakeasy"]},
-	{"name": "The Docks", "wealth": 1.2, "bonus": 20, "mix": ["warehouse", "bar", "warehouse", "pawn", "speakeasy"]},
-	{"name": "Bowery", "wealth": 0.8, "bonus": 12, "mix": ["bar", "pool", "pawn", "diner", "barber", "speakeasy"]},
-	{"name": "Casino Row", "wealth": 1.5, "bonus": 25, "mix": ["casino", "nightclub", "hotel", "bar", "bookie"]},
-	{"name": "Financial District", "wealth": 1.4, "bonus": 22, "mix": ["hotel", "restaurant", "bookie", "diner", "barber"]},
-	{"name": "Meatpacking", "wealth": 0.9, "bonus": 12, "mix": ["warehouse", "diner", "bar", "nightclub", "grocer"]},
-	{"name": "Waterfront", "wealth": 1.1, "bonus": 18, "mix": ["warehouse", "bar", "speakeasy", "hotel", "pool"]},
-	{"name": "Old Town", "wealth": 1.0, "bonus": 14, "mix": ["bakery", "barber", "pawn", "restaurant", "pool"]},
-	{"name": "Midtown", "wealth": 1.1, "bonus": 12, "mix": ["hotel", "nightclub", "restaurant", "diner", "laundry"]},
-	{"name": "Harlem Heights", "wealth": 0.9, "bonus": 10, "mix": ["nightclub", "diner", "bar", "pool", "bakery", "speakeasy"]},
+	# Row 1 (north)
+	{"name": "Little Italy", "wealth": 0.9, "bonus": 10, "mix": "italian"},
+	{"name": "Garment District", "wealth": 1.0, "bonus": 12, "mix": "garment"},
+	{"name": "Chinatown", "wealth": 1.0, "bonus": 14, "mix": "chinatown"},
+	{"name": "North End", "wealth": 0.9, "bonus": 10, "mix": "homes"},
+	{"name": "Theater District", "wealth": 1.2, "bonus": 16, "mix": "nightlife"},
+	{"name": "Hell's Kitchen", "wealth": 0.9, "bonus": 12, "mix": "slum"},
+	{"name": "Fish Market", "wealth": 1.0, "bonus": 14, "mix": "docks"},
+	{"name": "The Docks", "wealth": 1.2, "bonus": 20, "mix": "docks"},
+	# Row 2
+	{"name": "Bowery", "wealth": 0.8, "bonus": 12, "mix": "slum"},
+	{"name": "Lower East Side", "wealth": 0.8, "bonus": 10, "mix": "homes"},
+	{"name": "Mulberry Bend", "wealth": 0.9, "bonus": 12, "mix": "italian"},
+	{"name": "Printing House Row", "wealth": 1.0, "bonus": 12, "mix": "garment"},
+	{"name": "Gaslight Square", "wealth": 1.2, "bonus": 16, "mix": "nightlife"},
+	{"name": "Union Square", "wealth": 1.1, "bonus": 14, "mix": "homes"},
+	{"name": "Canal Street", "wealth": 1.0, "bonus": 12, "mix": "chinatown"},
+	{"name": "Meatpacking", "wealth": 0.9, "bonus": 12, "mix": "industry"},
+	# Row 3
+	{"name": "Five Points", "wealth": 0.8, "bonus": 12, "mix": "slum"},
+	{"name": "Old Town", "wealth": 1.0, "bonus": 14, "mix": "italian"},
+	{"name": "Midtown", "wealth": 1.2, "bonus": 16, "mix": "uptown"},
+	{"name": "Casino Row", "wealth": 1.5, "bonus": 25, "mix": "casino"},
+	{"name": "Financial District", "wealth": 1.4, "bonus": 22, "mix": "finance"},
+	{"name": "City Hall", "wealth": 1.3, "bonus": 20, "mix": "finance"},
+	{"name": "Rail Yards", "wealth": 0.9, "bonus": 12, "mix": "industry"},
+	{"name": "Tenderloin", "wealth": 0.9, "bonus": 14, "mix": "nightlife"},
+	# Row 4
+	{"name": "Kerry Patch", "wealth": 0.8, "bonus": 10, "mix": "homes"},
+	{"name": "Market Street", "wealth": 1.0, "bonus": 14, "mix": "garment"},
+	{"name": "Uptown", "wealth": 1.3, "bonus": 20, "mix": "uptown"},
+	{"name": "The Strip", "wealth": 1.5, "bonus": 25, "mix": "casino"},
+	{"name": "Park Avenue", "wealth": 1.4, "bonus": 22, "mix": "uptown"},
+	{"name": "Jazz Alley", "wealth": 1.1, "bonus": 16, "mix": "nightlife"},
+	{"name": "Gasworks", "wealth": 0.8, "bonus": 10, "mix": "industry"},
+	{"name": "Coney Strip", "wealth": 1.1, "bonus": 16, "mix": "nightlife"},
+	# Row 5
+	{"name": "Brickyards", "wealth": 0.8, "bonus": 10, "mix": "industry"},
+	{"name": "Ironworks", "wealth": 0.9, "bonus": 12, "mix": "industry"},
+	{"name": "Greek Town", "wealth": 1.0, "bonus": 12, "mix": "italian"},
+	{"name": "Riverside", "wealth": 1.2, "bonus": 16, "mix": "homes"},
+	{"name": "Bayview", "wealth": 1.1, "bonus": 14, "mix": "uptown"},
+	{"name": "Southside", "wealth": 0.9, "bonus": 12, "mix": "slum"},
+	{"name": "Polish Hill", "wealth": 0.9, "bonus": 10, "mix": "homes"},
+	{"name": "Stockyards", "wealth": 0.9, "bonus": 12, "mix": "industry"},
+	# Row 6 (south)
+	{"name": "Waterfront", "wealth": 1.1, "bonus": 18, "mix": "docks"},
+	{"name": "Shipyards", "wealth": 1.0, "bonus": 14, "mix": "docks"},
+	{"name": "Back of the Yards", "wealth": 0.8, "bonus": 10, "mix": "slum"},
+	{"name": "Little Dublin", "wealth": 0.9, "bonus": 12, "mix": "homes"},
+	{"name": "Boardwalk", "wealth": 1.2, "bonus": 18, "mix": "casino"},
+	{"name": "Red Hook", "wealth": 1.0, "bonus": 14, "mix": "docks"},
+	{"name": "Cannery Row", "wealth": 0.9, "bonus": 12, "mix": "industry"},
+	{"name": "Harlem Heights", "wealth": 0.9, "bonus": 10, "mix": "nightlife"},
 ]
-const HOME_DISTRICTS := [0, 11, 3, 8]  # HQ district per family: opposite corners first
+const HOME_DISTRICTS := [0, 47, 7, 40]  # HQ district per family: the four corners
+
+# --- Police --------------------------------------------------------------------
+# Every kill a gangster makes adds heat, and heat cools off over time. At
+# WANTED_HEAT the police search the spot where it was last seen; at HUNT_HEAT
+# they always know where it is and send more cops. Cops only shoot wanted
+# gangsters (and anyone who shoots a cop), and a gangster they bring down is
+# arrested instead of killed: it sits in jail, then walks back to its HQ.
+const COP_STATS := {
+	"name": "Cop", "letter": "P", "cost": 0, "build_time": 0.0,
+	"hp": 140.0, "damage": 10.0, "range": 60.0, "cooldown": 0.9,
+	"speed": 110.0, "radius": 11.0,
+}
+const COP_COLOR := Color(0.20, 0.30, 0.62)
+const HEAT_PER_KILL := 1.0
+const HEAT_PER_COP_KILL := 2.0
+const HEAT_DECAY := 1.0 / 90.0  # heat lost per second: one kill cools off in 90 s
+const WANTED_HEAT := 3.0  # kills (minus cool-off) before the police search for a gangster
+const HUNT_HEAT := 5.0  # kills before they hunt it down wherever it goes
+const HUNTERS_WANTED := 2  # cops sent after a wanted gangster
+const HUNTERS_HUNTED := 4  # cops sent after a hunted one
+const PATROL_COPS := 12  # cops walking the beat, one per precinct
+const COP_MAX := 30
+const COP_SPAWN_TIME := 2.5  # seconds between new cops leaving the station
+const COP_SIGHT := 260.0  # how far a cop spots a wanted gangster
+const TIP_INTERVAL := 5.0  # how often the search area is updated
+const SEARCH_SPREAD := 180.0  # how far around the search spot cops look
+const JAIL_TIME := 60.0  # seconds an arrested gangster spends locked up
+
+# Every 2 x 2 districts form a precinct with its own station and chief. Pay
+# the chief and his cops leave your gangsters alone there, even wanted ones,
+# and kills there add no heat, until the time runs out or you shoot a cop.
+# A chief already on a rival's payroll can be bought away for more.
+const PRECINCT_SPAN := 2  # districts per precinct side
+const PRECINCT_COLS := 4  # DISTRICT_COLS / PRECINCT_SPAN
+const PRECINCT_ROWS := 3  # DISTRICT_ROWS / PRECINCT_SPAN
+const BRIBE_COST := 600
+const OUTBID_FACTOR := 2  # buying a rival's chief costs this many times more
+const BRIBE_TIME := 180.0  # seconds the chief stays bought
+const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this long
+const CHIEFS := [
+	"Chief O'Malley", "Captain Brennan", "Chief Kowalski", "Captain Doyle",
+	"Chief Harrigan", "Captain Rourke", "Chief Lindqvist", "Captain Mahoney",
+	"Chief Sullivan", "Captain Novak", "Chief Fitzgerald", "Captain Keane",
+]
+
+
+static func stats_of(type_id: String) -> Dictionary:
+	return COP_STATS if type_id == "cop" else UNIT_TYPES[type_id]

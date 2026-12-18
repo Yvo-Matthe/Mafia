@@ -2,11 +2,13 @@
 
 A top-down real-time strategy game for PC. Up to four crime families (the
 Corrados, Morettis, Bellinis and Vitales) fight over a big, scrolling city of
-48 blocks and about 200 businesses, grouped into twelve districts. Any family
+192 blocks and about 800 businesses, grouped into 48 districts and twelve
+police precincts. Any family
 can be run by a person, online, or by the computer, and families can team up.
 Lean on bakeries, bars and casinos until they pay you protection, buy out the
-best of them, run whole districts, recruit more muscle, and either rule the
-whole city or burn the rival headquarters down.
+best of them, run whole districts, recruit more muscle, keep the police off
+your back (or on your payroll), and either rule the whole city or burn the
+rival headquarters down.
 
 This is a playable vertical slice built with **Godot 4.3** (GDScript, no paid
 engine or assets; everything is drawn in code).
@@ -58,6 +60,7 @@ host leaves, the match ends. Online matches can't be paused.
 | Right-click | Move, attack the enemy under the cursor, or lean on the business under it |
 | Left-click a business | Show its details (owner, takings, takeover price) |
 | T | Take over the selected business |
+| Left-click a police station, then B | Bribe that precinct's chief |
 | Tab | Territory screen: income per district |
 | A, then left-click | Attack-move (fight anything on the way) |
 | S | Stop |
@@ -101,9 +104,27 @@ Headquarters have 2500 HP and a small gun that shoots units close by. Idle
 crew only fight other gangsters; to hit a headquarters, order an attack on it
 or attack-move past it.
 
+**Police.** Every precinct (2 x 2 districts) has a station in the middle and
+cops on the beat. Each kill gives the gangster who made it heat (a cop kill
+counts double), shown as pips over its head; heat cools off by one kill every
+90 seconds. At **3** the gangster is **wanted** (flashing red and blue ring):
+two cops go to search the spot where it was last seen. At **5** it is
+**hunted**: four cops track it wherever it goes. Cops only shoot wanted
+gangsters and anyone who shoots a cop (which makes you wanted at once). A
+gangster the cops bring down is **arrested**, not killed: it sits in jail for
+60 seconds (still counting toward your crew cap) and then walks out of your
+HQ again.
+
+**Bribes.** Click a police station and press **B** to put its chief on your
+payroll for 3 minutes ($600). While he's paid, his cops leave your gangsters
+alone in that precinct, even wanted ones, and kills there add no heat. A
+chief on a rival's payroll can be bought away for double. Shooting one of his
+cops ends the deal, and he won't take your money again for 90 seconds.
+Computer families pay off the chief when one of their gangsters is hunted.
+
 **Winning.** A family whose headquarters burns is out: its crew scatters and
 its businesses go free. A team wins when every rival team is out, or when
-its families run all 12 districts between them. If you are knocked out while
+its families run all 48 districts between them. If you are knocked out while
 allies fight on, you can keep watching.
 
 **Computer families.** You are always the Corrados. Each computer family recruits continuously, defends its HQ, sends
@@ -124,7 +145,9 @@ scripts/game_data.gd   All balance numbers, unit stats, city layout, business ty
 scripts/main.gd        City building, input, orders, income, victory and network sync
 scripts/district.gd    One district of 2 x 2 blocks: lots, apartment houses, who runs it
 scripts/business.gd    One business: extortion meter, protection, takeover, drawing
-scripts/unit.gd        Movement, targeting and combat for one soldier
+scripts/unit.gd        Movement, targeting, combat and heat for one soldier
+scripts/cop.gd         A cop: only goes after wanted gangsters, arrests instead of killing
+scripts/police.gd      Precincts, stations, bribes and the manhunt for wanted gangsters
 scripts/hq.gd          Recruitment queue, rally point, HQ defense
 scripts/rival_ai.gd    Computer-run family
 scripts/hud.gd         Top bar, recruit panel, business panel, territory screen, end screen
@@ -147,6 +170,9 @@ the result:
 godot --headless --fixed-fps 60 --path . -- --autoplay
 # AUTOPLAY RESULT: winner=The Moretti Family after 432s (...) districts: ..., Moretti 9 (146 businesses, 146 owned, $1297/interval)
 ```
+
+Add `--wanted-test` to make every gangster hunted two minutes in, which
+exercises the police and arrests (`AUTOPLAY: police arrested ...`).
 
 `--slots=you,ai,ai,ai` sets the seats (`ai`, `open` or `closed` after the
 first) and `--teams=0,0,1,1` the teams, for single player or hosting.
