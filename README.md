@@ -117,7 +117,7 @@ takings. Takeovers are the main way to turn cash into income.
 
 **Districts.** Hold more than half the businesses in a district and you run
 it: it shows your colour and pays a district bonus ($10 to $25) every payout.
-Each family starts running its home district. The **Territory** screen (Tab)
+Families start with no turf, just their HQ and $900. The **Territory** screen (Tab)
 lists every district with who runs it, your protected and owned businesses,
 rival holdings and what it earns you, plus a breakdown of your income.
 Everything pays every 3 seconds on top of your HQ's base income.
