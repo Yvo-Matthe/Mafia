@@ -14,6 +14,12 @@ var slots: Array = []
 var mode := Mode.SINGLE
 var local_family := 0
 var autoplay := false
+## Picked by the host for each match; decides where every headquarters stands.
+var match_seed := 0
+## Police difficulty, an index into GameData.DIFFICULTIES.
+var difficulty := 1
+## Index into GameData.CLOCK_SPEEDS.
+var clock_speed := GameData.DEFAULT_CLOCK_SPEED
 ## Shown on the menu after a match ends or a connection drops.
 var status_message := ""
 ## Set once every other player's match scene has finished loading.

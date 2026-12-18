@@ -22,6 +22,8 @@ var blocks: Array[Rect2] = []
 var businesses: Array = []
 ## The family that runs the district, or NEUTRAL.
 var controller := GameData.NEUTRAL
+## Who runs it as far as this screen's family knows (see Business.shown_owner).
+var shown_controller := GameData.NEUTRAL
 
 var _houses: Array = []  # {rect, color}
 
@@ -131,10 +133,32 @@ func recompute() -> void:
 		controller_changed.emit(self, previous)
 
 
+## Works out who runs the district by what this screen has seen.
+func recompute_view() -> void:
+	var counts := [0, 0, 0, 0]
+	for b in businesses:
+		var f: int = b.shown_owner()
+		if f >= 0:
+			counts[f] += 1
+	var best := GameData.NEUTRAL
+	for f in counts.size():
+		if counts[f] > businesses.size() * GameData.DISTRICT_MAJORITY:
+			best = f
+	if best != shown_controller:
+		shown_controller = best
+		queue_redraw()
+
+
+## Businesses family f holds as far as this screen knows.
+func shown_held_by(f: int) -> int:
+	return businesses.filter(func(b): return b.shown_owner() == f).size()
+
+
 func _draw() -> void:
+	var who := shown_controller
 	var tint := Color(0.2, 0.2, 0.21)
-	if controller != GameData.NEUTRAL:
-		tint = tint.lerp(GameData.FAMILY_COLORS[controller], 0.22)
+	if who != GameData.NEUTRAL:
+		tint = tint.lerp(GameData.FAMILY_COLORS[who], 0.22)
 	for b in blocks:
 		draw_rect(b, tint)  # sidewalk
 		draw_rect(b.grow(-SIDEWALK + 2.0), tint.darkened(0.2))
@@ -144,14 +168,14 @@ func _draw() -> void:
 		draw_rect(r.grow(-5.0), h["color"].lightened(0.05))
 		# rooftop details
 		draw_rect(Rect2(r.position + Vector2(8, 8), Vector2(10, 8)), h["color"].darkened(0.3))
-	if controller != GameData.NEUTRAL:
-		draw_rect(rect.grow(GameData.STREET / 2.0 - 6.0), GameData.FAMILY_COLORS[controller], false, 3.0)
+	if who != GameData.NEUTRAL:
+		draw_rect(rect.grow(GameData.STREET / 2.0 - 6.0), GameData.FAMILY_COLORS[who], false, 3.0)
 
 	var font := ThemeDB.fallback_font
 	var title_pos := Vector2(rect.position.x, rect.position.y - GameData.STREET / 2.0 + 9.0)
 	var title := district_name.to_upper()
-	if controller != GameData.NEUTRAL:
-		title += "  ·  %s turf" % GameData.FAMILY_SHORT[controller]
+	if who != GameData.NEUTRAL:
+		title += "  ·  %s turf" % GameData.FAMILY_SHORT[who]
 	draw_string(font, title_pos + Vector2(2, 2), title, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 22, Color(0, 0, 0, 0.7))
-	var col: Color = Color(0.95, 0.92, 0.85) if controller == GameData.NEUTRAL else GameData.FAMILY_COLORS[controller].lightened(0.45)
+	var col: Color = Color(0.95, 0.92, 0.85) if who == GameData.NEUTRAL else GameData.FAMILY_COLORS[who].lightened(0.45)
 	draw_string(font, title_pos, title, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 22, col)
