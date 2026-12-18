@@ -18,6 +18,8 @@ var autoplay := false
 var status_message := ""
 ## Set once every other player's match scene has finished loading.
 var loaded_peers := {}
+## A saved match (see SaveGame) for the next match scene to restore, or empty.
+var pending_load := {}
 
 
 func _ready() -> void:

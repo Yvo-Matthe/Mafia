@@ -71,6 +71,8 @@ host leaves, the match ends. Online matches can't be paused.
 | Mouse wheel | Zoom |
 | H or Space | Jump to your HQ |
 | P | Pause (single player only) |
+| F5 / F9 | Quick save / quick load |
+| F10 | Save / load screen: a quick save and three slots |
 | R | After a match: play again (single player) or back to the menu (online) |
 
 **Rackets.** Every block is lined with businesses, from barbers ($2) to
@@ -133,6 +135,24 @@ crews of 1 to 2 to shake down the most valuable businesses near them
 the rackets it runs, and after six minutes launches an all-out assault on the
 nearest enemy HQ once it has 22 men.
 
+## Saving and loading
+
+Press **F10** (or the **Save / Load** button at the top right) to save the
+match into one of three slots or the quick save slot, or to load one. **F5**
+quick saves and **F9** loads the quick save at any time. From the title screen,
+**Load a saved game** lists the same slots. A loaded match starts paused, with
+the camera where you left it; press **P** to carry on.
+
+A save keeps everything: money, every business and its extortion meter,
+district control, headquarters damage and recruit queues, every gangster and
+cop with its orders and heat, who is in jail and which police chiefs are on
+whose payroll. Saves are small JSON files in the game's user folder
+(`%APPDATA%\Godot\app_userdata\Mafia City of Families\saves` on Windows,
+`~/.local/share/godot/app_userdata/Mafia City of Families/saves` on Linux).
+
+In an online match only the host can save. Loading a saved online match plays
+it on this computer, with the computer running the other players' families.
+
 ## Project layout
 
 ```
@@ -150,6 +170,7 @@ scripts/cop.gd         A cop: only goes after wanted gangsters, arrests instead 
 scripts/police.gd      Precincts, stations, bribes and the manhunt for wanted gangsters
 scripts/hq.gd          Recruitment queue, rally point, HQ defense
 scripts/rival_ai.gd    Computer-run family
+scripts/save_game.gd   Save slots on disk and starting a saved match
 scripts/hud.gd         Top bar, recruit panel, business panel, territory screen, end screen
 scripts/minimap.gd     Clickable city overview
 scripts/overlay.gd     Selection box and order markers
@@ -173,6 +194,11 @@ godot --headless --fixed-fps 60 --path . -- --autoplay
 
 Add `--wanted-test` to make every gangster hunted two minutes in, which
 exercises the police and arrests (`AUTOPLAY: police arrested ...`).
+
+Add `--save-test` to quick save 90 seconds in (or 90 seconds after loading)
+and quit; `--load=quick` (or `1`, `2`, `3`) starts from a save, so the two
+together check that a save comes back exactly (`AUTOPLAY: saved ...` and
+`AUTOPLAY: loaded save ...` print the same numbers).
 
 `--slots=you,ai,ai,ai` sets the seats (`ai`, `open` or `closed` after the
 first) and `--teams=0,0,1,1` the teams, for single player or hosting.
