@@ -1,0 +1,60 @@
+class_name Cop
+extends Unit
+## A beat cop. Walks the streets of its precinct and only goes after wanted
+## gangsters (and anyone who shoots a cop). Gangsters it brings down are
+## arrested rather than killed. The Police node tells it where to search.
+
+## The wanted gangster this cop has been sent after, or null on patrol.
+var quarry = null
+## The precinct whose streets it patrols.
+var home := 0
+
+
+func setup(m: Node, _f: int, _t: String, pos: Vector2) -> void:
+	super.setup(m, GameData.POLICE, "cop", pos)
+	leash = 900.0  # cops keep chasing
+
+
+func take_damage(amount: float, from: Node2D) -> void:
+	if from is Unit and from.family != GameData.POLICE and is_instance_valid(from):
+		# Shooting a cop makes you wanted at once, and no chief covers it.
+		main.police.on_cop_attacked(from)
+		if from.heat < GameData.WANTED_HEAT:
+			from.add_heat(GameData.WANTED_HEAT - from.heat)
+	super.take_damage(amount, from)
+
+
+func _is_valid_target(t) -> bool:
+	return t != null and is_instance_valid(t) and t is Unit and t.hp > 0.0 \
+		and t.family != GameData.POLICE and t.is_wanted() and not main.police.is_covered(t)
+
+
+func _find_target(reach: float):
+	var best = null
+	var best_d := maxf(reach, GameData.COP_SIGHT)
+	if _is_valid_target(quarry) and position.distance_to(quarry.position) < best_d:
+		return quarry
+	for u in main.get_units():
+		if not _is_valid_target(u):
+			continue
+		var dist: float = position.distance_to(u.position)
+		if dist < best_d:
+			best_d = dist
+			best = u
+	return best
+
+
+func _after_step() -> void:
+	if is_instance_valid(attack_target) and attack_target is Unit:
+		attack_target.last_seen = attack_target.position
+
+
+func _body_color() -> Color:
+	return GameData.COP_COLOR
+
+
+func _draw() -> void:
+	super._draw()
+	# Peaked cap and a little gold badge.
+	draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.35), Color(0.06, 0.08, 0.16))
+	draw_circle(Vector2(0, -radius * 0.58), 2.2, Color(0.95, 0.8, 0.3))

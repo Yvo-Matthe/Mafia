@@ -39,6 +39,7 @@ func _physics_process(delta: float) -> void:
 	_recruit(hq)
 	_defend(hq)
 	_expand(hq)
+	_pay_off_police()
 	_buy_out()
 
 
@@ -135,6 +136,16 @@ func _score(b, origin: Vector2) -> float:
 func _is_holding(u) -> bool:
 	var b = main.business_at(u.position)
 	return b != null and _wants(b)
+
+
+## When the cops hunt one of ours down, pay the chief where it stands.
+func _pay_off_police() -> void:
+	for u in main.get_units(family):
+		if u.is_hunted() and not main.police.is_covered(u):
+			var i: int = main.police.precinct_at(u.position)
+			if main.police.bribe_error(i, family, main.money[family] - CASH_RESERVE) == "":
+				main._do_bribe(family, i)
+			return
 
 
 ## Spare cash goes into taking over the best racket we already run.

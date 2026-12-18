@@ -11,14 +11,18 @@ extends Node2D
 ## families on the same team are allies. Online, the host runs the whole
 ## simulation (computer families included); joined players' games only draw
 ## the snapshots the host streams to them and send their orders back.
+##
+## The police keep order on top of that: gangsters who kill too much are
+## wanted, hunted and arrested, unless the precinct's chief is on the take.
 
 const DRAG_THRESHOLD := 6.0
 const CAMERA_SPEED := 900.0
 const EDGE_MARGIN := 10.0
-const ZOOM_MIN := 0.3
+const ZOOM_MIN := 0.16
 const ZOOM_MAX := 1.6
-const AUTOPLAY_TIME_LIMIT := 1800.0
+const AUTOPLAY_TIME_LIMIT := 3600.0
 const SNAPSHOT_INTERVAL := 1.0 / 20.0
+const STATE_EVERY := 4  # city state goes with every 4th unit snapshot
 
 var world: Node2D
 var camera: Camera2D
@@ -28,6 +32,17 @@ var districts: Array = []
 var businesses: Array = []
 ## The business shown in the info panel (clicked by the local player).
 var selected_business = null
+## The precinct whose station the local player clicked, or -1.
+var selected_precinct := -1
+var police: Police
+## Arrested gangsters: {family, type, time} with time left in jail.
+var jail: Array = []
+## Per family: how many of its gangsters sit in jail (streamed to clients).
+var jail_counts := [0, 0, 0, 0]
+var arrests := 0
+var bribes := 0
+var _snapshots_sent := 0
+var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
 ## Per family; null for an empty seat.
 var hqs: Array = []
 var money: Array = []
@@ -87,6 +102,9 @@ func _ready() -> void:
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
 	_build_city()
+	police = Police.new()
+	police.setup(self)
+	world.add_child(police)
 	_spawn_families()
 	_city_ready = true
 
@@ -135,6 +153,8 @@ func active_families() -> Array:
 
 
 func is_enemy(a: int, b: int) -> bool:
+	if a == GameData.POLICE or b == GameData.POLICE:
+		return a != b and a >= 0 and b >= 0
 	return a != b and a >= 0 and b >= 0 and teams[a] != teams[b]
 
 
@@ -154,7 +174,7 @@ func _build_city() -> void:
 			d.controller_changed.connect(_on_district_controller_changed)
 			world.add_child(d)
 			districts.append(d)
-			for b in d.generate(rng, businesses.size(), GameData.DISTRICTS[i]["mix"]):
+			for b in d.generate(rng, businesses.size(), GameData.MIXES[GameData.DISTRICTS[i]["mix"]]):
 				b.owner_changed.connect(_on_business_owner_changed)
 				world.add_child(b)
 				businesses.append(b)
@@ -245,7 +265,7 @@ func find_enemy_near(pos: Vector2, family: int, radius: float):
 ## Push-apart vector so crowds don't stack on one pixel.
 func separation(unit) -> Vector2:
 	var push := Vector2.ZERO
-	for other in get_tree().get_nodes_in_group("units"):
+	for other in get_tree().get_nodes_in_group("units") + get_tree().get_nodes_in_group("cops"):
 		if other == unit:
 			continue
 		var offset: Vector2 = unit.position - other.position
@@ -302,7 +322,7 @@ func spawn_unit(family: int, type_id: String, pos: Vector2, id := -1):
 	if id < 0:
 		id = _next_unit_id
 		_next_unit_id = _next_unit_id % 65535 + 1  # ids travel as 16 bits
-	var u := Unit.new()
+	var u: Unit = Cop.new() if family == GameData.POLICE else Unit.new()
 	u.setup(self, family, type_id, pos)
 	u.net_id = id
 	_units_by_id[id] = u
@@ -337,6 +357,72 @@ func _formation(center: Vector2, n: int) -> Array:
 func on_unit_died(u) -> void:
 	selected.erase(u)
 	_units_by_id.erase(u.net_id)
+
+
+## Gangsters of this family sitting in jail; they still count toward the cap.
+func jailed(family: int) -> int:
+	return jail_counts[family]
+
+
+## Host side: a cop brought this gangster down. It does its time, then
+## walks out of its family's headquarters again.
+func arrest(u) -> void:
+	if u.hp <= 0.0:
+		return
+	arrests += 1
+	jail.append({"family": u.family, "type": u.type_id, "time": GameData.JAIL_TIME})
+	jail_counts[u.family] += 1
+	if autoplay:
+		print("AUTOPLAY: police arrested a %s %s at %.0fs (heat %.1f)" % [GameData.FAMILY_SHORT[u.family], u.stats["name"], match_time, u.heat])
+	elif u.family == local_family:
+		hud.notify("The cops arrested our %s. Out in %d seconds." % [u.stats["name"], GameData.JAIL_TIME])
+	u.net_remove()
+
+
+func _update_jail(delta: float) -> void:
+	for j in jail:
+		j["time"] -= delta
+		if j["time"] <= 0.0:
+			var f: int = j["family"]
+			jail_counts[f] -= 1
+			var hq = hqs[f]
+			if hq != null and hq.hp > 0.0 and not eliminated[f]:
+				var u = spawn_unit(f, j["type"], hq.position + (hq.rally_point - hq.position).normalized() * (hq.radius + 14.0))
+				u.command_move(hq.rally_point)
+				if f == local_family and not autoplay:
+					hud.notify("Our %s is out of jail" % u.stats["name"])
+	jail = jail.filter(func(j): return j["time"] > 0.0)
+
+
+func on_unit_heat_changed(u) -> void:
+	if autoplay:
+		if is_authority and u.is_wanted():
+			print("AUTOPLAY: %s %s is %s at %.0fs" % [GameData.FAMILY_SHORT[u.family], u.stats["name"], "hunted" if u.is_hunted() else "wanted", match_time])
+		return
+	if u.family != local_family or not _city_ready:
+		return
+	if u.is_hunted():
+		hud.notify("Too many bodies: the cops are hunting our %s down!" % u.stats["name"])
+	elif u.is_wanted():
+		hud.notify("Our %s is wanted. The cops are searching where it was seen." % u.stats["name"])
+
+
+func on_payroll_changed(i: int, previous: int) -> void:
+	var p: Dictionary = police.precincts[i]
+	var now: int = p["payroll"]
+	if autoplay:
+		if is_authority and now >= 0:
+			print("AUTOPLAY: %s bribed %s at %.0fs" % [GameData.FAMILY_SHORT[now], p["name"], match_time])
+		return
+	if not _city_ready:
+		return
+	if now == local_family:
+		hud.notify("%s of the %s is on our payroll" % [p["chief"], p["name"]])
+	elif previous == local_family:
+		if now == GameData.NEUTRAL:
+			hud.notify("%s of the %s is no longer on our payroll" % [p["chief"], p["name"]])
+		else:
+			hud.notify("The %ss bought %s away from us" % [GameData.FAMILY_SHORT[now], p["chief"]])
 
 
 func _on_business_owner_changed(b, previous: int) -> void:
@@ -391,6 +477,12 @@ func _physics_process(delta: float) -> void:
 			money[f] += income_of(f)
 
 	_update_extortion(delta)
+	_update_jail(delta)
+	if autoplay and _wanted_test and match_time >= 120.0:
+		# Test switch: put every gangster on the run once to exercise the police.
+		_wanted_test = false
+		for u in get_units():
+			u.add_heat(GameData.HUNT_HEAT)
 
 	_check_victory()
 	if online and not game_over:
@@ -447,6 +539,11 @@ func _eliminate(f: int) -> void:
 	for b in businesses:
 		if b.owner_family == f or b.control_family == f:
 			b.set_owner_family(GameData.NEUTRAL)
+	jail = jail.filter(func(j): return j["family"] != f)
+	jail_counts[f] = 0
+	for i in police.precincts.size():
+		if police.precincts[i]["payroll"] == f:
+			police.precincts[i]["time_left"] = 0.0
 	if online:
 		_net_eliminated.rpc(f)
 	_announce_elimination(f)
@@ -470,7 +567,7 @@ func _net_eliminated(f: int) -> void:
 
 func _end_match(team: int, reason: String) -> void:
 	if online and is_authority and multiplayer.get_peers().size() > 0:
-		_send_snapshot()
+		_send_snapshot(true)
 		_net_end_match.rpc(team, reason)
 	_show_end(team, reason)
 
@@ -486,6 +583,7 @@ func _show_end(team: int, reason: String) -> void:
 			GameData.FAMILY_SHORT[f], districts_owned(f), businesses_held(f), businesses_held(f, true), income_of(f)])
 		print("AUTOPLAY RESULT: winner=%s after %.0fs (%s) districts: %s" % [
 			team_name(team) if team >= 0 else "none", match_time, reason, ", ".join(owned)])
+		print("AUTOPLAY POLICE: %d arrests, %d bribes, %d cops on the street" % [arrests, bribes, police.cops().size()])
 		if online and is_authority:
 			print("NET: host applied %d orders from joined players" % _orders_received)
 		# Give a reliable end-of-match message time to reach the others.
@@ -507,18 +605,20 @@ func restart() -> void:
 
 # --- Networking --------------------------------------------------------------
 
-func _send_snapshot() -> void:
+func _send_snapshot(with_state := false) -> void:
 	_receive_units.rpc(_pack_units())
-	_receive_state.rpc(_make_state())
+	_snapshots_sent += 1
+	if with_state or _snapshots_sent % STATE_EVERY == 0:
+		_receive_state.rpc(_make_state())
 
 
-## Units go as raw bytes, 11 per unit, so four full families (120 units)
-## still fit in one network packet.
+## Units and cops go as raw bytes, 12 each, so four full families and the
+## police (150 or so) stay within a couple of network packets.
 func _pack_units() -> PackedByteArray:
 	var buf := StreamPeerBuffer.new()
-	for u in get_units():
+	for u in get_units() + police.cops():
 		buf.put_u16(u.net_id & 0xFFFF)
-		buf.put_u8(u.family * 16 + GameData.UNIT_ORDER.find(u.type_id))
+		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_ORDER.find(u.type_id)))
 		buf.put_u16(clampi(int(u.position.x), 0, 65535))
 		buf.put_u16(clampi(int(u.position.y), 0, 65535))
 		buf.put_u8(clampi(int(ceil(u.hp / u.stats["hp"] * 255.0)), 1, 255))
@@ -526,6 +626,7 @@ func _pack_units() -> PackedByteArray:
 		var shot: Vector2 = (u.shot_to - u.position) / 4.0
 		buf.put_8(clampi(int(shot.x), -127, 127))
 		buf.put_8(clampi(int(shot.y), -127, 127))
+		buf.put_u8(clampi(int(u.heat * 20.0), 0, 255))
 	return buf.data_array
 
 
@@ -536,7 +637,7 @@ func _make_state() -> Array:
 	var hs := []
 	for h in hqs:
 		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to])
-	return [match_time, money.duplicate(), ds.data_array, hs]
+	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack()]
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
@@ -553,12 +654,13 @@ func _receive_units(data: PackedByteArray) -> void:
 		var hp_frac := buf.get_u8() / 255.0
 		var shots := buf.get_u8()
 		var shot_to := pos + Vector2(buf.get_8(), buf.get_8()) * 4.0
-		var type_id: String = GameData.UNIT_ORDER[kind % 16]
+		var heat := buf.get_u8() / 20.0
+		var type_id: String = "cop" if kind % 16 == 15 else GameData.UNIT_ORDER[kind % 16]
 		seen[id] = true
 		var u = _units_by_id.get(id)
 		if u == null or not is_instance_valid(u):
 			u = spawn_unit(kind / 16, type_id, pos, id)
-		u.apply_net(pos, hp_frac * GameData.UNIT_TYPES[type_id]["hp"], shots, shot_to)
+		u.apply_net(pos, hp_frac * GameData.stats_of(type_id)["hp"], shots, shot_to, heat)
 	for id in _units_by_id.keys():
 		if not seen.has(id):
 			_units_by_id[id].net_remove()
@@ -577,6 +679,8 @@ func _receive_state(s: Array) -> void:
 	for f in hqs.size():
 		if hqs[f] != null and not s[3][f].is_empty():
 			hqs[f].apply_net(s[3][f])
+	jail_counts = s[4]
+	police.unpack(s[5])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -666,6 +770,28 @@ func request_rally(p: Vector2) -> void:
 		_net_rally.rpc_id(1, p)
 
 
+func request_bribe(i: int) -> void:
+	if is_authority:
+		_do_bribe(local_family, i)
+	else:
+		_net_bribe.rpc_id(1, i)
+
+
+func _do_bribe(family: int, i: int) -> String:
+	var err: String = police.bribe_error(i, family, money[family])
+	if err == "":
+		bribes += 1
+		police.bribe(i, family)
+	return err
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_bribe(i: int) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_bribe(f, i)
+
+
 func request_takeover(b) -> void:
 	if is_authority:
 		_do_takeover(local_family, b.index)
@@ -751,6 +877,8 @@ func _client_bot(delta: float) -> void:
 		return
 	_bot_timer = 2.0
 	request_recruit(GameData.UNIT_ORDER[randi() % GameData.UNIT_ORDER.size()])
+	if money[local_family] > 1500 and randf() < 0.1:
+		request_bribe(police.precinct_at(hqs[local_family].position))
 	for b in businesses:
 		if b.takeover_error(local_family, money[local_family]) == "" and money[local_family] > 300:
 			request_takeover(b)
@@ -842,6 +970,7 @@ func _process(delta: float) -> void:
 	overlay.queue_redraw()
 
 
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		_handle_key(event)
@@ -883,6 +1012,8 @@ func _handle_key(event: InputEventKey) -> void:
 			center_camera(hqs[local_family].position)
 		KEY_T:
 			takeover_selected()
+		KEY_B:
+			bribe_selected()
 		KEY_TAB:
 			hud.toggle_territory()
 		KEY_ESCAPE:
@@ -893,6 +1024,7 @@ func _handle_key(event: InputEventKey) -> void:
 			else:
 				set_selection([])
 				select_business(null)
+				select_precinct(-1)
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
@@ -947,8 +1079,14 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 		elif not additive and wp.distance_to(hqs[local_family].position) < hqs[local_family].radius:
 			set_selection([], true)
 			select_business(null)
+			select_precinct(-1)
 			return
 		elif not additive:
+			var station := police.station_at(wp)
+			if station >= 0:
+				set_selection([])
+				select_precinct(station)
+				return
 			var b = business_at(wp, 0.0)
 			if b != null:
 				set_selection([])
@@ -967,6 +1105,10 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 			request_rally(wp)
 		return
 	var target = find_enemy_near(wp, local_family, 14.0)
+	if target == null:
+		for c in police.cops():
+			if wp.distance_to(c.position) < c.radius + 6.0:
+				target = c
 	if target != null:
 		request_attack(selected, target)
 		markers.append({"pos": target.position, "age": 0.0, "attack": true})
@@ -999,6 +1141,26 @@ func select_business(b) -> void:
 	selected_business = b
 	if b != null:
 		b.highlighted = true
+		select_precinct(-1)
+
+
+func select_precinct(i: int) -> void:
+	selected_precinct = i
+	police.queue_redraw()
+	if i >= 0:
+		select_business(null)
+
+
+func bribe_selected() -> void:
+	var i := selected_precinct
+	if i < 0 or game_over:
+		return
+	var err: String = police.bribe_error(i, local_family, money[local_family])
+	if err != "":
+		hud.notify(err)
+		return
+	request_bribe(i)
+	hud.notify("We paid off %s" % police.precincts[i]["chief"])
 
 
 func takeover_selected() -> void:

@@ -34,8 +34,16 @@ func _draw() -> void:
 		if hq != null and hq.hp > 0.0:
 			var c := _to_map(hq.position)
 			draw_rect(Rect2(c - Vector2(5, 5), Vector2(10, 10)), GameData.FAMILY_COLORS[hq.family].lightened(0.4))
+	for p in main.police.precincts:
+		var c := _to_map(p["station"])
+		draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), GameData.FAMILY_COLORS[p["payroll"]] if p["payroll"] >= 0 else Color(0.5, 0.65, 1.0))
+		draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Color(0.9, 0.9, 1.0), false, 1.0)
+	for c in main.police.cops():
+		draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
 	for u in main.get_units():
 		draw_rect(Rect2(_to_map(u.position) - Vector2(1.5, 1.5), Vector2(3, 3)), GameData.FAMILY_COLORS[u.family].lightened(0.45))
+		if u.is_wanted():
+			draw_arc(_to_map(u.position), 4.0, 0.0, TAU, 10, Color(0.95, 0.25, 0.2), 1.0)
 	var cam: Camera2D = main.camera
 	var view := get_viewport_rect().size / cam.zoom
 	draw_rect(Rect2(_to_map(cam.position - view / 2.0), _to_map(view)), Color.WHITE, false, 1.0)
