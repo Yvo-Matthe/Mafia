@@ -5,6 +5,7 @@ extends CanvasLayer
 
 var main: Node
 
+var _clock: Label
 var _money: Label
 var _income: Label
 var _districts: Label
@@ -25,6 +26,8 @@ var _biz_panel: PanelContainer
 var _biz_title: Label
 var _biz_info: Label
 var _biz_button: Button
+var _lot_row: HBoxContainer
+var _lot_buttons := {}  # operation kind -> Button
 var _territory: PanelContainer
 var _territory_grid: GridContainer
 var _territory_totals: Label
@@ -47,6 +50,7 @@ func _ready() -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 22)
 	top.add_child(bar)
+	_clock = _label(bar, 20, Color(0.8, 0.85, 1.0))
 	_money = _label(bar, 22, Color(0.95, 0.85, 0.4))
 	_income = _label(bar, 18)
 	_districts = _label(bar, 18)
@@ -88,7 +92,7 @@ func _ready() -> void:
 	_queue = _label(col, 14)
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / lean on a business\nA + click: attack-move · S: stop · F: select all · 1/2/3: recruit · H: home\nClick a business: details, T: take it over · Click a police station, B: bribe\nTab: territory · P: pause · Arrows, screen edge or middle-drag: pan · Wheel: zoom"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1/2/3: recruit · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a police station, B: bribe · Tab: territory · P: pause · Wheel: zoom"
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -156,6 +160,17 @@ func _build_business_panel(root: Control) -> void:
 	_biz_button.focus_mode = Control.FOCUS_NONE
 	_biz_button.pressed.connect(_on_panel_button)
 	col.add_child(_biz_button)
+	_lot_row = HBoxContainer.new()
+	col.add_child(_lot_row)
+	for k in GameData.ILLEGAL_ORDER:
+		var info: Dictionary = GameData.ILLEGAL_TYPES[k]
+		var b := Button.new()
+		b.text = "%s\n$%d" % [info["name"], info["cost"]]
+		b.custom_minimum_size = Vector2(130, 46)
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(func(): main.build_selected(k))
+		_lot_row.add_child(b)
+		_lot_buttons[k] = b
 
 
 func _build_territory(root: Control) -> void:
@@ -180,7 +195,7 @@ func _build_territory(root: Control) -> void:
 	close.pressed.connect(toggle_territory)
 	head.add_child(close)
 	var hint := _label(col, 13, Color(0.7, 0.7, 0.7))
-	hint.text = "Income is per %d seconds. Run a district by holding more than half its businesses. Click a district to go there." % GameData.INCOME_INTERVAL
+	hint.text = "Income is per in-game hour (%d real seconds). Run a district by holding more than half its businesses. Click a district to go there." % GameData.HOUR_SECONDS
 	_territory_grid = GridContainer.new()
 	_territory_grid.columns = 7
 	_territory_grid.add_theme_constant_override("h_separation", 22)
@@ -236,9 +251,9 @@ func _refresh_territory() -> void:
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
 		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [d.bonus, "  (ours)" if d.controller == p else ""]
 	var parts: Dictionary = main.income_breakdown(p)
-	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per %ds\nBusinesses: %d of %d (%d owned)  ·  Districts run: %d of %d" % [
-		parts["protection"], parts["owned"], parts["bonus"], parts["hq"], main.income_of(p), GameData.INCOME_INTERVAL,
-		total_ours, main.businesses.size(), main.businesses_held(p, true), main.districts_owned(p), main.districts.size()]
+	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  Back-room rackets $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per hour\nBusinesses: %d of %d (%d owned)  ·  Whole blocks: %d (%d rackets)  ·  Districts run: %d of %d" % [
+		parts["protection"], parts["owned"], parts["illegal"], parts["bonus"], parts["hq"], main.income_of(p),
+		total_ours, main.businesses.size(), main.businesses_held(p, true), main.blocks_held(p), main.operations_of(p), main.districts_owned(p), main.districts.size()]
 
 
 func _on_panel_button() -> void:
@@ -274,7 +289,49 @@ func _update_precinct_panel() -> void:
 	_biz_button.tooltip_text = err
 
 
+func _update_lot_panel() -> void:
+	var l = main.selected_lot
+	var p: int = main.local_family
+	var dname: String = main.districts[l.district].district_name
+	_biz_button.visible = false
+	var lines := []
+	if l.kind == "":
+		_biz_title.text = "Vacant lot in %s" % dname
+		if l.holder() == p:
+			lines.append("We hold all eight buildings around it. Start a racket here:")
+			for k in GameData.ILLEGAL_ORDER:
+				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
+				lines.append("%s: $%d per hour, %d%% raid risk each hour" % [info["name"], roundi(info["income"] * l.wealth), roundi(info["raid"] * 100.0)])
+			lines.append("Pay off the precinct chief and the cops won't raid it.")
+		else:
+			lines.append("Take over all eight buildings around this lot to open")
+			lines.append("an illegal racket here. We hold %d of 8." % l.held_count(p))
+			if l.holder() >= 0:
+				lines.append("The %ss hold the whole block." % GameData.FAMILY_SHORT[l.holder()])
+	else:
+		_biz_title.text = "%s in %s" % [l.type_name(), dname]
+		lines.append("Run by the %ss · $%d per hour" % [GameData.FAMILY_SHORT[l.owner_family], l.income_per_hour()])
+		if l.closed_hours > 0:
+			lines.append("Shut by a police raid for %d more hours" % l.closed_hours)
+		if l.holder() != l.owner_family:
+			lines.append("Earns nothing until its family holds the whole block again")
+		if l.owner_family != p:
+			lines.append("Take all eight buildings around it and it's ours")
+		lines.append("%d%% chance of a raid each hour unless the precinct chief is paid" % roundi(GameData.ILLEGAL_TYPES[l.kind]["raid"] * 100.0))
+	_biz_info.text = "\n".join(lines)
+	_lot_row.visible = l.kind == "" and l.holder() == p
+	for k in _lot_buttons:
+		var err: String = l.build_error(p, k, main.money[p])
+		_lot_buttons[k].disabled = err != ""
+		_lot_buttons[k].tooltip_text = err if err != "" else GameData.ILLEGAL_TYPES[k]["blurb"]
+
+
 func _update_business_panel() -> void:
+	_lot_row.visible = false
+	if main.selected_lot != null:
+		_biz_panel.visible = true
+		_update_lot_panel()
+		return
 	if main.selected_precinct >= 0:
 		_biz_panel.visible = true
 		_update_precinct_panel()
@@ -287,19 +344,27 @@ func _update_business_panel() -> void:
 	_biz_title.text = b.business_name
 	var lines := [
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
-		"Takings $%d · protection $%d · takeover $%d" % [b.takings, b.protection(), b.takeover_cost()],
+		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost()],
 	]
 	if b.contested:
 		lines.append("Rival crews are fighting over it")
 	elif b.control_family != GameData.NEUTRAL and b.control < 99.5:
 		lines.append("%s pressure: %d%%" % [GameData.FAMILY_SHORT[b.control_family], int(b.control)])
+	var ins: Array = []
+	for f in b.inside.size():
+		if b.inside[f] > 0:
+			ins.append("%d %s" % [b.inside[f], GameData.FAMILY_SHORT[f]])
+	if not ins.is_empty():
+		lines.append("Inside: " + ", ".join(ins))
+	var lot = main.backlots[b.block]
+	lines.append("Block: we hold %d of 8%s" % [lot.held_count(p), "  (the middle lot is open to us)" if lot.holder() == p else ""])
 	if b.owner_family != p:
-		lines.append("Select crew and right-click it to lean on it")
+		lines.append("Select crew and right-click it: they go inside and take it over")
 	_biz_info.text = "\n".join(lines)
 	var err: String = b.takeover_error(p, main.money[p])
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
-	_biz_button.text = "Take over for $%d  [T]" % b.takeover_cost()
+	_biz_button.text = "Buy it out for $%d  [T]" % b.takeover_cost()
 	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
 
 
@@ -358,7 +423,8 @@ func _process(delta: float) -> void:
 	var p: int = main.local_family
 	var units: Array = main.get_units(p)
 	_money.text = "%s  $%d" % [GameData.FAMILY_SHORT[p], main.money[p]]
-	_income.text = "+$%d every %ds" % [main.income_of(p), GameData.INCOME_INTERVAL]
+	_clock.text = main.clock_text()
+	_income.text = "+$%d per hour" % main.income_of(p)
 	_districts.text = "Districts %d / %d" % [main.districts_owned(p), main.districts.size()]
 	_rackets.text = "Businesses %d (%d owned)" % [main.businesses_held(p), main.businesses_held(p, true)]
 	_army.text = "Crew %d / %d" % [units.size(), GameData.POP_CAP]
