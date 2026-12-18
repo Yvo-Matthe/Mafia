@@ -56,12 +56,20 @@ func _recruit(hq) -> void:
 		if hq.enqueue_error(i) != "":
 			continue
 		var c: Array = hq.board[i]
+		if not early and not _can_afford_wages(GameData.wage_of(c[0], c[2])):
+			continue
 		var score: float = -c[3] if early else float(GameData.skill_total(c[2]) + GameData.UNIT_ORDER.find(c[0]) * 2) * 100.0 / c[3]
 		if score > best_score:
 			best_score = score
 			best = i
 	if best >= 0:
 		hq.enqueue(best)
+
+
+## Keep the daily wage bill well under what a day brings in.
+func _can_afford_wages(extra: int) -> bool:
+	var per_day: float = main.income_of(family) * main.day_seconds / GameData.INCOME_INTERVAL
+	return main.wages_of(family) + extra <= per_day * 0.5 + main.money[family] * 0.5
 
 
 ## A veteran becomes a specialist in what he's best at.

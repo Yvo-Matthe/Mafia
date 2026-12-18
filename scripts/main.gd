@@ -56,6 +56,12 @@ var eliminated: Array = []
 ## Host side: per family, whether its boss has been killed.
 var boss_dead := [false, false, false, false]
 var _hq_burned := [false, false, false, false]
+## Seconds until the next payday (streamed to clients). `--short-days` makes
+## a day one real minute, for testing.
+var day_seconds: float = 60.0 if "--short-days" in OS.get_cmdline_user_args() else GameData.DAY_SECONDS
+var payday_in := day_seconds
+var paydays := 0
+var quits := 0
 var selected: Array = []
 var hq_selected := false
 var game_over := false
@@ -334,6 +340,49 @@ func boss_of(family: int):
 	return null
 
 
+## What the family's crew on the street will want at the next payday.
+func wages_of(family: int) -> int:
+	var total := 0
+	for u in get_units(family):
+		total += u.wage()
+	return total
+
+
+## Host side: once a day every gangster wants his money. The cheapest are paid
+## first; anyone left unpaid may walk out on the family.
+func _payday() -> void:
+	paydays += 1
+	for f in active_families():
+		if eliminated[f]:
+			continue
+		var crew := get_units(f).filter(func(u): return u.wage() > 0)
+		crew.sort_custom(func(a, b): return a.wage() < b.wage())
+		var paid := 0
+		var unpaid := []
+		for u in crew:
+			if money[f] >= u.wage():
+				money[f] -= u.wage()
+				paid += u.wage()
+			else:
+				unpaid.append(u)
+		var walked := []
+		for u in unpaid:
+			if randf() < GameData.QUIT_CHANCE:
+				walked.append(u.display_name())
+				quits += 1
+				u.arrested = true  # not a death: he just leaves
+				u.net_remove()
+		if autoplay:
+			print("AUTOPLAY: payday %d: %s paid $%d in wages, %d unpaid, %d quit" % [paydays, GameData.FAMILY_SHORT[f], paid, unpaid.size(), walked.size()])
+		elif f == local_family:
+			if unpaid.is_empty():
+				hud.notify("Payday: we paid our crew $%d" % paid)
+			elif walked.is_empty():
+				hud.notify("Payday: we couldn't pay %d of our crew. They're grumbling." % unpaid.size())
+			else:
+				hud.notify("Payday: we couldn't pay everyone. %s walked out." % ", ".join(walked))
+
+
 func specialists(family: int) -> int:
 	return get_units(family).filter(func(u): return u.specialty != "").size()
 
@@ -536,6 +585,11 @@ func _physics_process(delta: float) -> void:
 		for f in active_families():
 			money[f] += income_of(f)
 
+	payday_in -= delta
+	if payday_in <= 0.0:
+		payday_in += day_seconds
+		_payday()
+
 	_update_extortion(delta)
 	_update_jail(delta)
 	if autoplay and _wanted_test and match_time >= 120.0:
@@ -555,8 +609,7 @@ func _physics_process(delta: float) -> void:
 		get_tree().quit(0)
 
 
-## Every gangster leans on the closest business in reach.
-## Good talkers lean harder (and learn from it).
+## Every gangster leans on the closest business in reach. Good talkers lean harder (and learn from it).
 func _update_extortion(delta: float) -> void:
 	var counts := {}
 	var power := {}
@@ -725,7 +778,7 @@ func _make_state() -> Array:
 	var hs := []
 	for h in hqs:
 		hs.append([] if h == null else [h.hp, h.queue, h.build_progress, h.rally_point, h.shots, h.shot_to, h.board])
-	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack()]
+	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), payday_in]
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
@@ -773,6 +826,7 @@ func _receive_state(s: Array) -> void:
 			hqs[f].apply_net(s[3][f])
 	jail_counts = s[4]
 	police.unpack(s[5])
+	payday_in = s[6]
 
 
 @rpc("authority", "call_remote", "reliable")

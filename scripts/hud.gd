@@ -81,7 +81,7 @@ func _ready() -> void:
 	col.add_child(row)
 	for i in GameData.BOARD_SIZE:
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(150, 74)
+		b.custom_minimum_size = Vector2(150, 90)
 		b.focus_mode = Control.FOCUS_NONE
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 13)
@@ -374,7 +374,8 @@ func _process(delta: float) -> void:
 	var p: int = main.local_family
 	var units: Array = main.get_units(p)
 	_money.text = "%s  $%d" % [GameData.FAMILY_SHORT[p], main.money[p]]
-	_income.text = "+$%d every %ds" % [main.income_of(p), GameData.INCOME_INTERVAL]
+	_income.text = "+$%d every %ds  ·  Wages $%d/day, payday in %dh" % [
+		main.income_of(p), GameData.INCOME_INTERVAL, main.wages_of(p), int(ceil(main.payday_in / main.day_seconds * 24.0))]
 	_districts.text = "Districts %d / %d" % [main.districts_owned(p), main.districts.size()]
 	_rackets.text = "Businesses %d (%d owned)" % [main.businesses_held(p), main.businesses_held(p, true)]
 	_army.text = "Crew %d / %d" % [units.size(), GameData.POP_CAP]
@@ -408,8 +409,8 @@ func _process(delta: float) -> void:
 			continue
 		var c: Array = hq.board[i]
 		var sk: Array = c[2]
-		b.text = "%s  $%d  [%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d" % [
-			GameData.UNIT_TYPES[c[0]]["name"], c[3], i + 1, GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3]]
+		b.text = "%s  $%d  [%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+			GameData.UNIT_TYPES[c[0]]["name"], c[3], i + 1, GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(c[0], sk)]
 		var st: Dictionary = GameData.UNIT_TYPES[c[0]]
 		b.tooltip_text = "%s, %s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [
 			GameData.gangster_name(c[1]), st["name"], sk[0], sk[1], sk[2], sk[3], st["hp"], st["damage"], st["range"], st["speed"]]
@@ -431,7 +432,7 @@ func _process(delta: float) -> void:
 		_selection.text = ""
 	elif main.selected.size() == 1:
 		var u = main.selected[0]
-		_selection.text = "%s, %s · %d kills%s" % [u.display_name(), u.stats["name"], u.kills, "  ·  WANTED" if u.is_wanted() else ""]
+		_selection.text = "%s, %s · %d kills · wage $%d/day%s" % [u.display_name(), u.stats["name"], u.kills, u.wage(), "  ·  WANTED" if u.is_wanted() else ""]
 		var parts := []
 		for k in GameData.SKILLS.size():
 			var lvl: int = u.skill(k)

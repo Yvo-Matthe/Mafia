@@ -290,6 +290,29 @@ const SPECIALTIES := {
 const SPECIALTY_ORDER := ["lookout", "sharpshooter", "ghost", "fixer"]
 const SPECIALIST_HP := 1.25  # specialists are tougher too
 
+## Wages. Every gangster but the boss draws pay once per in-game day: a
+## share of what he would cost to hire with his current skills, so better
+## (and better-trained) gangsters cost more to keep. Specialists draw extra.
+## A family that can't pay everyone pays the cheapest first; each unpaid
+## gangster may walk out.
+## The clock: CLOCK_SPEED in-game minutes pass per real second, so at 1 an
+## in-game hour is one real minute and a day is 24 minutes.
+const CLOCK_SPEED := 1.0
+const DAY_SECONDS := 24.0 * 60.0 / CLOCK_SPEED
+const WAGE_SHARE := 0.8
+const SPECIALIST_WAGE := 1.5
+const QUIT_CHANCE := 0.5  # per unpaid gangster
+
+
+static func wage_of(type_id: String, skills: Array, specialty := "") -> int:
+	if type_id == "boss":
+		return 0
+	var w := hire_price(type_id, skills) * WAGE_SHARE
+	if specialty != "":
+		w *= SPECIALIST_WAGE
+	return int(round(w / 5.0)) * 5
+
+
 const FIRST_NAMES := [
 	"Sal", "Vinnie", "Tony", "Frankie", "Joey", "Mickey", "Lou", "Carmine", "Paulie", "Benny",
 	"Nicky", "Sonny", "Rocco", "Eddie", "Jimmy", "Angelo", "Tommy", "Gino", "Max", "Duke",

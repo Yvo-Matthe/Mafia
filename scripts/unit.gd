@@ -100,6 +100,13 @@ func is_veteran() -> bool:
 		and GameData.skill_total(skills) >= GameData.VETERAN_TOTAL
 
 
+## Pay per in-game day; rises as skills grow.
+func wage() -> int:
+	if family == GameData.POLICE:
+		return 0
+	return GameData.wage_of(type_id, skills, specialty)
+
+
 func attack_range() -> float:
 	return stats["range"] * (1.33 if specialty == "sharpshooter" else 1.0)
 
