@@ -3,7 +3,8 @@ extends RefCounted
 ## Tuning constants and static data for a match. Change balance here.
 
 # The city is a grid of blocks; every 2 x 2 blocks form one named district.
-const BLOCK := Vector2(380, 320)
+# A block is 3 x 3 lots: eight buildings around an empty lot in the middle.
+const BLOCK := Vector2(360, 360)
 const STREET := 80.0
 const COLS := 16  # blocks across
 const ROWS := 12  # blocks down
@@ -18,8 +19,13 @@ const NEUTRAL := -1
 const POLICE := 4
 
 const START_MONEY := 600
-const INCOME_INTERVAL := 3.0  # seconds between payouts
-const HQ_INCOME := 25  # paid every interval while the HQ stands
+## Clock speed in in-game minutes per real second: 1 makes an in-game hour
+## last a real minute, 2 makes it 30 seconds, 0.5 two minutes. A day has 24
+## hours. Everything a family earns is paid out on the hour.
+const CLOCK_SPEED := 1.0
+const HOUR_SECONDS := 60.0 / CLOCK_SPEED
+const START_HOUR := 8  # the clock starts at 8 in the morning of day 1
+const HQ_INCOME := 500  # paid every hour while the HQ stands
 const POP_CAP := 30
 const QUEUE_MAX := 5
 
@@ -50,36 +56,37 @@ const UNIT_TYPES := {
 }
 
 # --- Rackets -----------------------------------------------------------------
-# Crew standing at a business lean on it. A free business starts paying
-# protection once its meter is full; a rival's has to be drained first.
-# A business under your protection can then be taken over for cash, which
-# makes it pay its full takings instead of a cut.
-const EXTORT_RATE := 12.0  # meter points per second per gangster
+# Crew sent to a building walk to its door and go inside to take it over.
+# A free business is ours once the meter is full; a rival's has to be
+# drained first. A business we took over pays protection, and can then be
+# bought out for cash, which makes it pay its full takings instead of a cut.
+const EXTORT_RATE := 12.0  # meter points per second per gangster inside
 const MAX_EXTORTERS := 3  # more crew than this doesn't lean any harder
 const OWNED_DRAIN_FACTOR := 0.5  # a taken-over business resists twice as long
-const EXTORT_ZONE := 34.0  # how far from the walls crew still counts
+const EXTORT_ZONE := 34.0  # how close to the walls a click still picks a building
+const DOOR_REACH := 26.0  # how close to the door a gangster has to get to go in
 const PROTECTION_SHARE := 0.4  # cut of the takings a protected business pays
-const TAKEOVER_PRICE := 30  # takeover costs this many times the takings
+const TAKEOVER_PRICE := 2  # buying out costs this many hours of takings
 const DISTRICT_MAJORITY := 0.5  # hold more than this share to run a district
 
-# Takings are paid every INCOME_INTERVAL by a business you own (protection
-# pays PROTECTION_SHARE of it), before the district's wealth multiplier.
+# Takings are paid every hour by a business you own (protection pays
+# PROTECTION_SHARE of it), before the district's wealth multiplier.
 const BUSINESS_TYPES := {
-	"barber": {"name": "Barber", "letter": "Br", "takings": 2, "color": Color(0.55, 0.62, 0.70)},
-	"bakery": {"name": "Bakery", "letter": "Bk", "takings": 3, "color": Color(0.80, 0.66, 0.44)},
-	"laundry": {"name": "Laundry", "letter": "Ld", "takings": 3, "color": Color(0.50, 0.70, 0.78)},
-	"grocer": {"name": "Grocer", "letter": "Gr", "takings": 3, "color": Color(0.48, 0.70, 0.40)},
-	"diner": {"name": "Diner", "letter": "Dn", "takings": 4, "color": Color(0.82, 0.44, 0.40)},
-	"pawn": {"name": "Pawn Shop", "letter": "Pw", "takings": 5, "color": Color(0.70, 0.60, 0.30)},
-	"pool": {"name": "Pool Hall", "letter": "Pl", "takings": 5, "color": Color(0.30, 0.60, 0.42)},
-	"bar": {"name": "Bar", "letter": "Ba", "takings": 6, "color": Color(0.66, 0.40, 0.24)},
-	"restaurant": {"name": "Restaurant", "letter": "Rs", "takings": 7, "color": Color(0.72, 0.30, 0.34)},
-	"warehouse": {"name": "Warehouse", "letter": "Wh", "takings": 8, "color": Color(0.46, 0.44, 0.40)},
-	"hotel": {"name": "Hotel", "letter": "Ht", "takings": 9, "color": Color(0.60, 0.52, 0.70)},
-	"speakeasy": {"name": "Speakeasy", "letter": "Sp", "takings": 10, "color": Color(0.58, 0.34, 0.58)},
-	"bookie": {"name": "Bookmaker", "letter": "Bm", "takings": 11, "color": Color(0.36, 0.52, 0.30)},
-	"nightclub": {"name": "Nightclub", "letter": "Nc", "takings": 12, "color": Color(0.80, 0.30, 0.62)},
-	"casino": {"name": "Casino", "letter": "Cs", "takings": 16, "color": Color(0.90, 0.72, 0.24)},
+	"barber": {"name": "Barber", "letter": "Br", "takings": 40, "color": Color(0.55, 0.62, 0.70)},
+	"bakery": {"name": "Bakery", "letter": "Bk", "takings": 60, "color": Color(0.80, 0.66, 0.44)},
+	"laundry": {"name": "Laundry", "letter": "Ld", "takings": 60, "color": Color(0.50, 0.70, 0.78)},
+	"grocer": {"name": "Grocer", "letter": "Gr", "takings": 60, "color": Color(0.48, 0.70, 0.40)},
+	"diner": {"name": "Diner", "letter": "Dn", "takings": 80, "color": Color(0.82, 0.44, 0.40)},
+	"pawn": {"name": "Pawn Shop", "letter": "Pw", "takings": 100, "color": Color(0.70, 0.60, 0.30)},
+	"pool": {"name": "Pool Hall", "letter": "Pl", "takings": 100, "color": Color(0.30, 0.60, 0.42)},
+	"bar": {"name": "Bar", "letter": "Ba", "takings": 120, "color": Color(0.66, 0.40, 0.24)},
+	"restaurant": {"name": "Restaurant", "letter": "Rs", "takings": 140, "color": Color(0.72, 0.30, 0.34)},
+	"warehouse": {"name": "Warehouse", "letter": "Wh", "takings": 160, "color": Color(0.46, 0.44, 0.40)},
+	"hotel": {"name": "Hotel", "letter": "Ht", "takings": 180, "color": Color(0.60, 0.52, 0.70)},
+	"speakeasy": {"name": "Speakeasy", "letter": "Sp", "takings": 200, "color": Color(0.58, 0.34, 0.58)},
+	"bookie": {"name": "Bookmaker", "letter": "Bm", "takings": 220, "color": Color(0.36, 0.52, 0.30)},
+	"nightclub": {"name": "Nightclub", "letter": "Nc", "takings": 240, "color": Color(0.80, 0.30, 0.62)},
+	"casino": {"name": "Casino", "letter": "Cs", "takings": 320, "color": Color(0.90, 0.72, 0.24)},
 }
 const BUSINESS_OWNERS := [
 	"Sal's", "Vinnie's", "Rosa's", "Mickey's", "Lou's", "Frankie's", "Angelo's", "Dot's",
@@ -104,65 +111,82 @@ const MIXES := {
 
 # Row-major, top-left to bottom-right: DISTRICT_COLS across, DISTRICT_ROWS
 # down. `wealth` scales every business's takings; `bonus` is paid each
-# interval to whoever runs the district; `mix` names an entry of MIXES.
+# hour to whoever runs the district; `mix` names an entry of MIXES.
 # The poorer neighbourhoods sit at the edges, the money in the middle.
 const DISTRICTS := [
 	# Row 1 (north)
-	{"name": "Little Italy", "wealth": 0.9, "bonus": 10, "mix": "italian"},
-	{"name": "Garment District", "wealth": 1.0, "bonus": 12, "mix": "garment"},
-	{"name": "Chinatown", "wealth": 1.0, "bonus": 14, "mix": "chinatown"},
-	{"name": "North End", "wealth": 0.9, "bonus": 10, "mix": "homes"},
-	{"name": "Theater District", "wealth": 1.2, "bonus": 16, "mix": "nightlife"},
-	{"name": "Hell's Kitchen", "wealth": 0.9, "bonus": 12, "mix": "slum"},
-	{"name": "Fish Market", "wealth": 1.0, "bonus": 14, "mix": "docks"},
-	{"name": "The Docks", "wealth": 1.2, "bonus": 20, "mix": "docks"},
+	{"name": "Little Italy", "wealth": 0.9, "bonus": 200, "mix": "italian"},
+	{"name": "Garment District", "wealth": 1.0, "bonus": 240, "mix": "garment"},
+	{"name": "Chinatown", "wealth": 1.0, "bonus": 280, "mix": "chinatown"},
+	{"name": "North End", "wealth": 0.9, "bonus": 200, "mix": "homes"},
+	{"name": "Theater District", "wealth": 1.2, "bonus": 320, "mix": "nightlife"},
+	{"name": "Hell's Kitchen", "wealth": 0.9, "bonus": 240, "mix": "slum"},
+	{"name": "Fish Market", "wealth": 1.0, "bonus": 280, "mix": "docks"},
+	{"name": "The Docks", "wealth": 1.2, "bonus": 400, "mix": "docks"},
 	# Row 2
-	{"name": "Bowery", "wealth": 0.8, "bonus": 12, "mix": "slum"},
-	{"name": "Lower East Side", "wealth": 0.8, "bonus": 10, "mix": "homes"},
-	{"name": "Mulberry Bend", "wealth": 0.9, "bonus": 12, "mix": "italian"},
-	{"name": "Printing House Row", "wealth": 1.0, "bonus": 12, "mix": "garment"},
-	{"name": "Gaslight Square", "wealth": 1.2, "bonus": 16, "mix": "nightlife"},
-	{"name": "Union Square", "wealth": 1.1, "bonus": 14, "mix": "homes"},
-	{"name": "Canal Street", "wealth": 1.0, "bonus": 12, "mix": "chinatown"},
-	{"name": "Meatpacking", "wealth": 0.9, "bonus": 12, "mix": "industry"},
+	{"name": "Bowery", "wealth": 0.8, "bonus": 240, "mix": "slum"},
+	{"name": "Lower East Side", "wealth": 0.8, "bonus": 200, "mix": "homes"},
+	{"name": "Mulberry Bend", "wealth": 0.9, "bonus": 240, "mix": "italian"},
+	{"name": "Printing House Row", "wealth": 1.0, "bonus": 240, "mix": "garment"},
+	{"name": "Gaslight Square", "wealth": 1.2, "bonus": 320, "mix": "nightlife"},
+	{"name": "Union Square", "wealth": 1.1, "bonus": 280, "mix": "homes"},
+	{"name": "Canal Street", "wealth": 1.0, "bonus": 240, "mix": "chinatown"},
+	{"name": "Meatpacking", "wealth": 0.9, "bonus": 240, "mix": "industry"},
 	# Row 3
-	{"name": "Five Points", "wealth": 0.8, "bonus": 12, "mix": "slum"},
-	{"name": "Old Town", "wealth": 1.0, "bonus": 14, "mix": "italian"},
-	{"name": "Midtown", "wealth": 1.2, "bonus": 16, "mix": "uptown"},
-	{"name": "Casino Row", "wealth": 1.5, "bonus": 25, "mix": "casino"},
-	{"name": "Financial District", "wealth": 1.4, "bonus": 22, "mix": "finance"},
-	{"name": "City Hall", "wealth": 1.3, "bonus": 20, "mix": "finance"},
-	{"name": "Rail Yards", "wealth": 0.9, "bonus": 12, "mix": "industry"},
-	{"name": "Tenderloin", "wealth": 0.9, "bonus": 14, "mix": "nightlife"},
+	{"name": "Five Points", "wealth": 0.8, "bonus": 240, "mix": "slum"},
+	{"name": "Old Town", "wealth": 1.0, "bonus": 280, "mix": "italian"},
+	{"name": "Midtown", "wealth": 1.2, "bonus": 320, "mix": "uptown"},
+	{"name": "Casino Row", "wealth": 1.5, "bonus": 500, "mix": "casino"},
+	{"name": "Financial District", "wealth": 1.4, "bonus": 440, "mix": "finance"},
+	{"name": "City Hall", "wealth": 1.3, "bonus": 400, "mix": "finance"},
+	{"name": "Rail Yards", "wealth": 0.9, "bonus": 240, "mix": "industry"},
+	{"name": "Tenderloin", "wealth": 0.9, "bonus": 280, "mix": "nightlife"},
 	# Row 4
-	{"name": "Kerry Patch", "wealth": 0.8, "bonus": 10, "mix": "homes"},
-	{"name": "Market Street", "wealth": 1.0, "bonus": 14, "mix": "garment"},
-	{"name": "Uptown", "wealth": 1.3, "bonus": 20, "mix": "uptown"},
-	{"name": "The Strip", "wealth": 1.5, "bonus": 25, "mix": "casino"},
-	{"name": "Park Avenue", "wealth": 1.4, "bonus": 22, "mix": "uptown"},
-	{"name": "Jazz Alley", "wealth": 1.1, "bonus": 16, "mix": "nightlife"},
-	{"name": "Gasworks", "wealth": 0.8, "bonus": 10, "mix": "industry"},
-	{"name": "Coney Strip", "wealth": 1.1, "bonus": 16, "mix": "nightlife"},
+	{"name": "Kerry Patch", "wealth": 0.8, "bonus": 200, "mix": "homes"},
+	{"name": "Market Street", "wealth": 1.0, "bonus": 280, "mix": "garment"},
+	{"name": "Uptown", "wealth": 1.3, "bonus": 400, "mix": "uptown"},
+	{"name": "The Strip", "wealth": 1.5, "bonus": 500, "mix": "casino"},
+	{"name": "Park Avenue", "wealth": 1.4, "bonus": 440, "mix": "uptown"},
+	{"name": "Jazz Alley", "wealth": 1.1, "bonus": 320, "mix": "nightlife"},
+	{"name": "Gasworks", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Coney Strip", "wealth": 1.1, "bonus": 320, "mix": "nightlife"},
 	# Row 5
-	{"name": "Brickyards", "wealth": 0.8, "bonus": 10, "mix": "industry"},
-	{"name": "Ironworks", "wealth": 0.9, "bonus": 12, "mix": "industry"},
-	{"name": "Greek Town", "wealth": 1.0, "bonus": 12, "mix": "italian"},
-	{"name": "Riverside", "wealth": 1.2, "bonus": 16, "mix": "homes"},
-	{"name": "Bayview", "wealth": 1.1, "bonus": 14, "mix": "uptown"},
-	{"name": "Southside", "wealth": 0.9, "bonus": 12, "mix": "slum"},
-	{"name": "Polish Hill", "wealth": 0.9, "bonus": 10, "mix": "homes"},
-	{"name": "Stockyards", "wealth": 0.9, "bonus": 12, "mix": "industry"},
+	{"name": "Brickyards", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Ironworks", "wealth": 0.9, "bonus": 240, "mix": "industry"},
+	{"name": "Greek Town", "wealth": 1.0, "bonus": 240, "mix": "italian"},
+	{"name": "Riverside", "wealth": 1.2, "bonus": 320, "mix": "homes"},
+	{"name": "Bayview", "wealth": 1.1, "bonus": 280, "mix": "uptown"},
+	{"name": "Southside", "wealth": 0.9, "bonus": 240, "mix": "slum"},
+	{"name": "Polish Hill", "wealth": 0.9, "bonus": 200, "mix": "homes"},
+	{"name": "Stockyards", "wealth": 0.9, "bonus": 240, "mix": "industry"},
 	# Row 6 (south)
-	{"name": "Waterfront", "wealth": 1.1, "bonus": 18, "mix": "docks"},
-	{"name": "Shipyards", "wealth": 1.0, "bonus": 14, "mix": "docks"},
-	{"name": "Back of the Yards", "wealth": 0.8, "bonus": 10, "mix": "slum"},
-	{"name": "Little Dublin", "wealth": 0.9, "bonus": 12, "mix": "homes"},
-	{"name": "Boardwalk", "wealth": 1.2, "bonus": 18, "mix": "casino"},
-	{"name": "Red Hook", "wealth": 1.0, "bonus": 14, "mix": "docks"},
-	{"name": "Cannery Row", "wealth": 0.9, "bonus": 12, "mix": "industry"},
-	{"name": "Harlem Heights", "wealth": 0.9, "bonus": 10, "mix": "nightlife"},
+	{"name": "Waterfront", "wealth": 1.1, "bonus": 360, "mix": "docks"},
+	{"name": "Shipyards", "wealth": 1.0, "bonus": 280, "mix": "docks"},
+	{"name": "Back of the Yards", "wealth": 0.8, "bonus": 200, "mix": "slum"},
+	{"name": "Little Dublin", "wealth": 0.9, "bonus": 240, "mix": "homes"},
+	{"name": "Boardwalk", "wealth": 1.2, "bonus": 360, "mix": "casino"},
+	{"name": "Red Hook", "wealth": 1.0, "bonus": 280, "mix": "docks"},
+	{"name": "Cannery Row", "wealth": 0.9, "bonus": 240, "mix": "industry"},
+	{"name": "Harlem Heights", "wealth": 0.9, "bonus": 200, "mix": "nightlife"},
 ]
 const HOME_DISTRICTS := [0, 47, 7, 40]  # HQ district per family: the four corners
+
+# --- Back rooms ----------------------------------------------------------------
+# The empty lot in the middle of a block opens up to a family that holds all
+# eight buildings around it. There it can set up an illegal operation that
+# pays far more than any shop, but only while the whole block stays its
+# own, and the police raid it now and then unless the precinct's chief is on
+# the payroll. A family that takes the whole block takes the operation too.
+const ILLEGAL_ORDER := ["distillery", "numbers", "gambling"]
+const ILLEGAL_TYPES := {
+	"distillery": {"name": "Distillery", "letter": "Ds", "cost": 1200, "income": 280, "raid": 0.04,
+		"color": Color(0.62, 0.44, 0.22), "blurb": "Bathtub gin for every bar in town"},
+	"numbers": {"name": "Numbers Den", "letter": "Nm", "cost": 1600, "income": 380, "raid": 0.07,
+		"color": Color(0.36, 0.62, 0.52), "blurb": "A daily lottery the whole block plays"},
+	"gambling": {"name": "Gambling Den", "letter": "Gd", "cost": 2200, "income": 520, "raid": 0.10,
+		"color": Color(0.86, 0.26, 0.34), "blurb": "Dice, cards and roulette behind a locked door"},
+}
+const RAID_CLOSED_HOURS := 4  # a raided operation stays shut this long
 
 # --- Police --------------------------------------------------------------------
 # Every kill a gangster makes adds heat, and heat cools off over time. At

@@ -3,9 +3,11 @@ extends Node2D
 ## player input into orders.
 ##
 ## The city is a grid of blocks grouped into named districts. Every block is
-## lined with businesses that crews extort for protection money and that a
-## family can then take over outright; whoever holds most of a district's
-## businesses runs it.
+## a ring of eight businesses around an empty lot. Crews walk into a business
+## to take it over, after which it pays protection every in-game hour and
+## can be bought out; whoever holds most of a district's businesses runs it,
+## and a family holding all eight around a lot can open an illegal operation
+## in the middle.
 ##
 ## Up to four families take part, each run by a player or the computer, and
 ## families on the same team are allies. Online, the host runs the whole
@@ -30,6 +32,10 @@ var hud: CanvasLayer
 var overlay: Node2D
 var districts: Array = []
 var businesses: Array = []
+## The empty lots in the middle of every block, one per block.
+var backlots: Array = []
+## The back lot shown in the info panel, or null.
+var selected_lot = null
 ## The business shown in the info panel (clicked by the local player).
 var selected_business = null
 ## The precinct whose station the local player clicked, or -1.
@@ -41,6 +47,7 @@ var jail: Array = []
 var jail_counts := [0, 0, 0, 0]
 var arrests := 0
 var bribes := 0
+var raids := 0
 var _snapshots_sent := 0
 var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
 ## Per family; null for an empty seat.
@@ -174,11 +181,15 @@ func _build_city() -> void:
 			d.controller_changed.connect(_on_district_controller_changed)
 			world.add_child(d)
 			districts.append(d)
-			for b in d.generate(rng, businesses.size(), GameData.MIXES[GameData.DISTRICTS[i]["mix"]]):
+			var made: Dictionary = d.generate(rng, businesses.size(), backlots.size(), GameData.MIXES[GameData.DISTRICTS[i]["mix"]])
+			for b in made["businesses"]:
 				b.owner_changed.connect(_on_business_owner_changed)
 				world.add_child(b)
 				businesses.append(b)
 				_index_business(b)
+			for l in made["lots"]:
+				world.add_child(l)
+				backlots.append(l)
 
 
 func block_rect(col: int, row: int) -> Rect2:
@@ -196,7 +207,7 @@ func _index_business(b) -> void:
 			_business_grid[key].append(b)
 
 
-## The business a gangster at `p` is leaning on: the closest one in reach.
+## The business at or next to `p`: the closest one within `reach`.
 func business_at(p: Vector2, reach := GameData.EXTORT_ZONE):
 	var best = null
 	var best_d := reach
@@ -214,6 +225,9 @@ func _spawn_families() -> void:
 		for b in home.businesses:
 			b.set_owner_family(f)
 		home.recompute()
+		for l in backlots:
+			if l.district == home.index:
+				l.recompute()
 		var hq := HQ.new()
 		hq.setup(self, f, home.center())
 		world.add_child(hq)
@@ -239,7 +253,7 @@ func find_enemy_unit_near(pos: Vector2, family: int, radius: float):
 	var best = null
 	var best_d := radius
 	for u in get_tree().get_nodes_in_group("units"):
-		if u.hp <= 0.0 or not is_enemy(family, u.family):
+		if u.hp <= 0.0 or u.inside != null or not is_enemy(family, u.family):
 			continue
 		var dist: float = pos.distance_to(u.position) - u.radius
 		if dist < best_d:
@@ -265,8 +279,10 @@ func find_enemy_near(pos: Vector2, family: int, radius: float):
 ## Push-apart vector so crowds don't stack on one pixel.
 func separation(unit) -> Vector2:
 	var push := Vector2.ZERO
+	if unit.inside != null:
+		return push
 	for other in get_tree().get_nodes_in_group("units") + get_tree().get_nodes_in_group("cops"):
-		if other == unit:
+		if other == unit or other.inside != null:
 			continue
 		var offset: Vector2 = unit.position - other.position
 		var min_dist: float = unit.radius + other.radius + 2.0
@@ -281,12 +297,14 @@ func separation(unit) -> Vector2:
 
 func income_of(family: int) -> int:
 	var parts := income_breakdown(family)
-	return parts["hq"] + parts["protection"] + parts["owned"] + parts["bonus"]
+	return parts["hq"] + parts["protection"] + parts["owned"] + parts["bonus"] + parts["illegal"]
 
 
-## Where a family's money comes from each interval.
+## Where a family's money comes from each hour.
 func income_breakdown(family: int) -> Dictionary:
-	var out := {"hq": 0, "protection": 0, "owned": 0, "bonus": 0}
+	var out := {"hq": 0, "protection": 0, "owned": 0, "bonus": 0, "illegal": 0}
+	for l in backlots:
+		out["illegal"] += l.income_for(family)
 	if hqs[family] != null and hqs[family].hp > 0.0:
 		out["hq"] = GameData.HQ_INCOME
 	for b in businesses:
@@ -306,6 +324,32 @@ func districts_owned(family: int) -> int:
 func businesses_held(family: int, only_owned := false) -> int:
 	return businesses.filter(func(b):
 		return b.owner_family == family and (not only_owned or b.status == Business.Status.OWNED)).size()
+
+
+## Illegal operations the family runs (built, whether open or not).
+func operations_of(family: int) -> int:
+	return backlots.filter(func(l): return l.kind != "" and l.owner_family == family).size()
+
+
+## Blocks where the family holds all eight buildings.
+func blocks_held(family: int) -> int:
+	return backlots.filter(func(l): return l.holder() == family).size()
+
+
+## Gangsters inside a business right now.
+func units_inside(b) -> Array:
+	return get_units().filter(func(u): return u.inside == b)
+
+
+## In-game minutes since midnight of day 1.
+func game_minutes() -> int:
+	return int(match_time * GameData.CLOCK_SPEED) + GameData.START_HOUR * 60
+
+
+## Clock time as "Day 2  14:05".
+func clock_text() -> String:
+	var m := game_minutes()
+	return "Day %d  %02d:%02d" % [m / 1440 + 1, (m / 60) % 24, m % 60]
 
 
 func team_name(team: int) -> String:
@@ -339,6 +383,12 @@ func issue_move(units: Array, target: Vector2, attacking: bool) -> void:
 			units[i].command_move(spots[i])
 
 
+## Send gangsters into a business to take it over.
+func issue_enter(units: Array, b) -> void:
+	for u in units:
+		u.command_enter(b)
+
+
 func issue_attack_move(units: Array, target: Vector2) -> void:
 	issue_move(units, target, true)
 
@@ -352,6 +402,11 @@ func _formation(center: Vector2, n: int) -> Array:
 		var cell := Vector2(i % cols, i / cols)
 		out.append(center + (cell - Vector2(cols - 1, rows - 1) / 2.0) * spacing)
 	return out
+
+
+func on_unit_entered(u) -> void:
+	selected.erase(u)
+	u.selected = false
 
 
 func on_unit_died(u) -> void:
@@ -427,6 +482,15 @@ func on_payroll_changed(i: int, previous: int) -> void:
 
 func _on_business_owner_changed(b, previous: int) -> void:
 	districts[b.district].recompute()
+	var lot = backlots[b.block]
+	var was: int = lot.holder()
+	if lot.recompute() and is_authority:
+		_announce_lot(lot, "%s seized the %s in %s" % [GameData.FAMILY_NAMES[lot.owner_family], lot.type_name(), districts[lot.district].district_name])
+	if _city_ready and not autoplay:
+		if lot.holder() == local_family and was != local_family:
+			hud.notify("We hold the whole block around %s's middle lot: click it to start a racket there" % districts[lot.district].district_name if lot.kind == "" else "The whole block is ours again: the %s is back in business" % lot.type_name())
+		elif was == local_family and lot.kind != "" and lot.owner_family == local_family:
+			hud.notify("We lost part of the block: our %s in %s earns nothing until we take it back" % [lot.type_name(), districts[lot.district].district_name])
 	if autoplay or not _city_ready:
 		return
 	if b.owner_family == local_family:
@@ -471,10 +535,9 @@ func _physics_process(delta: float) -> void:
 
 	match_time += delta
 	_income_timer += delta
-	if _income_timer >= GameData.INCOME_INTERVAL:
-		_income_timer -= GameData.INCOME_INTERVAL
-		for f in active_families():
-			money[f] += income_of(f)
+	if _income_timer >= GameData.HOUR_SECONDS:
+		_income_timer -= GameData.HOUR_SECONDS
+		_on_hour()
 
 	_update_extortion(delta)
 	_update_jail(delta)
@@ -495,18 +558,58 @@ func _physics_process(delta: float) -> void:
 		get_tree().quit(0)
 
 
-## Every gangster leans on the closest business in reach.
+## On the hour: rackets pay out and the police may raid an operation.
+func _on_hour() -> void:
+	for l in backlots:
+		l.tick_hour()
+		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
+			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"]:
+				l.raid()
+				raids += 1
+				_announce_lot(l, "The cops raided the %s %s in %s: shut for %d hours" % [
+					GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
+	for f in active_families():
+		money[f] += income_of(f)
+
+
+## Host side: tell everyone about something that happened at a back lot.
+func _announce_lot(l, text: String) -> void:
+	if online:
+		_net_lot_news.rpc(l.index, text)
+	_lot_news(l.index, text)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_lot_news(i: int, text: String) -> void:
+	_lot_news(i, text)
+
+
+func _lot_news(i: int, text: String) -> void:
+	if autoplay:
+		if is_authority:
+			print("AUTOPLAY: %s at %.0fs" % [text, match_time])
+		return
+	hud.notify(text)
+
+
+## Gangsters inside a business lean on it; once it's safely theirs they
+## come back out.
 func _update_extortion(delta: float) -> void:
 	var counts := {}
 	for u in get_units():
-		var b = business_at(u.position)
-		if b != null:
-			if not counts.has(b):
-				counts[b] = [0, 0, 0, 0]
-			counts[b][u.family] += 1
+		if u.inside != null:
+			if not counts.has(u.inside):
+				counts[u.inside] = [0, 0, 0, 0]
+			counts[u.inside][u.family] += 1
 	var nobody := [0, 0, 0, 0]
 	for b in businesses:
 		b.update_extortion(delta, counts.get(b, nobody), teams)
+	for u in get_units():
+		var b = u.inside
+		if b != null and not b.contested and b.owner_family >= 0 and teams[b.owner_family] == teams[u.family] and b.control >= 99.9:
+			u.leave_building()
+			if u.family == local_family and not autoplay and b.owner_family == u.family:
+				hud.notify("We took over %s" % b.business_name)
 
 
 func _check_victory() -> void:
@@ -539,6 +642,12 @@ func _eliminate(f: int) -> void:
 	for b in businesses:
 		if b.owner_family == f or b.control_family == f:
 			b.set_owner_family(GameData.NEUTRAL)
+	for l in backlots:
+		if l.owner_family == f:
+			l.owner_family = GameData.NEUTRAL
+			l.kind = ""
+			l.closed_hours = 0
+			l.queue_redraw()
 	jail = jail.filter(func(j): return j["family"] != f)
 	jail_counts[f] = 0
 	for i in police.precincts.size():
@@ -579,11 +688,11 @@ func _show_end(team: int, reason: String) -> void:
 	winning_team = team
 	get_tree().paused = true
 	if autoplay:
-		var owned := active_families().map(func(f): return "%s %d (%d businesses, %d owned, $%d/interval)" % [
-			GameData.FAMILY_SHORT[f], districts_owned(f), businesses_held(f), businesses_held(f, true), income_of(f)])
+		var owned := active_families().map(func(f): return "%s %d (%d businesses, %d owned, %d whole blocks, %d operations, $%d/hour)" % [
+			GameData.FAMILY_SHORT[f], districts_owned(f), businesses_held(f), businesses_held(f, true), blocks_held(f), operations_of(f), income_of(f)])
 		print("AUTOPLAY RESULT: winner=%s after %.0fs (%s) districts: %s" % [
 			team_name(team) if team >= 0 else "none", match_time, reason, ", ".join(owned)])
-		print("AUTOPLAY POLICE: %d arrests, %d bribes, %d cops on the street" % [arrests, bribes, police.cops().size()])
+		print("AUTOPLAY POLICE: %d arrests, %d bribes, %d raids, %d cops on the street" % [arrests, bribes, raids, police.cops().size()])
 		if online and is_authority:
 			print("NET: host applied %d orders from joined players" % _orders_received)
 		# Give a reliable end-of-match message time to reach the others.
@@ -618,7 +727,7 @@ func _pack_units() -> PackedByteArray:
 	var buf := StreamPeerBuffer.new()
 	for u in get_units() + police.cops():
 		buf.put_u16(u.net_id & 0xFFFF)
-		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_ORDER.find(u.type_id)))
+		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_ORDER.find(u.type_id) | (8 if u.inside != null else 0)))
 		buf.put_u16(clampi(int(u.position.x), 0, 65535))
 		buf.put_u16(clampi(int(u.position.y), 0, 65535))
 		buf.put_u8(clampi(int(ceil(u.hp / u.stats["hp"] * 255.0)), 1, 255))
@@ -637,7 +746,10 @@ func _make_state() -> Array:
 	var hs := []
 	for h in hqs:
 		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to])
-	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack()]
+	var ls := PackedInt32Array()
+	for l in backlots:
+		ls.append(l.pack())
+	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), ls]
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
@@ -655,12 +767,13 @@ func _receive_units(data: PackedByteArray) -> void:
 		var shots := buf.get_u8()
 		var shot_to := pos + Vector2(buf.get_8(), buf.get_8()) * 4.0
 		var heat := buf.get_u8() / 20.0
-		var type_id: String = "cop" if kind % 16 == 15 else GameData.UNIT_ORDER[kind % 16]
+		var type_id: String = "cop" if kind % 16 == 15 else GameData.UNIT_ORDER[kind % 8]
+		var is_in := kind % 16 != 15 and kind & 8 != 0
 		seen[id] = true
 		var u = _units_by_id.get(id)
 		if u == null or not is_instance_valid(u):
 			u = spawn_unit(kind / 16, type_id, pos, id)
-		u.apply_net(pos, hp_frac * GameData.stats_of(type_id)["hp"], shots, shot_to, heat)
+		u.apply_net(pos, hp_frac * GameData.stats_of(type_id)["hp"], shots, shot_to, heat, is_in)
 	for id in _units_by_id.keys():
 		if not seen.has(id):
 			_units_by_id[id].net_remove()
@@ -681,6 +794,8 @@ func _receive_state(s: Array) -> void:
 			hqs[f].apply_net(s[3][f])
 	jail_counts = s[4]
 	police.unpack(s[5])
+	for i in backlots.size():
+		backlots[i].unpack(s[6][i])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -792,6 +907,47 @@ func _net_bribe(i: int) -> void:
 		_do_bribe(f, i)
 
 
+func request_enter(units: Array, b) -> void:
+	if is_authority:
+		issue_enter(units, b)
+	else:
+		_net_enter.rpc_id(1, _ids(units), b.index)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_enter(ids: PackedInt32Array, index: int) -> void:
+	var f := _sender_family()
+	if f >= 0 and index >= 0 and index < businesses.size():
+		issue_enter(_own_units(f, ids), businesses[index])
+
+
+func request_build(l, k: String) -> void:
+	if is_authority:
+		_do_build(local_family, l.index, k)
+	else:
+		_net_build.rpc_id(1, l.index, k)
+
+
+func _do_build(family: int, i: int, k: String) -> String:
+	if i < 0 or i >= backlots.size():
+		return "No such lot"
+	var l = backlots[i]
+	var err: String = l.build_error(family, k, money[family])
+	if err == "":
+		money[family] -= GameData.ILLEGAL_TYPES[k]["cost"]
+		l.build(family, k)
+		if autoplay:
+			print("AUTOPLAY: %s opened a %s in %s at %.0fs" % [GameData.FAMILY_SHORT[family], l.type_name(), districts[l.district].district_name, match_time])
+	return err
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_build(i: int, k: String) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_build(f, i, k)
+
+
 func request_takeover(b) -> void:
 	if is_authority:
 		_do_takeover(local_family, b.index)
@@ -887,6 +1043,10 @@ func _client_bot(delta: float) -> void:
 	if mine.is_empty():
 		return
 	var hq_pos: Vector2 = hqs[local_family].position
+	for l in backlots:
+		if l.build_error(local_family, "distillery", money[local_family]) == "":
+			request_build(l, "distillery")
+			break
 	var targets := businesses.filter(func(b):
 		return b.owner_family == GameData.NEUTRAL or is_enemy(local_family, b.owner_family))
 	if targets.is_empty() or mine.size() >= 15:
@@ -901,7 +1061,8 @@ func _client_bot(delta: float) -> void:
 		return
 	targets.sort_custom(func(a, b): return a.center().distance_to(hq_pos) < b.center().distance_to(hq_pos))
 	for i in mine.size():
-		request_move([mine[i]], targets[(i / 2) % targets.size()].center(), true)
+		if mine[i].is_idle():
+			request_enter([mine[i]], targets[(i / 2) % targets.size()])
 
 
 # --- Player commands ----------------------------------------------------------
@@ -1025,6 +1186,7 @@ func _handle_key(event: InputEventKey) -> void:
 				set_selection([])
 				select_business(null)
 				select_precinct(-1)
+				select_lot(null)
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
@@ -1064,12 +1226,14 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 	if drag_active:
 		var box := Rect2(drag_start, wp - drag_start).abs()
 		for u in get_units(local_family):
-			if box.has_point(u.position):
+			if u.inside == null and box.has_point(u.position):
 				picked.append(u)
 	else:
 		var best = null
 		var best_d := INF
 		for u in get_units(local_family):
+			if u.inside != null:
+				continue
 			var dist: float = wp.distance_to(u.position)
 			if dist < u.radius + 6.0 and dist < best_d:
 				best = u
@@ -1091,6 +1255,11 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 			if b != null:
 				set_selection([])
 				select_business(b)
+				return
+			var l = lot_at(wp)
+			if l != null:
+				set_selection([])
+				select_lot(l)
 				return
 	if additive:
 		for u in selected:
@@ -1115,21 +1284,12 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		return
 	var b = business_at(wp, 0.0)
 	if b != null:
-		# Send the crew to lean on that business; spread them along its front.
-		var spots := []
-		for i in selected.size():
-			spots.append(b.center() + Vector2((i % 3 - 1) * 26.0, (i / 3) * 24.0 - 12.0))
-		if is_authority:
-			for i in selected.size():
-				if attack_move:
-					selected[i].command_attack_move(spots[i])
-				else:
-					selected[i].command_move(spots[i])
-		else:
-			for i in selected.size():
-				request_move([selected[i]], spots[i], attack_move)
+		# Send the crew in through the front door to take it over.
+		if b.is_secured_by(local_family) and not b.contested:
+			hud.notify("%s is already ours" % b.business_name)
+		request_enter(selected, b)
 		select_business(b)
-		markers.append({"pos": b.center(), "age": 0.0, "attack": attack_move})
+		markers.append({"pos": b.door(), "age": 0.0, "attack": false})
 		return
 	request_move(selected, wp, attack_move)
 	markers.append({"pos": wp, "age": 0.0, "attack": attack_move})
@@ -1142,6 +1302,37 @@ func select_business(b) -> void:
 	if b != null:
 		b.highlighted = true
 		select_precinct(-1)
+		select_lot(null)
+
+
+func lot_at(p: Vector2):
+	for l in backlots:
+		if l.rect.has_point(p):
+			return l
+	return null
+
+
+func select_lot(l) -> void:
+	if selected_lot != null:
+		selected_lot.highlighted = false
+	selected_lot = l
+	if l != null:
+		l.highlighted = true
+		select_business(null)
+		select_precinct(-1)
+
+
+## Start an illegal operation on the selected lot.
+func build_selected(k: String) -> void:
+	var l = selected_lot
+	if l == null or game_over:
+		return
+	var err: String = l.build_error(local_family, k, money[local_family])
+	if err != "":
+		hud.notify(err)
+		return
+	request_build(l, k)
+	hud.notify("We opened a %s in %s" % [GameData.ILLEGAL_TYPES[k]["name"], districts[l.district].district_name])
 
 
 func select_precinct(i: int) -> void:
@@ -1149,6 +1340,7 @@ func select_precinct(i: int) -> void:
 	police.queue_redraw()
 	if i >= 0:
 		select_business(null)
+		select_lot(null)
 
 
 func bribe_selected() -> void:
