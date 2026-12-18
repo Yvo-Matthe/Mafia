@@ -128,8 +128,9 @@ func takeover_error(f: int, money: float) -> String:
 
 
 ## Host side: `counts[f]` is how many of family f's crew stand at this
-## business. Crew of exactly one team move the meter.
-func update_extortion(delta: float, counts: Array, teams: Array) -> void:
+## business, and `power[f]` their Talk multipliers added up. Crew of exactly
+## one team move the meter.
+func update_extortion(delta: float, counts: Array, teams: Array, power: Array = []) -> void:
 	var was := [owner_family, status, control_family, int(control), contested]
 	presence = counts
 	var team_counts := {}
@@ -151,7 +152,12 @@ func update_extortion(delta: float, counts: Array, teams: Array) -> void:
 		for f in counts.size():
 			if teams[f] == team and counts[f] > 0 and (leader < 0 or counts[f] > counts[leader]):
 				leader = f
-		var amount: float = GameData.EXTORT_RATE * mini(team_counts[team], GameData.MAX_EXTORTERS) * delta
+		var team_power := 0.0
+		for f in counts.size():
+			if teams[f] == team and counts[f] > 0:
+				team_power += power[f] if f < power.size() else float(counts[f])
+		var avg_talk: float = team_power / team_counts[team]
+		var amount: float = GameData.EXTORT_RATE * mini(team_counts[team], GameData.MAX_EXTORTERS) * avg_talk * delta
 		if owner_family != GameData.NEUTRAL:
 			if teams[owner_family] == team:
 				control = minf(control + amount, 100.0)

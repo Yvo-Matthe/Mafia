@@ -30,7 +30,9 @@ const FAMILY_COLORS := [
 	Color(0.30, 0.80, 0.42), Color(0.95, 0.74, 0.20),
 ]
 
+## Types you can hire. Every type that travels over the network, in order.
 const UNIT_ORDER := ["thug", "enforcer", "hitman"]
+const UNIT_KINDS := ["thug", "enforcer", "hitman", "boss"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
@@ -47,7 +49,16 @@ const UNIT_TYPES := {
 		"hp": 70.0, "damage": 32.0, "range": 170.0, "cooldown": 1.6,
 		"speed": 95.0, "radius": 9.0,
 	},
+	# One per family, never hired. If the boss is killed the family is out;
+	# arrested, he just sits in jail like anyone else.
+	"boss": {
+		"name": "Boss", "letter": "B", "cost": 0, "build_time": 0.0,
+		"hp": 600.0, "damage": 20.0, "range": 120.0, "cooldown": 1.0,
+		"speed": 92.0, "radius": 14.0,
+	},
 }
+const BOSS_SKILLS := [4, 4, 4, 4]
+const BOSS_COLOR := Color(0.95, 0.80, 0.30)
 
 # --- Rackets -----------------------------------------------------------------
 # Crew standing at a business lean on it. A free business starts paying
@@ -175,6 +186,7 @@ const COP_STATS := {
 	"hp": 140.0, "damage": 10.0, "range": 60.0, "cooldown": 0.9,
 	"speed": 110.0, "radius": 11.0,
 }
+const COP_SKILLS := [3, 2, 1, 1]  # eyes, shooting, stealth, talk
 const COP_COLOR := Color(0.20, 0.30, 0.62)
 const HEAT_PER_KILL := 1.0
 const HEAT_PER_COP_KILL := 2.0
@@ -211,3 +223,198 @@ const CHIEFS := [
 
 static func stats_of(type_id: String) -> Dictionary:
 	return COP_STATS if type_id == "cop" else UNIT_TYPES[type_id]
+
+
+# --- Gangster skills -----------------------------------------------------------
+# Every gangster has four skills, 1 (green) to 5 (the best on the street):
+#   Eyes      how far it sees, and from how far it recognises a rival
+#   Shooting  how hard and how well it hits
+#   Stealth   how close others must come to recognise it; less heat per kill
+#   Talk      leans on businesses faster and gets cheaper bribes
+# Hires come with random skills and cost more the better they are. Skills
+# grow slowly with use. A veteran can be promoted once into a specialist,
+# which lifts one skill past the normal cap and gives a title.
+# All of a gangster's skill data is plain ints, floats and strings (see
+# Unit.skill_state()), so it saves and travels over the network as is.
+const SKILLS := ["eyes", "shooting", "stealth", "talk"]
+const SKILL_NAMES := ["Eyes", "Shooting", "Stealth", "Talk"]
+const EYES := 0
+const SHOOTING := 1
+const STEALTH := 2
+const TALK := 3
+const SKILL_MAX := 5  # cap for hiring and training
+const SPECIAL_LEVEL := 7  # a specialist's signature skill
+
+## Hiring price: the type's base cost plus this much per skill at each level,
+## so one 5 costs far more than two 3s. A 1/1/1/1 thug costs $150; a
+## 5/5/5/5 hitman about $1,600.
+const SKILL_PRICE := [0, 0, 30, 80, 160, 280]
+## Which skills each type tends to be good at (rolled with an extra die).
+const TYPE_TALENTS := {
+	"thug": [TALK],
+	"boss": [],
+	"enforcer": [EYES, SHOOTING],
+	"hitman": [SHOOTING, STEALTH],
+}
+
+## The hiring board: this many candidates wait at each family's HQ.
+const BOARD_SIZE := 4
+const BOARD_REFRESH := 40.0  # seconds before the oldest candidate leaves
+## Family reputation = businesses held + REP_PER_DISTRICT per district run.
+## More reputation draws better recruits: the best skill a candidate can
+## roll goes up at each threshold.
+const REP_PER_DISTRICT := 5
+const REP_TIERS := [0, 60, 180]  # skill cap 3, then 4, then 5
+const REP_TIER_NAMES := ["Street crew", "Known outfit", "Feared family"]
+
+## Experience needed to go from level L to L + 1 is XP_PER_LEVEL * L.
+const XP_PER_LEVEL := 12.0
+const XP_HIT := 1.0  # shooting, per hit landed
+const XP_KILL := 4.0  # shooting, per kill
+const XP_QUIET_KILL := 3.0  # stealth, per kill that doesn't make it wanted
+const XP_SHOOK_OFF := 10.0  # stealth, when the police stop looking for it
+const XP_EXTORT := 0.25  # talk, per second leaning on a business
+const XP_SPOT := 3.0  # eyes, per enemy it picks out on its own
+const XP_PATROL := 0.08  # eyes, per second walking the streets
+
+## Promotion into a specialist.
+const VETERAN_TOTAL := 15  # skills added up before a gangster can be promoted
+const PROMOTE_COST := 800
+const MAX_SPECIALISTS := 3  # per family, so they stay special
+const SPECIALTIES := {
+	"lookout": {"name": "Lookout", "skill": EYES, "blurb": "Eyes 7: sees and recognises rivals from much further"},
+	"sharpshooter": {"name": "Sharpshooter", "skill": SHOOTING, "blurb": "Shooting 7 and a third more range"},
+	"ghost": {"name": "Ghost", "skill": STEALTH, "blurb": "Stealth 7: hard to recognise, kills barely raise heat"},
+	"fixer": {"name": "Fixer", "skill": TALK, "blurb": "Talk 7: fast rackets and bribes at half price"},
+}
+const SPECIALTY_ORDER := ["lookout", "sharpshooter", "ghost", "fixer"]
+const SPECIALIST_HP := 1.25  # specialists are tougher too
+
+const FIRST_NAMES := [
+	"Sal", "Vinnie", "Tony", "Frankie", "Joey", "Mickey", "Lou", "Carmine", "Paulie", "Benny",
+	"Nicky", "Sonny", "Rocco", "Eddie", "Jimmy", "Angelo", "Tommy", "Gino", "Max", "Duke",
+	"Bugsy", "Dutch", "Lucky", "Fats", "Rosa", "Stella", "Dot", "Nell", "Ida", "Bella", "Mae", "Vera",
+]
+const NICKNAMES := [
+	"the Knife", "the Bull", "Two Guns", "the Ghost", "Fingers", "the Mouth", "Big", "Little",
+	"the Weasel", "Ice", "the Priest", "Scarface", "the Hammer", "Slick", "the Fox", "Lefty",
+]
+const LAST_NAMES := [
+	"Russo", "Esposito", "Romano", "Greco", "Marino", "Costa", "Ricci", "Bruno", "Galli", "Conti",
+	"Moretti", "De Luca", "Barbieri", "Ferraro", "Lombardi", "Gallo", "O'Hara", "Malone", "Kelly",
+	"Doyle", "Novak", "Kowalski", "Weiss", "Klein", "Rosen", "Levine", "Byrne", "Quinn",
+]
+
+
+## A name id packs first name, nickname (0 = none) and surname into 16 bits.
+static func gangster_name(name_id: int) -> String:
+	var first: String = FIRST_NAMES[(name_id >> 10) % FIRST_NAMES.size()]
+	var nick: int = (name_id >> 5) & 31
+	var last: String = LAST_NAMES[(name_id & 31) % LAST_NAMES.size()]
+	if nick > 0 and nick <= NICKNAMES.size():
+		return "%s \"%s\" %s" % [first, NICKNAMES[nick - 1], last]
+	return "%s %s" % [first, last]
+
+
+static func random_name_id(rng: RandomNumberGenerator) -> int:
+	var nick := rng.randi_range(1, NICKNAMES.size()) if rng.randf() < 0.35 else 0
+	return (rng.randi_range(0, FIRST_NAMES.size() - 1) << 10) | (nick << 5) | rng.randi_range(0, LAST_NAMES.size() - 1)
+
+
+static func skill_cap_for_reputation(rep: int) -> int:
+	var cap := 3
+	for i in range(1, REP_TIERS.size()):
+		if rep >= REP_TIERS[i]:
+			cap = 3 + i
+	return mini(cap, SKILL_MAX)
+
+
+static func reputation_tier(rep: int) -> int:
+	var tier := 0
+	for i in REP_TIERS.size():
+		if rep >= REP_TIERS[i]:
+			tier = i
+	return tier
+
+
+## Random skills for a new face. Most are average; the type's talents get a
+## second roll and keep the better one.
+static func roll_skills(type_id: String, cap: int, rng: RandomNumberGenerator) -> Array:
+	var out := []
+	for k in SKILLS.size():
+		var lvl := _roll(cap, rng)
+		if TYPE_TALENTS[type_id].has(k):
+			lvl = maxi(lvl, _roll(cap, rng))
+		out.append(lvl)
+	return out
+
+
+static func _roll(cap: int, rng: RandomNumberGenerator) -> int:
+	# Roughly bell-shaped between 1 and cap, so top skills are rare.
+	return clampi(1 + int(floor((rng.randf() + rng.randf()) / 2.0 * cap)), 1, cap)
+
+
+static func hire_price(type_id: String, skills: Array) -> int:
+	var price: int = UNIT_TYPES[type_id]["cost"]
+	for lvl in skills:
+		price += SKILL_PRICE[clampi(lvl, 0, SKILL_PRICE.size() - 1)]
+	return price
+
+
+static func skill_total(skills: Array) -> int:
+	var t := 0
+	for lvl in skills:
+		t += lvl
+	return t
+
+
+static func xp_to_next(level: int) -> float:
+	return XP_PER_LEVEL * level
+
+
+# Effect hooks. Other systems (fog of war, recognition, the police) read
+# skills only through these, so balance lives here.
+
+## Shooting: damage multiplier. 1 = 0.85x, 3 = 1.15x, 5 = 1.45x, 7 = 1.75x.
+static func damage_mult(shooting: int) -> float:
+	return 0.7 + 0.15 * shooting
+
+
+## Eyes: how far beyond its weapon range a gangster notices enemies on its own.
+static func aggro_range(eyes: int) -> float:
+	return 60.0 + 30.0 * eyes
+
+
+## Eyes: how far a gangster sees (for fog of war). 3 = 400, 5 = 520, 7 = 640.
+static func sight_range(eyes: int) -> float:
+	return 220.0 + 60.0 * eyes
+
+
+## How close a watcher with `eyes` must be to tell that a figure with
+## `stealth` is a rival gangster (or a bought chief, stealth 1) rather than
+## someone walking the street. Never less than arm's length.
+static func recognise_range(eyes: int, stealth: int) -> float:
+	return maxf(50.0, 90.0 + 45.0 * eyes - 30.0 * stealth)
+
+
+## Stealth: share of the normal heat a kill adds. 1 = 100%, 5 = 40%, 7 = 10%.
+static func heat_mult(stealth: int) -> float:
+	return clampf(1.15 - 0.15 * stealth, 0.1, 1.0)
+
+
+## Stealth: how far a cop spots this gangster when it is wanted.
+static func cop_sight_vs(stealth: int) -> float:
+	return COP_SIGHT * clampf(1.2 - 0.1 * stealth, 0.5, 1.1)
+
+
+## Talk: how hard a gangster leans on a business. 1 = 0.85x, 5 = 1.45x.
+static func extort_mult(talk: int) -> float:
+	return 0.7 + 0.15 * talk
+
+
+## Talk: share of the bribe price paid, using the best talker the family has
+## inside that precinct. 1 = 100%, 5 = 60%, Fixer = 50%.
+static func bribe_mult(best_talk: int) -> float:
+	if best_talk <= 0:
+		return 1.0
+	return clampf(1.1 - 0.1 * best_talk, 0.5, 1.0)
