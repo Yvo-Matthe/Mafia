@@ -88,7 +88,7 @@ func _ready() -> void:
 	_queue = _label(col, 14)
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / lean on a business · A + click: attack-move · S: stop\nClick a business: details · T: take it over · Click a police station, B: bribe the chief · Tab: territory · F: select all · 1/2/3: recruit · H: home\nP: pause · Arrows, screen edge or middle-drag: pan · Wheel: zoom"
+	help.text = "Left-drag: select · Right-click: move / attack / lean on a business\nA + click: attack-move · S: stop · F: select all · 1/2/3: recruit · H: home\nClick a business: details, T: take it over · Click a police station, B: bribe\nTab: territory · P: pause · Arrows, screen edge or middle-drag: pan · Wheel: zoom"
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -262,8 +262,8 @@ func _update_precinct_panel() -> void:
 		lines.append("Nobody pays him off right now")
 	if pr["grudge"] == p:
 		lines.append("He holds a grudge: we shot his men, so he won't take our money for now")
-	lines.append("Paid off, his cops ignore our gangsters in this precinct, even wanted ones,")
-	lines.append("and kills here add no heat. Shooting one of his cops ends the deal.")
+	lines.append("Paid off, his cops ignore our crew here, even wanted gangsters,")
+	lines.append("and kills here add no heat. Shooting a cop ends the deal.")
 	_biz_info.text = "\n".join(lines)
 	var cost: int = main.police.bribe_cost(i, p)
 	var err: String = main.police.bribe_error(i, p, main.money[p])
