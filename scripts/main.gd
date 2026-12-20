@@ -105,6 +105,13 @@ var online := false
 var drag_active := false
 var drag_start := Vector2.ZERO
 var markers: Array = []  # {pos, age, attack}
+## Pings allies dropped on the map for each other: {pos, family, age}. Shown
+## only to the pinging family's team; computer allies answer them.
+var pings: Array = []
+var _ping_cooldown := [0.0, 0.0, 0.0, 0.0]
+## A family asked its allies for help at a spot (raised where the match is
+## simulated, so computer allies can answer).
+signal ally_ping(family: int, pos: Vector2)
 
 var _units_by_id := {}
 var _next_unit_id := 1
@@ -485,11 +492,28 @@ func _publish_newspaper(number: int) -> void:
 		stories.append("Rumours of envelopes changing hands at %d police station%s." % [w["bribes"], "" if w["bribes"] == 1 else "s"])
 	if stories.is_empty():
 		stories.append("Nothing much happened. The city held its breath.")
+	var godfather := -1
+	if Net.win_on(GameData.WIN_GODFATHER):
+		var ranking := godfather_ranking()
+		var race: Array = ranking.map(func(t): return "%s $%s" % [team_name(t), GameData.money_text(godfather_score(t))])
+		var weeks := Net.win_target(GameData.WIN_GODFATHER)
+		if number >= weeks and not ranking.is_empty():
+			godfather = ranking[0]
+			headline = "%s NAMED GODFATHER OF THE CITY" % team_name(godfather).to_upper()
+			stories.push_front("After %d week%s %s stand%s above all others. Final standing: %s." % [
+				weeks, "" if weeks == 1 else "s", team_name(godfather), "" if team_name(godfather).ends_with("families") else "s", ", ".join(race)])
+		elif not ranking.is_empty():
+			var left := weeks - number
+			stories.push_front("The race to be Godfather, %d week%s to go: %s." % [left, "" if left == 1 else "s", ", ".join(race)])
 	var paper := {"week": number, "headline": headline, "stories": stories}
 	_reset_week()
 	if online:
 		_net_newspaper.rpc(paper)
 	_show_newspaper(paper)
+	if godfather >= 0 and not game_over:
+		_end_match(godfather, "%s %s the Godfather after %d week%s, with a score of $%s." % [
+			team_name(godfather), "are" if team_name(godfather).ends_with("families") else "is", Net.win_target(GameData.WIN_GODFATHER),
+			"" if Net.win_target(GameData.WIN_GODFATHER) == 1 else "s", GameData.money_text(godfather_score(godfather))])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1078,6 +1102,11 @@ func _physics_process(delta: float) -> void:
 	for m in markers:
 		m["age"] += delta
 	markers = markers.filter(func(m): return m["age"] < 0.6)
+	for pg in pings:
+		pg["age"] += delta
+	pings = pings.filter(func(pg): return pg["age"] < GameData.PING_TIME)
+	for f in _ping_cooldown.size():
+		_ping_cooldown[f] = maxf(0.0, _ping_cooldown[f] - delta)
 	_tick_clock()
 	_sight_timer -= delta
 	if _sight_timer <= 0.0:
@@ -1207,15 +1236,75 @@ func _check_victory() -> void:
 		if not eliminated[f]:
 			alive[teams[f]] = true
 	if alive.size() <= 1:
+		# Even with Last family standing off there is nobody left to beat.
 		var team: int = alive.keys()[0] if alive.size() == 1 else -1
 		_end_match(team, "Every rival boss is dead.")
 		return
-	var owner_teams := {}
+	if Net.win_on(GameData.WIN_CONTROL):
+		var need := districts_needed()
+		for team in alive:
+			var held := team_districts(team)
+			if held >= need:
+				var verb := "control" if team_name(team).ends_with("families") else "controls"
+				if held >= districts.size():
+					_end_match(team, "%s %s every district in the city." % [team_name(team), verb])
+				else:
+					_end_match(team, "%s %s %d of the city's %d districts." % [team_name(team), verb, held, districts.size()])
+				return
+	if Net.win_on(GameData.WIN_FORTUNE):
+		for team in alive:
+			var cash := team_cash(team)
+			if cash >= Net.win_target(GameData.WIN_FORTUNE):
+				_end_match(team, "%s made a fortune: $%s in cash." % [team_name(team), GameData.money_text(cash)])
+				return
+
+
+# --- Ways to win ---------------------------------------------------------------
+
+## Districts a side must control to win by City control.
+func districts_needed() -> int:
+	return maxi(1, ceili(districts.size() * Net.win_target(GameData.WIN_CONTROL) / 100.0))
+
+
+func team_districts(team: int) -> int:
+	var n := 0
 	for d in districts:
-		owner_teams[teams[d.controller] if d.controller >= 0 else -1] = true
-	if owner_teams.size() == 1 and not owner_teams.has(-1):
-		var team: int = owner_teams.keys()[0]
-		_end_match(team, "%s %s every district in the city." % [team_name(team), "control" if team_name(team).ends_with("families") else "controls"])
+		if d.controller >= 0 and teams[d.controller] == team:
+			n += 1
+	return n
+
+
+## Fortune: the cash of a side's living families together.
+func team_cash(team: int) -> int:
+	var n := 0
+	for f in active_families():
+		if teams[f] == team and not eliminated[f]:
+			n += money[f]
+	return n
+
+
+## Godfather by date: a side's cash plus the worth of its families' reputation.
+func godfather_score(team: int) -> int:
+	var n := 0
+	for f in active_families():
+		if teams[f] == team and not eliminated[f]:
+			n += money[f] + reputation(f) * GameData.SCORE_PER_REPUTATION
+	return n
+
+
+## Sides with a living family, best Godfather score first.
+func godfather_ranking() -> Array:
+	var sides := []
+	for f in active_families():
+		if not eliminated[f] and not sides.has(teams[f]):
+			sides.append(teams[f])
+	sides.sort_custom(func(a, b): return godfather_score(a) > godfather_score(b))
+	return sides
+
+
+## Weeks left until the Godfather is named; 0 in the final week.
+func godfather_weeks_left() -> int:
+	return maxi(0, Net.win_target(GameData.WIN_GODFATHER) - int(total_hours() / (24.0 * 7.0)) - 1)
 
 
 ## A family whose boss dies is out: its crew scatters and its blocks go neutral.
@@ -1456,6 +1545,120 @@ func _sender_family() -> int:
 	return f if f >= 0 and not eliminated[f] else -1
 
 
+# --- Co-op between allies ---------------------------------------------------
+
+## Families still in the game on f's team, f itself left out.
+func allies_of(f: int) -> Array:
+	return active_families().filter(func(g): return g != f and teams[g] == teams[f] and not eliminated[g])
+
+
+## Drop a ping at p for our allies to see.
+func request_ping(p: Vector2) -> void:
+	if game_over or eliminated[local_family]:
+		return
+	if allies_of(local_family).is_empty():
+		hud.notify("You have no allies to call. Put families on one team in the match setup.")
+		return
+	if is_authority:
+		do_ping(local_family, p)
+	else:
+		_net_ping_request.rpc_id(1, p)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_ping_request(p: Vector2) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		do_ping(f, p)
+
+
+## Authority side: family f calls its allies to p.
+func do_ping(f: int, p: Vector2) -> void:
+	if _ping_cooldown[f] > 0.0 or eliminated[f]:
+		return
+	_ping_cooldown[f] = GameData.PING_COOLDOWN
+	p = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
+	_show_ping(f, p)
+	if online:
+		_net_ping.rpc(f, p)
+	if autoplay:
+		print("AUTOPLAY: %s pings allies at (%d, %d) at %.0fs" % [GameData.FAMILY_SHORT[f], p.x, p.y, match_time])
+	ally_ping.emit(f, p)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_ping(f: int, p: Vector2) -> void:
+	_show_ping(f, p)
+
+
+func _show_ping(f: int, p: Vector2) -> void:
+	if teams[f] != teams[local_family]:
+		return  # rivals never see our calls
+	pings.append({"pos": p, "family": f, "age": 0.0})
+	if f != local_family:
+		var d = district_at(p)
+		hud.notify("The %ss need help%s (V to answer with a ping)" % [GameData.FAMILY_SHORT[f], "" if d == null else " in " + d.district_name])
+
+
+## Hand GIFT_AMOUNT to the ally who needs it most.
+func request_gift() -> void:
+	if game_over or eliminated[local_family]:
+		return
+	if allies_of(local_family).is_empty():
+		hud.notify("You have no allies to send money to.")
+		return
+	if money[local_family] <= 0:
+		hud.notify("We have no money to give.")
+		return
+	if is_authority:
+		do_gift(local_family)
+	else:
+		_net_gift_request.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_gift_request() -> void:
+	var f := _sender_family()
+	if f >= 0:
+		do_gift(f)
+
+
+## Authority side: family f gives up to `amount` to an ally (the poorest one
+## unless `to` names one). Returns what was sent.
+func do_gift(f: int, to := -1, amount := GameData.GIFT_AMOUNT) -> int:
+	var allies := allies_of(f)
+	if allies.is_empty():
+		return 0
+	if to < 0 or not allies.has(to):
+		to = allies[0]
+		for g in allies:
+			if money[g] < money[to]:
+				to = g
+	amount = mini(amount, money[f])
+	if amount <= 0:
+		return 0
+	money[f] -= amount
+	money[to] += amount
+	_gift_note(f, to, amount)
+	if online:
+		_net_gift_note.rpc(f, to, amount)
+	if autoplay:
+		print("AUTOPLAY: %s gives $%d to %s at %.0fs" % [GameData.FAMILY_SHORT[f], amount, GameData.FAMILY_SHORT[to], match_time])
+	return amount
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_gift_note(f: int, to: int, amount: int) -> void:
+	_gift_note(f, to, amount)
+
+
+func _gift_note(f: int, to: int, amount: int) -> void:
+	if f == local_family:
+		hud.notify("Sent $%d to the %ss" % [amount, GameData.FAMILY_SHORT[to]])
+	elif to == local_family:
+		hud.notify("The %ss sent us $%d" % [GameData.FAMILY_SHORT[f], amount])
+
+
 # --- Orders (applied directly on the host, sent to it from a client) ------
 
 func request_recruit(slot: int) -> void:
@@ -1690,6 +1893,10 @@ func _client_bot(delta: float) -> void:
 		return
 	_bot_timer = 2.0
 	request_recruit(randi() % GameData.BOARD_SIZE)
+	if not allies_of(local_family).is_empty() and randi() % 4 == 0:
+		request_ping(hqs[local_family].position if hqs[local_family] != null else GameData.WORLD_SIZE / 2.0)
+		if money[local_family] > 1500:
+			request_gift()
 	for u in get_units(local_family):
 		for spec in GameData.SPECIALTY_ORDER:
 			if promote_error(local_family, u, spec) == "" and money[local_family] > 1500:
@@ -1793,6 +2000,7 @@ func make_save() -> Dictionary:
 		"slot_teams": Net.slots.map(func(s): return s["team"]),
 		"teams": teams.duplicate(),
 		"eliminated": eliminated.duplicate(),
+		"win_rules": Net.win_rules.duplicate(true),
 		"business_count": businesses.size(),
 		"match_time": match_time,
 		"money": money.duplicate(),
@@ -1819,6 +2027,7 @@ func make_save() -> Dictionary:
 ## Puts a saved match back on top of the freshly built city.
 func _apply_save(s: Dictionary) -> void:
 	match_time = float(s["match_time"])
+	Net.win_rules = Net.clean_win_rules(s.get("win_rules"))
 	for f in GameData.MAX_FAMILIES:
 		money[f] = int(s["money"][f])
 		eliminated[f] = bool(s["eliminated"][f])
@@ -2069,6 +2278,10 @@ func _handle_key(event: InputEventKey) -> void:
 				bail_selected()
 			else:
 				bribe_selected()
+		KEY_V:
+			request_ping(get_global_mouse_position())
+		KEY_M:
+			request_gift()
 		KEY_TAB:
 			hud.toggle_territory()
 		KEY_ESCAPE:
@@ -2213,6 +2426,13 @@ func select_business(b) -> void:
 		b.highlighted = true
 		select_precinct(-1)
 		select_lot(null)
+
+
+func district_at(p: Vector2):
+	for d in districts:
+		if d.rect.grow(GameData.STREET / 2.0).has_point(p):
+			return d
+	return null
 
 
 func lot_at(p: Vector2):

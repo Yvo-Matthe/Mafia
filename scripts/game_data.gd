@@ -569,3 +569,16 @@ static func bribe_mult(best_talk: int) -> float:
 	if best_talk <= 0:
 		return 1.0
 	return clampf(1.1 - 0.1 * best_talk, 0.5, 1.0)
+
+
+## Co-op. Allies can call each other to a spot on the map (V) and hand each
+## other money (M). Computer allies answer calls with spare crew, help defend
+## an ally's HQ, and bail out an ally who runs dry.
+const PING_TIME := 4.0  # seconds a call stays on the map
+const PING_COOLDOWN := 2.0
+const GIFT_AMOUNT := 500
+const AI_GIFT_RICH := 2500  # a computer ally with this much helps out...
+const AI_GIFT_POOR := 300  # ...an ally down to this much
+const AI_GIFT_EVERY := 60.0  # at most once a minute
+const AI_PING_ANSWER := 0.5  # share of its crew a computer ally sends
+const ALLY_HELP_RADIUS := 1400.0  # computer allies defend HQs this close
