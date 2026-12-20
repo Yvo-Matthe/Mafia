@@ -49,6 +49,8 @@ func _draw() -> void:
 	for u in main.get_units():
 		if u.inside != null and main.is_enemy(main.local_family, u.family):
 			continue  # rivals inside a building are out of sight
+		if not main.can_see(main.local_family, u):
+			continue
 		draw_rect(Rect2(_to_map(u.position) - Vector2(1.5, 1.5), Vector2(3, 3)), GameData.FAMILY_COLORS[u.family].lightened(0.45))
 		if u.is_wanted():
 			draw_arc(_to_map(u.position), 4.0, 0.0, TAU, 10, Color(0.95, 0.25, 0.2), 1.0)

@@ -83,7 +83,7 @@ func shown_payroll(i: int) -> int:
 		return GameData.NEUTRAL
 	var sight: float = main.sight_factor()
 	for u in main.get_units():
-		if main.teams[u.family] == main.teams[lf] and u.position.distance_to(chief.position) <= maxf(u.stats["spot"] * sight, GameData.BRIBE_REACH):
+		if main.teams[u.family] == main.teams[lf] and u.position.distance_to(chief.position) <= maxf(u.spot_range() * sight, GameData.BRIBE_REACH):
 			return payer
 	return GameData.NEUTRAL
 

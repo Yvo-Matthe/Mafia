@@ -18,13 +18,9 @@ const NEUTRAL := -1
 ## Family index used by the police. They belong to no team.
 const POLICE := 4
 
-const START_MONEY := 600
-## Clock speed in in-game minutes per real second: 1 makes an in-game hour
-## last a real minute, 2 makes it 30 seconds, 0.5 two minutes. A day has 24
-## hours. Everything a family earns is paid out on the hour.
-const CLOCK_SPEED := 1.0
-const HOUR_SECONDS := 60.0 / CLOCK_SPEED
-const START_HOUR := 8  # the clock starts at 8 in the morning of day 1
+const START_MONEY := 900  # no starting turf, so a little more cash
+## Everything a family earns is paid out on the hour of the city clock (see
+## CLOCK_SPEEDS for how long an hour lasts).
 const HQ_INCOME := 500  # paid every hour while the HQ stands
 const POP_CAP := 30
 const QUEUE_MAX := 5
@@ -37,8 +33,8 @@ const FAMILY_COLORS := [
 ]
 
 ## Types you can hire. Every type that travels over the network, in order.
-const UNIT_ORDER := ["thug", "enforcer", "hitman"]
-const UNIT_KINDS := ["thug", "enforcer", "hitman", "boss"]
+const UNIT_ORDER := ["thug", "enforcer", "hitman", "lookout"]
+const UNIT_KINDS := ["thug", "enforcer", "hitman", "lookout", "boss"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
@@ -67,7 +63,7 @@ const UNIT_TYPES := {
 	"boss": {
 		"name": "Boss", "letter": "B", "cost": 0, "build_time": 0.0,
 		"hp": 600.0, "damage": 20.0, "range": 120.0, "cooldown": 1.0,
-		"speed": 92.0, "radius": 14.0,
+		"speed": 92.0, "radius": 14.0, "spot": 200.0,
 	},
 }
 const BOSS_SKILLS := [4, 4, 4, 4]
@@ -332,6 +328,7 @@ const TYPE_TALENTS := {
 	"boss": [],
 	"enforcer": [EYES, SHOOTING],
 	"hitman": [SHOOTING, STEALTH],
+	"lookout": [EYES],
 }
 
 ## The hiring board: this many candidates wait at each family's HQ.
@@ -372,10 +369,6 @@ const SPECIALIST_HP := 1.25  # specialists are tougher too
 ## (and better-trained) gangsters cost more to keep. Specialists draw extra.
 ## A family that can't pay everyone pays the cheapest first; each unpaid
 ## gangster may walk out.
-## The clock: CLOCK_SPEED in-game minutes pass per real second, so at 1 an
-## in-game hour is one real minute and a day is 24 minutes.
-const CLOCK_SPEED := 1.0
-const DAY_SECONDS := 24.0 * 60.0 / CLOCK_SPEED
 const WAGE_SHARE := 0.8
 const SPECIALIST_WAGE := 1.5
 const QUIT_CHANCE := 0.5  # per unpaid gangster
@@ -495,6 +488,18 @@ static func sight_range(eyes: int) -> float:
 ## someone walking the street. Never less than arm's length.
 static func recognise_range(eyes: int, stealth: int) -> float:
 	return maxf(50.0, 90.0 + 45.0 * eyes - 30.0 * stealth)
+
+
+## Eyes: how far a gangster picks rival gangsters out of the crowd, as a
+## share of its type's `spot` range. 1 = 0.8x, 3 = 1x, 5 = 1.2x, 7 = 1.4x.
+static func spot_mult(eyes: int) -> float:
+	return 0.7 + 0.1 * eyes
+
+
+## Stealth: how much closer than usual a watcher has to come to make this
+## gangster out. 1 = 1.1x, 3 = 1x, 5 = 0.9x, 7 = 0.8x.
+static func hidden_mult(stealth: int) -> float:
+	return clampf(1.15 - 0.05 * stealth, 0.6, 1.1)
 
 
 ## Stealth: share of the normal heat a kill adds. 1 = 100%, 5 = 40%, 7 = 10%.
