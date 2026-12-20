@@ -2,7 +2,7 @@
 
 A top-down real-time strategy game for PC. Up to four crime families (the
 Corrados, Morettis, Bellinis and Vitales) fight over a big, scrolling city of
-192 blocks and about 800 businesses, grouped into 48 districts and twelve
+192 blocks and about 1,500 businesses, grouped into 48 districts and twelve
 police precincts. Any family
 can be run by a person, online, or by the computer, and families can team up.
 Lean on bakeries, bars and casinos until they pay you protection, buy out the
@@ -57,9 +57,10 @@ host leaves, the match ends. Online matches can't be paused.
 | Input | Action |
 | --- | --- |
 | Left-click / left-drag | Select a unit / box-select (Shift adds) |
-| Right-click | Move, attack the enemy under the cursor, or lean on the business under it |
+| Right-click | Move, attack the enemy under the cursor, or send crew inside the business under it |
 | Left-click a business | Show its details (owner, takings, takeover price) |
-| T | Take over the selected business |
+| T | Buy out the selected business |
+| Left-click a middle lot | Start an illegal racket there (once you hold the whole block) |
 | Left-click a police station, then B | Bribe that precinct's chief |
 | Tab | Territory screen: income per district |
 | A, then left-click | Attack-move (fight anything on the way) |
@@ -73,24 +74,53 @@ host leaves, the match ends. Online matches can't be paused.
 | P | Pause (single player only) |
 | R | After a match: play again (single player) or back to the menu (online) |
 
-**Rackets.** Every block is lined with businesses, from barbers ($2) to
-casinos ($16+), and richer districts pay more. Send crew to a business
-(right-click it) and they lean on it while they stand there: its meter fills
-at 12 points per second per gangster, up to 3. A free business pays you
-protection, 40% of its takings, once the meter is full. A rival's business has
-to be drained to free first, and one they own outright takes twice as long.
-Rival crews at the same business stall each other.
+**The clock.** The game has a 24-hour clock in the top bar, starting at 8 in
+the morning of day 1. By default it runs at 1 in-game minute per real
+second, so an in-game hour is a real minute (`CLOCK_SPEED` in
+`scripts/game_data.gd`: 2 makes an hour 30 seconds, 0.5 two minutes).
+Everything a family earns is paid out on the hour.
 
-**Takeovers.** Click a business that pays you protection and press **T** (or
-the button) to buy it out for 30x its takings. From then on it pays its full
-takings. Takeovers are the main way to turn cash into income.
+**Blocks.** Every block is 3 x 3 lots: eight businesses facing the streets
+around an empty lot in the middle. Businesses run from barbers ($40 an hour)
+to casinos ($320+), and richer districts pay more.
+
+**Taking over a business.** Select crew and right-click a business. They walk
+to its front door and go inside, and while they are in there the takeover
+meter fills at 12 points per second per gangster (up to 3). A free business
+is yours once the meter is full; a rival's has to be drained to free first,
+and one they bought out takes twice as long. Then your crew walk back out.
+Gangsters inside can't be seen or shot from the street (the small hats on
+the roof show who is in there), but rival crews inside the same building
+shoot it out until one side is left. A business you took over pays you
+protection, 40% of its takings, every hour.
+
+**Buying out.** Click a business that pays you protection and press **T** (or
+the button) to buy it out for two hours of its takings. From then on it pays
+its full takings.
+
+**Illegal rackets.** Hold all eight businesses around a block's middle lot
+and the lot opens up to you (it shows "Open to the" and your family). Click
+it and pick a racket:
+
+| Racket | Cost | Pays per hour | Police raid risk per hour |
+| --- | --- | --- | --- |
+| Distillery | $1200 | $280 | 4% |
+| Numbers Den | $1600 | $380 | 7% |
+| Gambling Den | $2200 | $520 | 10% |
+
+(Pay is before the district's wealth multiplier.) A racket only pays while
+its family still holds the whole block. A raid shuts it for 4 hours, unless
+the precinct's chief is on your payroll, in which case his cops leave it
+alone. A family that takes over all eight buildings around a rival's racket
+takes the racket too. Each family's home district starts with four whole
+blocks, so the first rackets can open after the first payday.
 
 **Districts.** Hold more than half the businesses in a district and you run
-it: it shows your colour and pays a district bonus ($10 to $25) every payout.
+it: it shows your colour and pays a district bonus ($200 to $500) every hour.
 Each family starts running its home district. The **Territory** screen (Tab)
 lists every district with who runs it, your protected and owned businesses,
 rival holdings and what it earns you, plus a breakdown of your income.
-Everything pays every 3 seconds on top of your HQ's base income.
+Everything pays every hour on top of your HQ's base income ($500).
 
 **Units.**
 
@@ -128,9 +158,10 @@ its families run all 48 districts between them. If you are knocked out while
 allies fight on, you can keep watching.
 
 **Computer families.** You are always the Corrados. Each computer family recruits continuously, defends its HQ, sends
-crews of 1 to 2 to shake down the most valuable businesses near them
-(preferring ones that would tip a district), spends spare cash taking over
-the rackets it runs, and after six minutes launches an all-out assault on the
+crews of 1 to 2 into the most valuable businesses near them
+(preferring ones that would complete a block or tip a district), opens the
+best racket it can afford in every whole block it holds, spends spare cash
+buying out the businesses it protects, and after six minutes launches an all-out assault on the
 nearest enemy HQ once it has 22 men.
 
 ## Project layout
@@ -143,8 +174,9 @@ scripts/net.gd         Autoload: lobby seats, teams, and host / client session s
 scripts/menu.gd        Title screen, connecting and the match lobby
 scripts/game_data.gd   All balance numbers, unit stats, city layout, business types, districts
 scripts/main.gd        City building, input, orders, income, victory and network sync
-scripts/district.gd    One district of 2 x 2 blocks: lots, apartment houses, who runs it
-scripts/business.gd    One business: extortion meter, protection, takeover, drawing
+scripts/district.gd    One district of 2 x 2 blocks: lays out the 3 x 3 lots, who runs it
+scripts/business.gd    One business: front door, crew inside, takeover meter, buy-out, drawing
+scripts/backlot.gd     A block's middle lot: unlocks with the whole block, illegal rackets, raids
 scripts/unit.gd        Movement, targeting, combat and heat for one soldier
 scripts/cop.gd         A cop: only goes after wanted gangsters, arrests instead of killing
 scripts/police.gd      Precincts, stations, bribes and the manhunt for wanted gangsters
@@ -168,7 +200,9 @@ the result:
 
 ```
 godot --headless --fixed-fps 60 --path . -- --autoplay
-# AUTOPLAY RESULT: winner=The Moretti Family after 432s (...) districts: ..., Moretti 9 (146 businesses, 146 owned, $1297/interval)
+# AUTOPLAY: Moretti opened a Gambling Den in Harlem Heights at 240s
+# AUTOPLAY: The cops raided the Moretti Gambling Den in Harlem Heights: shut for 4 hours at 540s
+# AUTOPLAY RESULT: winner=The Moretti Family after 624s (...) districts: ..., Moretti 1 (47 businesses, 47 owned, 4 whole blocks, 4 operations, $6814/hour)
 ```
 
 Add `--wanted-test` to make every gangster hunted two minutes in, which

@@ -1,7 +1,10 @@
 class_name Unit
 extends Node2D
 ## A family soldier. Walks where it's told, fights anything hostile nearby
-## when idle or attack-moving, and takes districts just by standing in them.
+## when idle or attack-moving, and takes over a business by walking in its
+## door and staying inside until it's ours. Gangsters inside can't be seen or
+## shot from the street, but rival crews inside the same building shoot it
+## out.
 ## Kills build up heat; a gangster with enough heat is wanted by the police.
 ## Each gangster has a name and four skills (see GameData) that grow with use.
 
@@ -24,6 +27,10 @@ var has_move_order := false
 var attack_move := false
 var move_target := Vector2.ZERO
 var attack_target: Node2D = null
+## The business this gangster is walking to, to go inside.
+var enter_target = null
+## The business this gangster is inside, or null out on the street.
+var inside = null
 
 var _auto_target := false
 var _auto_anchor := Vector2.ZERO
@@ -178,7 +185,17 @@ func is_alive() -> bool:
 
 
 func is_idle() -> bool:
-	return not has_move_order and not has_attack_target()
+	return not has_move_order and not has_attack_target() and enter_target == null and inside == null
+
+
+func is_inside() -> bool:
+	return inside != null
+
+
+## Walk to the business's door and go in to take it over.
+func command_enter(b) -> void:
+	_set_move(b.door(), false)
+	enter_target = b
 
 
 func has_attack_target() -> bool:
@@ -194,12 +211,15 @@ func command_attack_move(p: Vector2) -> void:
 
 
 func command_attack(t: Node2D) -> void:
+	leave_building()
+	enter_target = null
 	attack_target = t
 	_auto_target = false
 	has_move_order = false
 
 
 func command_stop() -> void:
+	enter_target = null
 	has_move_order = false
 	attack_target = null
 
@@ -237,11 +257,32 @@ func take_damage(amount: float, from: Node2D) -> void:
 
 
 func _set_move(p: Vector2, attacking: bool) -> void:
+	leave_building()
+	enter_target = null
 	move_target = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
 	has_move_order = true
 	attack_move = attacking
 	attack_target = null
 	_auto_target = false
+
+
+func _go_inside(b) -> void:
+	inside = b
+	enter_target = null
+	has_move_order = false
+	attack_target = null
+	position = b.center()
+	visible = false
+	main.on_unit_entered(self)
+
+
+## Step back out onto the sidewalk in front of the door.
+func leave_building() -> void:
+	if inside == null:
+		return
+	position = inside.door() + Vector2(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0)) * Vector2(absf(inside.facing.y), absf(inside.facing.x))
+	inside = null
+	visible = true
 
 
 func _acquire(t: Node2D) -> void:
@@ -251,7 +292,7 @@ func _acquire(t: Node2D) -> void:
 
 
 func _is_valid_target(t) -> bool:
-	return t != null and is_instance_valid(t) and t.hp > 0.0 and main.is_enemy(family, t.family)
+	return t != null and is_instance_valid(t) and t.hp > 0.0 and main.is_enemy(family, t.family) and t.get("inside") == null
 
 
 func _die() -> void:
@@ -261,7 +302,8 @@ func _die() -> void:
 
 
 ## Client side: take the host's latest state for this unit.
-func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new_heat := 0.0) -> void:
+func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new_heat := 0.0, is_in := false) -> void:
+	visible = not is_in
 	var was_wanted := is_wanted()
 	var was_hunted := is_hunted()
 	heat = new_heat
@@ -304,6 +346,15 @@ func _physics_process(delta: float) -> void:
 	heat = maxf(heat - GameData.HEAT_DECAY * delta, 0.0)
 	if was_wanted and not is_wanted():
 		gain_xp(GameData.STEALTH, GameData.XP_SHOOK_OFF)
+	if inside != null:
+		_fight_indoors()
+		return
+	if enter_target != null and position.distance_to(enter_target.door()) <= GameData.DOOR_REACH:
+		if enter_target.is_secured_by(family) and not enter_target.contested:
+			command_stop()  # nothing to do in there, it's already ours
+		else:
+			_go_inside(enter_target)
+			return
 
 	if attack_target != null and not _is_valid_target(attack_target):
 		attack_target = null
@@ -346,6 +397,21 @@ func _physics_process(delta: float) -> void:
 	position += step + main.separation(self) * delta
 	position = position.clamp(Vector2(radius, radius), GameData.WORLD_SIZE - Vector2(radius, radius))
 	queue_redraw()
+
+
+## Rival crews inside the same building shoot it out.
+func _fight_indoors() -> void:
+	if _cooldown > 0.0 or not inside.contested:
+		return
+	var foes: Array = main.units_inside(inside).filter(func(u): return main.is_enemy(family, u.family))
+	if foes.is_empty():
+		return
+	var foe = foes[randi() % foes.size()]
+	_cooldown = stats["cooldown"]
+	shots += 1
+	foe.take_damage(stats["damage"], self)
+	if foe.hp <= 0.0:
+		_on_kill(foe)
 
 
 ## Who this unit picks a fight with on its own. Idle crew only go for

@@ -1,9 +1,10 @@
 class_name Business
 extends Node2D
-## One shop, bar or casino on a city block. Crew standing at it lean on it:
-## a free business starts paying its family protection, a rival's has to be
-## drained first. A family can then buy out a business it protects to take
-## over its full takings.
+## One shop, bar or casino on a city block. Crew sent to it walk to its door
+## and go inside to take it over: a free business starts paying its family
+## protection once the meter is full, a rival's has to be drained first. A
+## family can then buy out a business it protects to take over its full
+## takings.
 
 signal owner_changed(business: Business, previous_owner: int)
 
@@ -19,7 +20,7 @@ var type_id := "bar"
 var business_name := ""
 var takings := 0
 var rect := Rect2()
-var faces_down := false  # awning on the bottom edge (faces the street below)
+var facing := Vector2.UP  # the street side, where the door and awning are
 var owner_family := GameData.NEUTRAL
 var status := Status.FREE
 var control_family := GameData.NEUTRAL
@@ -33,14 +34,22 @@ var highlighted := false:
 			queue_redraw()
 
 
-func setup(i: int, d: int, t: String, owner_name: String, r: Rect2, wealth: float, down: bool) -> void:
+## The block this building stands on (index into Main.backlots).
+var block := 0
+## Gangsters inside right now, per family (host side; streamed to clients).
+var inside := [0, 0, 0, 0]
+var owner_name := ""
+
+
+func setup(i: int, d: int, t: String, who: String, r: Rect2, wealth: float, face: Vector2) -> void:
 	index = i
 	district = d
 	type_id = t
 	rect = r
-	faces_down = down
+	facing = face
+	owner_name = who
 	var info: Dictionary = GameData.BUSINESS_TYPES[t]
-	business_name = "%s %s" % [owner_name, info["name"]]
+	business_name = "%s %s" % [who, info["name"]]
 	takings = maxi(1, roundi(info["takings"] * wealth))
 	name = "Business_%d" % i
 	z_index = 0
@@ -48,6 +57,11 @@ func setup(i: int, d: int, t: String, owner_name: String, r: Rect2, wealth: floa
 
 func center() -> Vector2:
 	return rect.get_center()
+
+
+## The spot on the sidewalk in front of the door.
+func door() -> Vector2:
+	return center() + facing * (absf(facing.x) * rect.size.x + absf(facing.y) * rect.size.y) / 2.0 + facing * 12.0
 
 
 func type_name() -> String:
@@ -117,22 +131,23 @@ func take_over(f: int) -> String:
 ## "" if `f` with `money` could take this business over now.
 func takeover_error(f: int, money: float) -> String:
 	if owner_family != f:
-		return "Lean on %s first: it doesn't pay us protection" % business_name
+		return "Take %s over first: send crew inside" % business_name
 	if status == Status.OWNED:
 		return "We already own %s" % business_name
 	if contested or control < 99.9:
 		return "%s isn't safely ours yet" % business_name
 	if money < takeover_cost():
-		return "Taking over %s costs $%d" % [business_name, takeover_cost()]
+		return "Buying out %s costs $%d" % [business_name, takeover_cost()]
 	return ""
 
 
-## Host side: `counts[f]` is how many of family f's crew stand at this
+## Host side: `counts[f]` is how many of family f's crew are inside this
 ## business, and `power[f]` their Talk multipliers added up. Crew of exactly
 ## one team move the meter.
 func update_extortion(delta: float, counts: Array, teams: Array, power: Array = []) -> void:
-	var was := [owner_family, status, control_family, int(control), contested]
+	var was := [owner_family, status, control_family, int(control), contested, inside]
 	presence = counts
+	inside = counts
 	var team_counts := {}
 	for f in counts.size():
 		if counts[f] > 0:
@@ -181,18 +196,20 @@ func update_extortion(delta: float, counts: Array, teams: Array, power: Array = 
 			if control >= 100.0:
 				owner_family = leader
 				status = Status.PROTECTED
-	if was != [owner_family, status, control_family, int(control), contested]:
+	if was != [owner_family, status, control_family, int(control), contested, inside]:
 		queue_redraw()
 	if previous != owner_family:
 		owner_changed.emit(self, previous)
 
 
-## Three bytes for the network: owner + status + contested, meter family,
-## meter.
+## Five bytes for the network: owner + status + contested, meter family,
+## meter, and how many of each family's crew are inside (4 bits each).
 func pack(buf: StreamPeerBuffer) -> void:
 	buf.put_u8((owner_family + 1) | (status << 3) | (int(contested) << 5))
 	buf.put_u8(control_family + 1)
 	buf.put_u8(clampi(roundi(control * 2.55), 0, 255))
+	buf.put_u8(mini(inside[0], 15) | (mini(inside[1], 15) << 4))
+	buf.put_u8(mini(inside[2], 15) | (mini(inside[3], 15) << 4))
 
 
 ## Client side: take the host's latest state.
@@ -203,6 +220,12 @@ func unpack(buf: StreamPeerBuffer) -> void:
 	var new_owner := (a & 7) - 1
 	var new_status: int = (a >> 3) & 3
 	var new_contested := (a >> 5) & 1 == 1
+	var i01 := buf.get_u8()
+	var i23 := buf.get_u8()
+	var new_inside := [i01 & 15, i01 >> 4, i23 & 15, i23 >> 4]
+	if new_inside != inside:
+		inside = new_inside
+		queue_redraw()
 	if new_status != status or new_control_family != control_family or new_contested != contested or absf(new_control - control) > 0.5:
 		queue_redraw()
 	status = new_status
@@ -224,36 +247,67 @@ func _draw() -> void:
 		wall = wall.lerp(GameData.FAMILY_COLORS[owner_family], 0.45)
 	draw_rect(rect, wall)
 	draw_rect(rect.grow(-6.0), wall.lightened(0.06))
-	# Awning toward the street the shop faces.
-	var awning := Rect2(rect.position.x + 6.0, rect.end.y - 14.0 if faces_down else rect.position.y, rect.size.x - 12.0, 14.0)
+	# Striped awning over the door, on the street side.
+	var depth := 13.0
+	var awning: Rect2
+	if facing.y != 0.0:
+		awning = Rect2(rect.position.x + 6.0, rect.end.y - depth if facing.y > 0.0 else rect.position.y, rect.size.x - 12.0, depth)
+	else:
+		awning = Rect2(rect.end.x - depth if facing.x > 0.0 else rect.position.x, rect.position.y + 6.0, depth, rect.size.y - 12.0)
 	draw_rect(awning, col)
-	var stripes := int(awning.size.x / 12.0)
-	for s in stripes:
+	var along := awning.size.x if facing.y != 0.0 else awning.size.y
+	for s in int(along / 12.0):
 		if s % 2 == 0:
-			draw_rect(Rect2(awning.position + Vector2(s * 12.0, 0), Vector2(6.0, awning.size.y)), col.lightened(0.35))
+			var off := Vector2(s * 12.0, 0) if facing.y != 0.0 else Vector2(0, s * 12.0)
+			var size := Vector2(6.0, depth) if facing.y != 0.0 else Vector2(depth, 6.0)
+			draw_rect(Rect2(awning.position + off, size), col.lightened(0.35))
+	# The door itself, in the middle of the awning.
+	var door_at := center() + facing * ((absf(facing.x) * rect.size.x + absf(facing.y) * rect.size.y) / 2.0 - 2.0)
+	var door_size := Vector2(18.0, 5.0) if facing.y != 0.0 else Vector2(5.0, 18.0)
+	draw_rect(Rect2(door_at - door_size / 2.0, door_size), Color(0.1, 0.07, 0.05))
 
+	# Text sits in the part of the roof away from the awning.
 	var font := ThemeDB.fallback_font
-	var mid := rect.position.y + rect.size.y * 0.5
-	draw_string(font, Vector2(rect.position.x, mid - 4.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 22, col.lightened(0.4))
-	draw_string(font, Vector2(rect.position.x + 4.0, mid + 16.0), business_name, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 8.0, 11, Color(0.92, 0.9, 0.84))
-	var tag := "$%d" % takings
+	var body := rect.grow(-6.0)
+	if facing == Vector2.UP:
+		body = Rect2(body.position + Vector2(0, depth), body.size - Vector2(0, depth))
+	elif facing == Vector2.DOWN:
+		body.size.y -= depth
+	elif facing == Vector2.LEFT:
+		body = Rect2(body.position + Vector2(depth, 0), body.size - Vector2(depth, 0))
+	else:
+		body.size.x -= depth
+	var top := body.get_center().y - 30.0
+	var text := Color(0.92, 0.9, 0.84)
+	draw_string(font, Vector2(body.position.x, top + 14.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 20, col.lightened(0.4))
+	draw_string(font, Vector2(body.position.x, top + 30.0), owner_name, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text)
+	draw_string(font, Vector2(body.position.x, top + 43.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text.darkened(0.15))
+	var tag := "$%d/h" % takings
 	if owner_family != GameData.NEUTRAL:
 		tag = "$%d / %d" % [income(), takings]
-	draw_string(font, Vector2(rect.position.x, mid + 32.0), tag, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, Color(0.95, 0.85, 0.4))
+	draw_string(font, Vector2(body.position.x, top + 58.0), tag, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 12, Color(0.95, 0.85, 0.4))
 
 	if owner_family != GameData.NEUTRAL:
 		var fc: Color = GameData.FAMILY_COLORS[owner_family]
 		draw_rect(rect, fc, false, 4.0 if status == Status.OWNED else 2.5)
 		# A small flag: hollow for protection, filled for owned.
-		var flag := Rect2(rect.end.x - 20.0, rect.position.y + (4.0 if faces_down else 18.0), 14.0, 10.0)
+		var flag := Rect2(body.end.x - 16.0, body.position.y + 2.0, 12.0, 9.0)
 		if status == Status.OWNED:
 			draw_rect(flag, fc)
 		else:
 			draw_rect(flag, fc, false, 2.0)
 	if control_family != GameData.NEUTRAL and control > 0.5 and control < 99.5:
-		var bar := Rect2(rect.position.x + 8.0, rect.get_center().y - 30.0, rect.size.x - 16.0, 6.0)
+		var bar := Rect2(body.position.x + 4.0, body.end.y - 9.0, body.size.x - 8.0, 6.0)
 		draw_rect(bar, Color(0, 0, 0, 0.75))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * control / 100.0, bar.size.y)), GameData.FAMILY_COLORS[control_family])
+	# A hat for every gangster inside, in its family's colour.
+	var k := 0
+	for f in inside.size():
+		for n in mini(inside[f], 4):
+			var p := Vector2(body.position.x + 9.0 + k * 13.0, body.position.y + 7.0)
+			draw_circle(p, 5.0, GameData.FAMILY_COLORS[f])
+			draw_rect(Rect2(p + Vector2(-5, -2), Vector2(10, 2.5)), Color(0.05, 0.05, 0.05))
+			k += 1
 	if contested:
 		draw_rect(rect.grow(3.0), Color(1.0, 0.85, 0.3), false, 2.0)
 	if highlighted:

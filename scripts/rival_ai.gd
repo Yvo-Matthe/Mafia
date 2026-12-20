@@ -1,8 +1,9 @@
 class_name RivalAI
 extends Node
 ## Computer-controlled family. Thinks once a second: recruits, defends its
-## headquarters, sends small crews to shake down the most profitable nearby
-## businesses, buys out the rackets it already runs when it has spare cash,
+## headquarters, sends small crews into the most profitable nearby businesses
+## (finishing off blocks it nearly holds), opens illegal operations in the
+## blocks it holds whole, buys out the rackets it runs when it has spare cash,
 ## and goes all-in on the nearest enemy HQ once its army is large. Runs only
 ## where the match is simulated (single player, or the host).
 
@@ -42,6 +43,7 @@ func _physics_process(delta: float) -> void:
 	_defend(hq)
 	_expand(hq)
 	_pay_off_police()
+	_open_operation()
 	_buy_out()
 
 
@@ -154,7 +156,7 @@ func _expand(hq) -> void:
 		crews[0].append_array(crews.pop_back())  # leftovers reinforce
 	for k in crews.size():
 		var b = targets[k % targets.size()]
-		main.issue_move(crews[k], b.center(), false)
+		main.issue_enter(crews[k], b)
 
 
 ## Businesses worth leaning on: free ones, rivals', and ours that are slipping.
@@ -173,6 +175,11 @@ func _score(b, origin: Vector2) -> float:
 			s -= b.presence[f] * 12.0  # someone's already on it
 	if b.owner_family != GameData.NEUTRAL and main.is_enemy(family, b.owner_family):
 		s += 10.0 if b.status == Business.Status.PROTECTED else -10.0
+	var lot = main.backlots[b.block]
+	if lot.holder() != family:
+		var have: int = lot.held_count(family)
+		if have >= 5:
+			s += 15.0 * (have - 4)  # close to a whole block: worth an operation
 	var d = main.districts[b.district]
 	if d.controller != family and d.held_by(family) >= d.businesses.size() * GameData.DISTRICT_MAJORITY - 1:
 		s += 20.0  # one more and the district is ours
@@ -193,6 +200,20 @@ func _pay_off_police() -> void:
 			if main.police.bribe_error(i, family, main.money[family] - CASH_RESERVE) == "":
 				main._do_bribe(family, i)
 			return
+
+
+## A whole block of ours with an empty middle lot gets the best operation we
+## can afford.
+func _open_operation() -> void:
+	var cash: float = main.money[family] - CASH_RESERVE
+	for l in main.backlots:
+		if l.holder() != family or l.kind != "":
+			continue
+		for k in ["gambling", "numbers", "distillery"]:
+			if l.build_error(family, k, cash) == "":
+				main._do_build(family, l.index, k)
+				return
+		return  # save up for this one first
 
 
 ## Spare cash goes into taking over the best racket we already run.
