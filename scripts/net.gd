@@ -8,8 +8,10 @@ enum Mode { SINGLE, HOST, CLIENT }
 const DEFAULT_PORT := 7777
 const MAX_CLIENTS := GameData.MAX_FAMILIES - 1
 
-## One seat per family: {kind: "human" | "ai" | "open" | "closed", team, peer}.
-## A human seat's peer is that player's multiplayer id (the host is 1).
+## One seat per family: {kind: "human" | "ai" | "open" | "closed", team, peer,
+## name, color, boss}. A human seat's peer is that player's multiplayer id (the
+## host is 1). name is the family name ("" = the default), color an index into
+## GameData.PALETTE and boss the boss's name ("" = a random one).
 var slots: Array = []
 var mode := Mode.SINGLE
 var local_family := 0
@@ -44,7 +46,20 @@ func default_slots(online: bool) -> Array:
 	out.append({"kind": "open" if online else "ai", "team": 1, "peer": 0})
 	for i in range(2, GameData.MAX_FAMILIES):
 		out.append({"kind": "closed", "team": i, "peer": 0})
+	for i in out.size():
+		out[i].merge(default_style(i))
 	return out
+
+
+static func default_style(i: int) -> Dictionary:
+	return {"name": "", "color": i, "boss": ""}
+
+
+## The family's chosen boss name, or "" for a random one.
+func boss_name(family: int) -> String:
+	if family < 0 or family >= slots.size():
+		return ""
+	return GameData.clean_name(str(slots[family].get("boss", "")))
 
 
 func family_of_peer(peer: int) -> int:

@@ -4,6 +4,7 @@ extends Control
 ## computer family or empty, and given a team.
 ## Command-line shortcuts (after `--`): --autoplay, --host, --join=<address>,
 ## --slots=you,ai,open,closed  --teams=0,1,2,3  --load=quick|1|2|3
+## --colors=4,1,2,3 (GameData.PALETTE)  --names=Corleone,,,  --bosses=Vito,,,
 ## --win=last,control=60,fortune=100000,godfather=2 (only these ways to win are on)
 
 const SEAT_CHOICES_ONLINE := ["open", "ai", "closed"]
@@ -111,6 +112,8 @@ func _build() -> void:
 	_label(_load_box, "Load a saved game", 30, Color(0.95, 0.85, 0.5))
 	_label(_load_box, "Pick up a match where you saved it. Saved online matches carry on here against the computer.",
 		14, Color(0.7, 0.7, 0.7)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label(_load_box, "Saves are kept in " + GamePaths.saves_dir_for_display(),
+		12, Color(0.55, 0.55, 0.55)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_load_rows = VBoxContainer.new()
 	_load_rows.add_theme_constant_override("separation", 8)
 	_load_box.add_child(_load_rows)
@@ -228,6 +231,7 @@ func _can_edit() -> bool:
 
 
 func _refresh_lobby() -> void:
+	GameData.apply_styles(Net.slots)
 	for c in _rows.get_children():
 		c.queue_free()
 	var me := multiplayer.get_unique_id()
@@ -236,14 +240,24 @@ func _refresh_lobby() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		_rows.add_child(row)
-		var swatch := ColorRect.new()
-		swatch.color = GameData.FAMILY_COLORS[i]
-		swatch.custom_minimum_size = Vector2(22, 22)
-		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(swatch)
-		var fam := Label.new()
-		fam.text = GameData.FAMILY_SHORT[i]
-		fam.custom_minimum_size = Vector2(90, 0)
+		var mine: bool = _can_edit_style(i)
+		var col := OptionButton.new()
+		col.tooltip_text = "Family colour"
+		for c in GameData.PALETTE.size():
+			col.add_icon_item(_swatch_icon(GameData.PALETTE[c]["color"]), GameData.PALETTE[c]["name"])
+		col.select(clampi(int(slot.get("color", i)), 0, GameData.PALETTE.size() - 1))
+		col.custom_minimum_size = Vector2(110, 0)
+		col.disabled = not mine
+		col.item_selected.connect(func(idx): _set_style(i, "color", idx))
+		row.add_child(col)
+		var fam := LineEdit.new()
+		fam.text = str(slot.get("name", ""))
+		fam.placeholder_text = GameData.DEFAULT_SHORT[i]
+		fam.tooltip_text = "Family name"
+		fam.max_length = GameData.NAME_MAX
+		fam.custom_minimum_size = Vector2(120, 0)
+		fam.editable = mine
+		_commit_on_leave(fam, func(t): _set_style(i, "name", t))
 		row.add_child(fam)
 
 		if slot["kind"] == "human":
@@ -273,6 +287,15 @@ func _refresh_lobby() -> void:
 		team.disabled = not _can_edit() or slot["kind"] == "closed"
 		team.item_selected.connect(func(idx): _set_team(i, idx))
 		row.add_child(team)
+		var boss := LineEdit.new()
+		boss.text = str(slot.get("boss", ""))
+		boss.placeholder_text = "Boss: random name"
+		boss.tooltip_text = "Name of the family's boss"
+		boss.max_length = GameData.NAME_MAX
+		boss.custom_minimum_size = Vector2(170, 0)
+		boss.editable = mine
+		_commit_on_leave(boss, func(t): _set_style(i, "boss", t))
+		row.add_child(boss)
 
 	_presets.visible = _can_edit()
 	_difficulty.select(Net.difficulty)
@@ -300,6 +323,12 @@ func _setup_error() -> String:
 			teams[s["team"]] = true
 	if teams.size() < 2:
 		return "Put at least two families on different teams."
+	var colors := {}
+	for s in Net.slots:
+		if s["kind"] != "closed":
+			if colors.has(int(s.get("color", -1))):
+				return "Two families have the same colour: give each its own."
+			colors[int(s.get("color", -1))] = true
 	if not Net.win_rules["on"].has(true):
 		return "Switch on at least one way to win."
 	return ""
@@ -323,6 +352,58 @@ func _preset_free_for_all() -> void:
 	for i in Net.slots.size():
 		Net.slots[i]["team"] = i
 	_sync_lobby()
+
+
+## The host sets up every family; a joined player only their own.
+func _can_edit_style(i: int) -> bool:
+	if _can_edit():
+		return true
+	var slot: Dictionary = Net.slots[i]
+	return slot["kind"] == "human" and slot["peer"] == multiplayer.get_unique_id()
+
+
+func _swatch_icon(c: Color) -> ImageTexture:
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill(c)
+	return ImageTexture.create_from_image(img)
+
+
+## A name box sends its text when Enter is pressed or it loses focus, so the
+## lobby isn't rebuilt (and the box emptied) halfway through typing.
+func _commit_on_leave(box: LineEdit, commit: Callable) -> void:
+	var before := box.text
+	box.text_submitted.connect(func(_t): box.release_focus())
+	box.focus_exited.connect(func():
+		if box.text != before:
+			commit.call(box.text))
+
+
+## key is "name", "boss" or "color". Picking a colour another family wears
+## swaps the two, so no two families ever look alike.
+func _set_style(i: int, key: String, value) -> void:
+	if Net.mode == Net.Mode.CLIENT:
+		_request_style.rpc_id(1, i, key, value)
+		return
+	if key == "color":
+		var c := clampi(int(value), 0, GameData.PALETTE.size() - 1)
+		for j in Net.slots.size():
+			if j != i and int(Net.slots[j].get("color", j)) == c:
+				Net.slots[j]["color"] = Net.slots[i].get("color", i)
+		Net.slots[i]["color"] = c
+	elif key == "name" or key == "boss":
+		Net.slots[i][key] = GameData.clean_name(str(value))
+	else:
+		return
+	_sync_lobby()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_style(i: int, key: String, value) -> void:
+	if Net.mode != Net.Mode.HOST or i < 0 or i >= Net.slots.size():
+		return
+	if Net.family_of_peer(multiplayer.get_remote_sender_id()) != i:
+		return
+	_set_style(i, key, value)
 
 
 func _set_seat(i: int, kind: String) -> void:
@@ -420,6 +501,18 @@ func _apply_slot_args(args: PackedStringArray) -> void:
 			Net.difficulty = clampi(int(a.trim_prefix("--difficulty=")), 0, GameData.DIFFICULTIES.size() - 1)
 		elif a.begins_with("--win="):
 			_apply_win_arg(a.trim_prefix("--win="))
+		elif a.begins_with("--colors="):
+			var cols := a.trim_prefix("--colors=").split(",")
+			for i in mini(cols.size(), Net.slots.size()):
+				Net.slots[i]["color"] = clampi(int(cols[i]), 0, GameData.PALETTE.size() - 1)
+		elif a.begins_with("--names="):
+			var names := a.trim_prefix("--names=").split(",")
+			for i in mini(names.size(), Net.slots.size()):
+				Net.slots[i]["name"] = GameData.clean_name(names[i])
+		elif a.begins_with("--bosses="):
+			var bosses := a.trim_prefix("--bosses=").split(",")
+			for i in mini(bosses.size(), Net.slots.size()):
+				Net.slots[i]["boss"] = GameData.clean_name(bosses[i])
 		elif a.begins_with("--teams="):
 			var teams := a.trim_prefix("--teams=").split(",")
 			for i in mini(teams.size(), Net.slots.size()):

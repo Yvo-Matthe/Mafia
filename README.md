@@ -43,6 +43,12 @@ don't take each other's districts, and win together. Some setups:
 * 2 vs 2: you and a friend against two computer families
 * Three players and one computer family, everyone for themselves
 
+Every family also gets a **colour** (ten to choose from; picking one another
+family wears swaps the two), a **family name** and a **name for its boss**.
+Leave a name box empty for the default family name or a random boss. Online,
+the host sets up the computer families and each joined player picks their
+own. The choices are kept in saved games.
+
 ## Online multiplayer (up to 4 players)
 
 1. One player clicks **Host a game** (default port 7777). The lobby shows
@@ -249,9 +255,16 @@ the camera where you left it; press **P** to carry on.
 A save keeps everything: money, every business and its extortion meter,
 district control, headquarters damage and recruit queues, every gangster and
 cop with its orders and heat, who is in jail and which police chiefs are on
-whose payroll. Saves are small JSON files in the game's user folder
-(`%APPDATA%\Godot\app_userdata\Mafia City of Families\saves` on Windows,
-`~/.local/share/godot/app_userdata/Mafia City of Families/saves` on Linux).
+whose payroll. Saves are small JSON files in a `saves` folder inside the game
+folder: next to `Mafia.exe`, or in the project folder when run from Godot.
+Settings go beside them in `settings.cfg`. So the whole game, saves
+included, is one folder you can copy to another PC or a USB stick. The load
+screen shows the exact folder. If the game folder can't be written to (for
+example under Program Files), the game falls back to Godot's user folder
+(`%APPDATA%\Godot\app_userdata\Mafia City of Families` on Windows). Saves
+from older versions, which lived there, are copied into the game folder the
+first time the game starts. The game also no longer writes log files or a
+shader cache there.
 
 In an online match only the host can save. Loading a saved online match plays
 it on this computer, with the computer running the other players' families.
@@ -275,6 +288,7 @@ scripts/police.gd      Precincts, stations, bribes and the manhunt for wanted ga
 scripts/hq.gd          Recruitment queue, rally point, HQ defense
 scripts/rival_ai.gd    Computer-run family
 scripts/save_game.gd   Save slots on disk and starting a saved match
+scripts/game_paths.gd  Where saves and settings live (the game folder)
 scripts/hud.gd         Top bar, recruit panel, business panel, territory screen, end screen
 scripts/minimap.gd     Clickable city overview
 scripts/overlay.gd     Selection box and order markers

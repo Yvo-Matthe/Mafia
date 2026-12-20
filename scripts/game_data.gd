@@ -25,12 +25,45 @@ const HQ_INCOME := 500  # paid every hour while the HQ stands
 const POP_CAP := 30
 const QUEUE_MAX := 5
 
-const FAMILY_NAMES := ["The Corrado Family", "The Moretti Family", "The Bellini Family", "The Vitale Family"]
-const FAMILY_SHORT := ["Corrado", "Moretti", "Bellini", "Vitale"]
-const FAMILY_COLORS := [
-	Color(0.30, 0.56, 0.96), Color(0.92, 0.26, 0.24),
-	Color(0.30, 0.80, 0.42), Color(0.95, 0.74, 0.20),
+## Colours a family can wear, picked in the lobby. No two families may share one.
+const PALETTE := [
+	{"name": "Blue", "color": Color(0.30, 0.56, 0.96)},
+	{"name": "Red", "color": Color(0.92, 0.26, 0.24)},
+	{"name": "Green", "color": Color(0.30, 0.80, 0.42)},
+	{"name": "Gold", "color": Color(0.95, 0.74, 0.20)},
+	{"name": "Purple", "color": Color(0.66, 0.40, 0.92)},
+	{"name": "Orange", "color": Color(0.98, 0.52, 0.16)},
+	{"name": "Teal", "color": Color(0.20, 0.78, 0.80)},
+	{"name": "Pink", "color": Color(0.96, 0.44, 0.70)},
+	{"name": "White", "color": Color(0.90, 0.90, 0.88)},
+	{"name": "Brown", "color": Color(0.62, 0.42, 0.26)},
 ]
+const DEFAULT_SHORT := ["Corrado", "Moretti", "Bellini", "Vitale"]
+const NAME_MAX := 16
+
+## Each family's look for this match, set from the lobby seats by
+## apply_styles(). Before that they hold the defaults.
+static var FAMILY_SHORT: Array = DEFAULT_SHORT.duplicate()
+static var FAMILY_NAMES: Array = DEFAULT_SHORT.map(func(n): return "The %s Family" % n)
+static var FAMILY_COLORS: Array = range(MAX_FAMILIES).map(func(i): return PALETTE[i]["color"])
+
+
+## Tidy a typed family or boss name: trimmed, single spaces, at most NAME_MAX.
+static func clean_name(text: String) -> String:
+	var parts := Array(text.strip_edges().split(" ", false))
+	return " ".join(parts).left(NAME_MAX).strip_edges()
+
+
+## Set names and colours from the seats ({name, color} on each slot).
+static func apply_styles(slots: Array) -> void:
+	for i in mini(slots.size(), MAX_FAMILIES):
+		var s: Dictionary = slots[i]
+		var n := clean_name(str(s.get("name", "")))
+		if n == "":
+			n = DEFAULT_SHORT[i]
+		FAMILY_SHORT[i] = n
+		FAMILY_NAMES[i] = "The %s Family" % n
+		FAMILY_COLORS[i] = PALETTE[clampi(int(s.get("color", i)), 0, PALETTE.size() - 1)]["color"]
 
 ## Types that turn up on the hiring board. The hitman is hired separately
 ## (see HITMAN_SLOT). UNIT_KINDS is every type that travels over the network,

@@ -1,8 +1,8 @@
 class_name SaveGame
 extends RefCounted
 ## Saved matches on disk: a quick save (F5 / F9) and three numbered slots,
-## kept as JSON files in the game's user folder
-## (on Windows: %APPDATA%\Godot\app_userdata\Mafia City of Families\saves).
+## kept as JSON files in the saves folder inside the game folder (see
+## GamePaths; next to Mafia.exe on Windows).
 ##
 ## A save holds everything the host simulates: money, every business and
 ## district, headquarters and their recruit queues, every gangster and cop
@@ -12,7 +12,6 @@ extends RefCounted
 ## computer running the families other players had.
 
 const VERSION := 1
-const DIR := "user://saves"
 const SLOTS := ["quick", "1", "2", "3"]
 
 
@@ -21,7 +20,7 @@ static func slot_label(slot: String) -> String:
 
 
 static func path(slot: String) -> String:
-	return "%s/%s.json" % [DIR, slot]
+	return GamePaths.saves_dir().path_join(slot + ".json")
 
 
 static func exists(slot: String) -> bool:
@@ -30,7 +29,7 @@ static func exists(slot: String) -> bool:
 
 ## Returns "" on success, otherwise what went wrong.
 static func write(slot: String, data: Dictionary) -> String:
-	DirAccess.make_dir_recursive_absolute(DIR)
+	DirAccess.make_dir_recursive_absolute(GamePaths.saves_dir())
 	data["version"] = VERSION
 	data["saved_at"] = Time.get_datetime_string_from_system(false, true)
 	# Write next to the old save first so a crash can't leave a half file.
@@ -68,7 +67,7 @@ static func describe(slot: String) -> String:
 	var t := int(d["match_time"])
 	return "%s: %s  ·  %s  ·  %d:%02d in  ·  $%d" % [
 		slot_label(slot), str(d["saved_at"]).replace("T", " ").left(16),
-		GameData.FAMILY_SHORT[f], t / 60, t % 60, int(d["money"][f])]
+		family_short(d, f), t / 60, t % 60, int(d["money"][f])]
 
 
 ## Start the saved match: set up the seats it had and load the match scene,
@@ -82,10 +81,28 @@ static func start(tree: SceneTree, data: Dictionary) -> void:
 		var kind: String = data["kinds"][i]
 		if kind == "human":
 			kind = "human" if i == me else "ai"
-		Net.slots.append({"kind": kind, "team": int(data["slot_teams"][i]), "peer": 1 if i == me else 0})
+		var slot := {"kind": kind, "team": int(data["slot_teams"][i]), "peer": 1 if i == me else 0}
+		slot.merge(style_of(data, i))
+		Net.slots.append(slot)
 	Net.local_family = me
 	Net.pending_load = data
 	tree.change_scene_to_file("res://scenes/main.tscn")
+
+
+## A seat's name, colour and boss name as saved; older saves get the defaults.
+static func style_of(data: Dictionary, i: int) -> Dictionary:
+	var out := Net.default_style(i)
+	var styles = data.get("styles", [])
+	if styles is Array and i < styles.size() and styles[i] is Dictionary:
+		out["name"] = GameData.clean_name(str(styles[i].get("name", "")))
+		out["color"] = clampi(int(styles[i].get("color", i)), 0, GameData.PALETTE.size() - 1)
+		out["boss"] = GameData.clean_name(str(styles[i].get("boss", "")))
+	return out
+
+
+static func family_short(data: Dictionary, f: int) -> String:
+	var n: String = style_of(data, f)["name"]
+	return n if n != "" else GameData.DEFAULT_SHORT[f]
 
 
 static func vec(v: Vector2) -> Array:
