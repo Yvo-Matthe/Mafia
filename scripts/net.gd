@@ -20,6 +20,9 @@ var match_seed := 0
 var difficulty := 1
 ## Index into GameData.CLOCK_SPEEDS.
 var clock_speed := GameData.DEFAULT_CLOCK_SPEED
+## Which ways to win are on, and their targets: {on: [bool], target: [int]},
+## indexed like GameData.WIN_CONDITIONS.
+var win_rules: Dictionary = GameData.default_win_rules()
 ## Shown on the menu after a match ends or a connection drops.
 var status_message := ""
 ## Set once every other player's match scene has finished loading.
@@ -106,3 +109,24 @@ func leave() -> void:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	mode = Mode.SINGLE
+
+
+func win_on(i: int) -> bool:
+	return bool(win_rules["on"][i])
+
+
+func win_target(i: int) -> int:
+	return int(win_rules["target"][i])
+
+
+## Turns a saved or received rule set into a valid one; anything missing
+## falls back to the lobby defaults.
+static func clean_win_rules(r) -> Dictionary:
+	var out := GameData.default_win_rules()
+	if typeof(r) != TYPE_DICTIONARY or not r.has("on") or not r.has("target"):
+		return out
+	for i in mini(r["on"].size(), GameData.WIN_CONDITIONS.size()):
+		out["on"][i] = bool(r["on"][i])
+	for i in mini(r["target"].size(), GameData.WIN_CONDITIONS.size()):
+		out["target"][i] = maxi(1, int(r["target"][i])) if i != GameData.WIN_LAST else 0
+	return out
