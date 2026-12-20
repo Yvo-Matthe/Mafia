@@ -244,8 +244,13 @@ func _draw() -> void:
 	draw_rect(body.grow(-8.0), col.darkened(0.35))
 	draw_rect(body.grow(-16.0), col)
 	draw_string(font, Vector2(-radius, 6), "HQ", HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 20, Color(0.05, 0.05, 0.05))
-	if not main.is_enemy(main.local_family, family) and main.boss_in_hq(family):
-		draw_string(font, Vector2(-radius, 24), "BOSS IN", HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 11, Color(0.98, 0.9, 0.55))
+	if not main.is_enemy(main.local_family, family):
+		var hiding: Array = main.units_in_hq(family)
+		if not hiding.is_empty():
+			var tag := "BOSS IN" if hiding.size() == 1 and hiding[0].type_id == "boss" else ("%d IN" % hiding.size())
+			if hiding.size() > 1 and hiding.any(func(u): return u.type_id == "boss"):
+				tag = "BOSS +%d" % (hiding.size() - 1)
+			draw_string(font, Vector2(-radius, 24), tag, HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 11, Color(0.98, 0.9, 0.55))
 
 	var w := radius * 2.4
 	var frac := hp / MAX_HP

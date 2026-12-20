@@ -31,9 +31,9 @@ var attack_target: Node2D = null
 var enter_target = null
 ## The business this gangster is inside, or null out on the street.
 var inside = null
-## The boss hiding inside his own headquarters, out of harm's way.
+## Hiding inside the family's own headquarters, out of harm's way.
 var in_hq := false
-## Walking home to hide in the headquarters (bosses only).
+## Walking home to hide in the headquarters.
 var hq_bound := false
 ## Street route to the current goal (see Nav.find_path) and when to re-plan.
 var _path := PackedVector2Array()
@@ -219,7 +219,7 @@ func _own_hq():
 	return main.hqs[family] if family >= 0 and family < main.hqs.size() else null
 
 
-## Send the boss home to hide inside the HQ.
+## Send this gangster home to hide inside the HQ.
 func command_enter_hq() -> void:
 	var hq = _own_hq()
 	if in_hq or hq == null or hq.hp <= 0.0:
@@ -324,7 +324,7 @@ func _go_into_hq(hq) -> void:
 	attack_target = null
 	position = hq.position
 	visible = false
-	main.on_boss_hid(self)
+	main.on_hid_in_hq(self)
 
 
 ## Step back out onto the sidewalk in front of the door (or out of the HQ).

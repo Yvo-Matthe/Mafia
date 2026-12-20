@@ -15,6 +15,7 @@ var _army: Label
 var _rivals := {}  # family -> Label
 var _gift_btn: Button
 var _boss_btn: Button
+var _out_btn: Button
 var _buttons: Array = []  # one per hiring board slot
 var _hitman_button: Button
 var _reputation: Label
@@ -93,6 +94,12 @@ func _ready() -> void:
 	_boss_btn.focus_mode = Control.FOCUS_NONE
 	_boss_btn.pressed.connect(func(): main.request_boss_hq())
 	screens.add_child(_boss_btn)
+	_out_btn = Button.new()
+	_out_btn.tooltip_text = "Everyone hiding in the headquarters steps out and is selected. Send crew in by right-clicking our HQ."
+	_out_btn.focus_mode = Control.FOCUS_NONE
+	_out_btn.pressed.connect(func(): main.request_leave_hq())
+	_out_btn.visible = false
+	screens.add_child(_out_btn)
 	_gift_btn = Button.new()
 	_gift_btn.text = "Give $%d to ally  [M]" % GameData.GIFT_AMOUNT
 	_gift_btn.tooltip_text = "Hand money to the ally who has the least. V drops a call for help at the mouse that your allies see."
@@ -172,7 +179,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · J: boss hides in HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · J: boss hides in HQ · K: all out of HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
 	if not main.allies_of(main.local_family).is_empty():
 		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
 
@@ -770,8 +777,11 @@ func _process(delta: float) -> void:
 	var heading: bool = boss != null and main.is_authority and boss.hq_bound
 	_boss_btn.text = "Boss: step out  [J]" if hiding else ("Boss: heading to HQ  [J]" if heading else "Boss: hide in HQ  [J]")
 	_boss_btn.disabled = boss == null or main.eliminated[p] or (not hiding and (home_hq == null or home_hq.hp <= 0.0))
-	if hiding:
-		_army.text += " · boss safe in HQ"
+	var in_hq: int = main.units_in_hq(p).size()
+	_out_btn.visible = in_hq > 0
+	_out_btn.text = "All out of HQ (%d)  [K]" % in_hq
+	if in_hq > 0:
+		_army.text += " · %d safe in HQ%s" % [in_hq, " (boss too)" if hiding else ""]
 	if _gift_btn.visible:
 		_gift_btn.disabled = main.eliminated[p] or main.money[p] <= 0 or main.allies_of(p).is_empty()
 	for f in _rivals:

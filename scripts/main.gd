@@ -825,9 +825,9 @@ func on_unit_entered(u) -> void:
 	u.selected = false
 
 
-func on_boss_hid(u) -> void:
+func on_hid_in_hq(u) -> void:
 	on_unit_entered(u)
-	if u.family == local_family:
+	if hud != null and u.family == local_family and u.type_id == "boss":
 		hud.notify("The boss is inside the headquarters, out of harm's way. [J] brings him out.")
 
 
@@ -864,6 +864,58 @@ func _do_boss_hq(f: int) -> void:
 			hud.notify("The headquarters is gone: the boss has nowhere to hide")
 	else:
 		boss.command_enter_hq()
+
+
+## Crew hiding in family f's HQ. Clients only see who is out of sight right
+## where the HQ stands.
+func units_in_hq(f: int) -> Array:
+	if hqs[f] == null:
+		return []
+	if is_authority:
+		return get_units(f).filter(func(u): return u.in_hq)
+	return get_units(f).filter(func(u): return not u.visible and u._net_pos.distance_to(hqs[f].position) < 2.0)
+
+
+func request_enter_hq(units: Array) -> void:
+	if is_authority:
+		for u in units:
+			u.command_enter_hq()
+	else:
+		_net_enter_hq.rpc_id(1, _ids(units))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_enter_hq(ids: PackedInt32Array) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		for u in _own_units(f, ids):
+			u.command_enter_hq()
+
+
+## Everyone hiding in the HQ steps out and is selected.
+func request_leave_hq() -> void:
+	if is_authority:
+		_do_leave_hq(local_family)
+	else:
+		_net_leave_hq.rpc_id(1)
+
+
+func _do_leave_hq(f: int) -> void:
+	var out := []
+	for u in get_units(f):
+		if u.in_hq:
+			u.leave_building()
+			u.command_stop()
+			out.append(u)
+	if f == local_family and not out.is_empty():
+		set_selection(out)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_leave_hq() -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_leave_hq(f)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -2397,6 +2449,8 @@ func _handle_key(event: InputEventKey) -> void:
 				center_camera(boss.position)
 		KEY_J:
 			request_boss_hq()
+		KEY_K:
+			request_leave_hq()
 		KEY_A:
 			if not selected.is_empty():
 				attack_move_armed = true
@@ -2544,14 +2598,10 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		return
 	var own_hq = hqs[local_family]
 	if own_hq != null and own_hq.hp > 0.0 and wp.distance_to(own_hq.position) < own_hq.radius:
-		var boss = boss_of(local_family)
-		if boss != null and selected.has(boss):
-			request_boss_hq()
-			var others := selected.filter(func(u): return u != boss)
-			if not others.is_empty():
-				request_move(others, wp, false)
-			markers.append({"pos": own_hq.position, "age": 0.0, "attack": false})
-			return
+		# Into our own headquarters, out of harm's way.
+		request_enter_hq(selected)
+		markers.append({"pos": own_hq.position, "age": 0.0, "attack": false})
+		return
 	var b = business_at(wp, 0.0)
 	if b != null:
 		# Send the crew in through the front door to take it over.
