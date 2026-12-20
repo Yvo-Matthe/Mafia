@@ -35,6 +35,16 @@ func _draw() -> void:
 		if hq != null and hq.hp > 0.0 and main.knows_hq(main.local_family, hq.family):
 			var c := _to_map(hq.position)
 			draw_rect(Rect2(c - Vector2(5, 5), Vector2(10, 10)), GameData.FAMILY_COLORS[hq.family].lightened(0.4))
+	# Precinct zones: borders and numbers, in the paying family's colour.
+	var font := ThemeDB.fallback_font
+	for i in main.police.precincts.size():
+		var zone := Rect2(_to_map(main.police.precinct_rect(i).position), _to_map(main.police.precinct_rect(i).size))
+		var payer: int = main.police.shown_payroll(i)
+		var line: Color = Color(0.5, 0.7, 1.0, 0.7) if payer < 0 else GameData.FAMILY_COLORS[payer].lightened(0.3)
+		if i == main.police.hovered or i == main.selected_precinct:
+			draw_rect(zone, Color(0.6, 0.75, 1.0, 0.12))
+		draw_rect(zone.grow(-1.0), line, false, 1.0)
+		draw_string(font, zone.position + Vector2(3, 11), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, line.lightened(0.3))
 	for i in main.police.precincts.size():
 		var p: Dictionary = main.police.precincts[i]
 		var payer: int = main.police.shown_payroll(i)

@@ -31,6 +31,7 @@ var _end_panel: PanelContainer
 var _end_title: Label
 var _end_reason: Label
 var _minimap: Control
+var _zone: Label
 var _rackets: Label
 var _biz_panel: PanelContainer
 var _biz_title: Label
@@ -165,7 +166,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station, chief or his house, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
 	if not main.allies_of(main.local_family).is_empty():
 		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
 
@@ -178,6 +179,14 @@ func _ready() -> void:
 	_minimap.offset_right = -12
 	_minimap.offset_bottom = -12
 	root.add_child(_minimap)
+	# Which police precinct the mouse (or, failing that, the camera) is over.
+	_zone = _label(root, 15, Color(0.75, 0.85, 1.0))
+	_zone.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_zone.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_zone.offset_left = -700
+	_zone.offset_right = -12
+	_zone.offset_top = -276
+	_zone.offset_bottom = -252
 
 	_build_business_panel(root)
 	_build_territory(root)
@@ -856,6 +865,8 @@ func _process(delta: float) -> void:
 	_notice_time -= delta
 	_notice.visible = _notice_time > 0.0
 	_minimap.queue_redraw()
+	var zi: int = main.police.hovered if main.police.hovered >= 0 else main.police.precinct_at(main.camera.position)
+	_zone.text = "%s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi)]
 
 
 ## "To win: ..." with our progress on every goal that is on.

@@ -859,7 +859,7 @@ func _start_hitman_test() -> void:
 		var target = null
 		if i == 0:
 			for ch in police.chiefs:
-				if ch.hp > 0.0 and (target == null or ch.position.distance_to(u.position) < target.position.distance_to(u.position)):
+				if ch.hp > 0.0 and ch.inside == null and (target == null or ch.position.distance_to(u.position) < target.position.distance_to(u.position)):
 					target = ch
 		else:
 			target = boss_of(fams[0])
@@ -2451,6 +2451,8 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				prison_selected = true
 				return
 			var station := police.station_at(wp)
+			if station < 0:
+				station = police.house_at(wp)
 			if station >= 0:
 				set_selection([])
 				select_precinct(station)
@@ -2480,7 +2482,7 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 	var target = find_enemy_near(wp, local_family, 14.0)
 	if target == null:
 		for c in police.cops() + police.chiefs:
-			if c.hp > 0.0 and wp.distance_to(c.position) < c.radius + 6.0:
+			if c.hp > 0.0 and c.get("inside") == null and wp.distance_to(c.position) < c.radius + 6.0:
 				target = c
 	if target != null:
 		request_attack(selected, target)

@@ -50,7 +50,7 @@ func setup(m: Node) -> void:
 		var c: int = (i % GameData.PRECINCT_COLS) * span.x + [0, 1, 3, 4][homes.randi() % 4]
 		var r: int = (i / GameData.PRECINCT_COLS) * span.y + [0, 1, 3, 4][homes.randi() % 4]
 		var chief := Chief.new()
-		chief.setup(m, self, i, Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(c, r) * step + Vector2(18, 18))
+		chief.setup(m, self, i, Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(c, r) * step + Vector2(20, 18))
 		add_child(chief)
 		chiefs.append(chief)
 
@@ -126,16 +126,64 @@ func _ordinal(n: int) -> String:
 	return "%d%s" % [n, suffix]
 
 
+## Precinct borders run down the middle of the streets between blocks, so a
+## gangster standing on a border street is in whichever half he stands in.
+func _border_x(c: int) -> float:
+	if c <= 0:
+		return 0.0
+	if c >= GameData.PRECINCT_COLS:
+		return GameData.WORLD_SIZE.x
+	var step := GameData.BLOCK.x + GameData.STREET
+	return GameData.STREET / 2.0 + c * (GameData.COLS / GameData.PRECINCT_COLS) * step
+
+
+func _border_y(r: int) -> float:
+	if r <= 0:
+		return 0.0
+	if r >= GameData.PRECINCT_ROWS:
+		return GameData.WORLD_SIZE.y
+	var step := GameData.BLOCK.y + GameData.STREET
+	return GameData.STREET / 2.0 + r * (GameData.ROWS / GameData.PRECINCT_ROWS) * step
+
+
 func precinct_at(p: Vector2) -> int:
-	var size := GameData.WORLD_SIZE / Vector2(GameData.PRECINCT_COLS, GameData.PRECINCT_ROWS)
-	var c := clampi(int(p.x / size.x), 0, GameData.PRECINCT_COLS - 1)
-	var r := clampi(int(p.y / size.y), 0, GameData.PRECINCT_ROWS - 1)
+	var c := 0
+	while c < GameData.PRECINCT_COLS - 1 and p.x >= _border_x(c + 1):
+		c += 1
+	var r := 0
+	while r < GameData.PRECINCT_ROWS - 1 and p.y >= _border_y(r + 1):
+		r += 1
 	return r * GameData.PRECINCT_COLS + c
 
 
 func precinct_rect(i: int) -> Rect2:
-	var size := GameData.WORLD_SIZE / Vector2(GameData.PRECINCT_COLS, GameData.PRECINCT_ROWS)
-	return Rect2(Vector2(i % GameData.PRECINCT_COLS, i / GameData.PRECINCT_COLS) * size, size)
+	var c := i % GameData.PRECINCT_COLS
+	var r := i / GameData.PRECINCT_COLS
+	var lo := Vector2(_border_x(c), _border_y(r))
+	return Rect2(lo, Vector2(_border_x(c + 1), _border_y(r + 1)) - lo)
+
+
+## One line about who the precinct's chief works for, as this screen knows it.
+func status_text(i: int) -> String:
+	var p: Dictionary = precincts[i]
+	if chiefs.size() > i and chiefs[i].hp <= 0.0:
+		return "no chief right now"
+	var payer := shown_payroll(i)
+	if payer == main.local_family:
+		return "on our payroll"
+	if payer >= 0:
+		return "on the %s payroll" % GameData.FAMILY_SHORT[payer]
+	if not payroll_visible(i):
+		return "nobody we know of pays him"
+	return "nobody pays him"
+
+
+## The precinct whose chief lives in the house under `p`, or -1.
+func house_at(p: Vector2) -> int:
+	for c in chiefs:
+		if c.house_rect().has_point(p):
+			return c.precinct
+	return -1
 
 
 ## The station under `p`, or -1.
@@ -226,10 +274,16 @@ func cops() -> Array:
 
 
 var _redraw := 0.0
+## The precinct under the local player's mouse, highlighted on the map.
+var hovered := -1
 
 
 func _process(delta: float) -> void:
 	_redraw -= delta
+	var under := precinct_at(get_global_mouse_position()) if not main.autoplay else -1
+	if under != hovered:
+		hovered = under
+		_redraw = 0.0
 	if _redraw <= 0.0:
 		_redraw = 0.25  # payroll stripes depend on who's watching, prison count
 		queue_redraw()
@@ -380,8 +434,56 @@ func _nearest_station(p: Vector2) -> int:
 	return best
 
 
+const ZONE_LINE := Color(0.5, 0.72, 1.0, 0.9)
+
+
+## Precinct zones: a dashed blue border down the middle of the border streets,
+## a name plate in each corner, and a wash of the paying family's colour.
+func _draw_zones(font: Font) -> void:
+	# Lines and name plates grow as the camera zooms out, so they stay readable.
+	var k_zoom: float = clampf(0.8 / main.camera.zoom.x, 1.0, 3.0) if main.camera != null else 1.0
+	for i in precincts.size():
+		var rect := precinct_rect(i)
+		var payer := shown_payroll(i)
+		var line := ZONE_LINE
+		if payer >= 0:
+			line = GameData.FAMILY_COLORS[payer].lightened(0.2)
+			draw_rect(rect, Color(GameData.FAMILY_COLORS[payer], 0.07))
+		if i == hovered or i == main.selected_precinct:
+			draw_rect(rect, Color(0.55, 0.7, 1.0, 0.06 if i == hovered else 0.1))
+		var inner := rect.grow(-5.0 * k_zoom)
+		var corners := [inner.position, Vector2(inner.end.x, inner.position.y), inner.end, Vector2(inner.position.x, inner.end.y)]
+		for k in 4:
+			var a: Vector2 = corners[k]
+			var b: Vector2 = corners[(k + 1) % 4]
+			var edge_a: Vector2 = [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)][k]
+			# Only the sides that face another precinct; the city edge has its own wall.
+			if (a.x == b.x and (a.x < 20.0 or a.x > GameData.WORLD_SIZE.x - 20.0)) or (a.y == b.y and (a.y < 20.0 or a.y > GameData.WORLD_SIZE.y - 20.0)):
+				continue
+			# A soft band down the border street, then this side's dashes.
+			var edge_b: Vector2 = [Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y), rect.position][k]
+			draw_line(edge_a, edge_b, Color(line, 0.16), 12.0 * k_zoom)
+			draw_dashed_line(a, b, line, (5.0 if i == main.selected_precinct else 4.0) * k_zoom, 30.0 * k_zoom)
+		# Name plates just inside the top-left and bottom-right corners.
+		var title := "%s · %s" % [precincts[i]["name"].to_upper(), precincts[i]["chief"]]
+		var sub := status_text(i)
+		var big := int(20 * k_zoom)
+		var small := int(15 * k_zoom)
+		var w := maxf(font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, big).x, font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, small).x) + 26.0 * k_zoom
+		var h := 50.0 * k_zoom
+		var margin := Vector2(48, 46) * k_zoom
+		for spot in [rect.position + margin, rect.end - margin - Vector2(w, h)]:
+			var plate := Rect2(spot, Vector2(w, h))
+			draw_rect(plate, Color(0.05, 0.07, 0.14, 0.85))
+			draw_rect(plate, line, false, 2.0 * k_zoom)
+			draw_rect(Rect2(plate.position, Vector2(7 * k_zoom, plate.size.y)), line)
+			draw_string(font, plate.position + Vector2(16, 22) * k_zoom, title, HORIZONTAL_ALIGNMENT_LEFT, -1, big, Color(0.92, 0.95, 1.0))
+			draw_string(font, plate.position + Vector2(16, 41) * k_zoom, sub, HORIZONTAL_ALIGNMENT_LEFT, -1, small, line.lightened(0.35))
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
+	_draw_zones(font)
 	for i in precincts.size():
 		var p: Dictionary = precincts[i]
 		var body := Rect2(p["station"] - STATION_SIZE / 2.0, STATION_SIZE)
@@ -393,7 +495,8 @@ func _draw() -> void:
 		# Blue lamp over the door.
 		draw_circle(body.position + Vector2(body.size.x / 2.0, 0), 7.0, Color(0.35, 0.6, 1.0))
 		draw_string(font, body.position + Vector2(0, 30), "POLICE", HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 16, Color(0.95, 0.95, 1.0))
-		draw_string(font, body.position + Vector2(0, 50), _ordinal(i + 1), HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 13, Color(0.8, 0.85, 1.0))
+		var chief_in: bool = chiefs.size() > i and chiefs[i].hp > 0.0 and chiefs[i].inside == "station"
+		draw_string(font, body.position + Vector2(0, 50), _ordinal(i + 1) + ("  · chief in" if chief_in else ""), HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 12, Color(1.8, 1.6, 0.9) if chief_in else Color(0.8, 0.85, 1.0))
 		if shown_payroll(i) >= 0:
 			# A stripe in the colours of the family that pays the chief.
 			draw_rect(Rect2(body.position + Vector2(0, body.size.y - 8), Vector2(body.size.x, 8)), GameData.FAMILY_COLORS[p["payroll"]])
