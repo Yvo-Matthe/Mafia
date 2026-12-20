@@ -36,6 +36,10 @@ var _territory: PanelContainer
 var _territory_grid: GridContainer
 var _territory_totals: Label
 var _territory_timer := 0.0
+var _save_panel: PanelContainer
+var _save_rows: VBoxContainer
+var _save_status: Label
+var _paused_before_save := false
 
 
 func _ready() -> void:
@@ -63,11 +67,25 @@ func _ready() -> void:
 	for f in main.active_families():
 		if f != main.local_family:
 			_rivals[f] = _label(bar, 16, GameData.FAMILY_COLORS[f].lightened(0.3))
+	# Screen buttons sit under the bar's right end so a full four-family
+	# bar can't push them off screen.
+	var screens := HBoxContainer.new()
+	screens.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	screens.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	screens.offset_top = 56
+	screens.offset_right = -12
+	screens.add_theme_constant_override("separation", 8)
+	root.add_child(screens)
 	var terr_btn := Button.new()
 	terr_btn.text = "Territory  [Tab]"
 	terr_btn.focus_mode = Control.FOCUS_NONE
 	terr_btn.pressed.connect(toggle_territory)
-	bar.add_child(terr_btn)
+	screens.add_child(terr_btn)
+	var save_btn := Button.new()
+	save_btn.text = "Save / Load  [F10]"
+	save_btn.focus_mode = Control.FOCUS_NONE
+	save_btn.pressed.connect(toggle_save_panel)
+	screens.add_child(save_btn)
 
 	# Recruit panel (bottom-left)
 	var cmd := PanelContainer.new()
@@ -108,7 +126,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a police station, B: bribe · Tab: territory · P: pause · Wheel: zoom"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a police station, B: bribe · Tab: territory · P: pause · F5/F9: quick save/load · F10: saves · Wheel: zoom"
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -122,6 +140,7 @@ func _ready() -> void:
 
 	_build_business_panel(root)
 	_build_territory(root)
+	_build_save_panel(root)
 
 	# Notifications and pause
 	_notice = _label(root, 20, Color(1.0, 0.92, 0.6))
@@ -218,6 +237,87 @@ func _build_territory(root: Control) -> void:
 	_territory_grid.add_theme_constant_override("v_separation", 4)
 	col.add_child(_territory_grid)
 	_territory_totals = _label(col, 16, Color(0.95, 0.85, 0.4))
+
+
+func _build_save_panel(root: Control) -> void:
+	_save_panel = PanelContainer.new()
+	_save_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_save_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_save_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_save_panel.custom_minimum_size = Vector2(720, 0)
+	_save_panel.add_theme_stylebox_override("panel", _panel_style())
+	_save_panel.visible = false
+	root.add_child(_save_panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	_save_panel.add_child(box)
+	var title := _label(box, 26, Color(0.95, 0.85, 0.5))
+	title.text = "Save or load the game"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_save_rows = VBoxContainer.new()
+	_save_rows.add_theme_constant_override("separation", 6)
+	box.add_child(_save_rows)
+	_save_status = _label(box, 15, Color(1.0, 0.9, 0.6))
+	_save_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_save_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var close := Button.new()
+	close.text = "Close  [Esc]"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(toggle_save_panel)
+	box.add_child(close)
+
+
+func save_panel_visible() -> bool:
+	return _save_panel.visible
+
+
+## Opening the save screen pauses a single player match until it closes.
+func toggle_save_panel() -> void:
+	_save_panel.visible = not _save_panel.visible
+	if not main.online:
+		if _save_panel.visible:
+			_paused_before_save = main.get_tree().paused
+			main.get_tree().paused = true
+		elif not main.game_over:
+			main.get_tree().paused = _paused_before_save
+		set_paused(main.get_tree().paused and not main.game_over)
+	if _save_panel.visible:
+		_save_status.text = ""
+		_refresh_save_rows()
+
+
+func _refresh_save_rows() -> void:
+	for c in _save_rows.get_children():
+		c.queue_free()
+	for slot in SaveGame.SLOTS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		_save_rows.add_child(row)
+		var info := _label(row, 15)
+		info.text = SaveGame.describe(slot)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var save := Button.new()
+		save.text = "Save here"
+		save.focus_mode = Control.FOCUS_NONE
+		save.disabled = main.save_error() != ""
+		save.tooltip_text = main.save_error()
+		save.pressed.connect(_on_save.bind(slot))
+		row.add_child(save)
+		var load := Button.new()
+		load.text = "Load"
+		load.focus_mode = Control.FOCUS_NONE
+		load.disabled = main.load_error(slot) != ""
+		load.tooltip_text = main.load_error(slot)
+		load.pressed.connect(main.load_from.bind(slot))
+		row.add_child(load)
+	if main.save_error() != "":
+		_save_status.text = main.save_error()
+
+
+func _on_save(slot: String) -> void:
+	var err: String = main.save_to(slot)
+	_save_status.text = err if err != "" else "Saved to %s." % SaveGame.slot_label(slot).to_lower()
+	_refresh_save_rows()
 
 
 func territory_visible() -> bool:
@@ -408,7 +508,7 @@ func notify(text: String) -> void:
 
 
 func set_paused(p: bool) -> void:
-	_paused.visible = p
+	_paused.visible = p and not _save_panel.visible
 
 
 ## The local family is out but the war goes on; the player can keep watching.

@@ -54,6 +54,10 @@ var bribes := 0
 var raids := 0
 var _snapshots_sent := 0
 var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
+var _save_test := "--save-test" in OS.get_cmdline_user_args()
+var _save_test_at := 90.0
+## True when this match was restored from a save.
+var loaded := false
 ## Per family; null for an empty seat.
 var hqs: Array = []
 var money: Array = []
@@ -109,6 +113,9 @@ func _ready() -> void:
 	online = Net.is_online()
 	is_authority = Net.mode != Net.Mode.CLIENT
 	local_family = Net.local_family
+	var save: Dictionary = Net.pending_load
+	Net.pending_load = {}
+	loaded = not save.is_empty()
 	for i in GameData.MAX_FAMILIES:
 		var slot: Dictionary = Net.slots[i]
 		var active: bool = slot["kind"] == "human" or slot["kind"] == "ai"
@@ -125,7 +132,10 @@ func _ready() -> void:
 	police = Police.new()
 	police.setup(self)
 	world.add_child(police)
-	_spawn_families()
+	_spawn_families(loaded)
+	if loaded:
+		_apply_save(save)
+		_save_test_at = match_time + 90.0
 	_city_ready = true
 
 	camera = Camera2D.new()
@@ -133,6 +143,10 @@ func _ready() -> void:
 	camera.make_current()
 	var toward_center: Vector2 = (GameData.WORLD_SIZE / 2.0 - hqs[local_family].position).normalized()
 	center_camera(hqs[local_family].position + toward_center * 280.0)
+	if loaded:
+		var z := clampf(float(save["camera_zoom"]), ZOOM_MIN, ZOOM_MAX)
+		camera.zoom = Vector2(z, z)
+		center_camera(SaveGame.to_vec(save["camera"]))
 
 	overlay = preload("res://scripts/overlay.gd").new()
 	overlay.main = self
@@ -147,6 +161,15 @@ func _ready() -> void:
 		for f in GameData.MAX_FAMILIES:
 			if Net.slots[f]["kind"] == "ai" or (autoplay and f == local_family):
 				_add_ai(f)
+	if loaded:
+		if autoplay:
+			print("AUTOPLAY: loaded save, %s" % save_summary())
+		else:
+			get_tree().paused = true
+			hud.set_paused(true)
+			hud.notify("Game loaded. Press P to carry on.")
+			if eliminated[local_family]:
+				hud.show_eliminated()
 	if autoplay:
 		print("AUTOPLAY: match started (%s) as %s, families %s" % [
 			["single player", "host", "client"][Net.mode], GameData.FAMILY_SHORT[local_family], str(teams)])
@@ -232,7 +255,7 @@ func business_at(p: Vector2, reach := GameData.EXTORT_ZONE):
 	return best
 
 
-func _spawn_families() -> void:
+func _spawn_families(from_save := false) -> void:
 	for f in active_families():
 		var home: District = districts[GameData.HOME_DISTRICTS[f]]
 		for b in home.businesses:
@@ -245,8 +268,8 @@ func _spawn_families() -> void:
 		hq.setup(self, f, home.center())
 		world.add_child(hq)
 		hqs[f] = hq
-		if not is_authority:
-			continue  # the host's snapshots bring the starting crews
+		if not is_authority or from_save:
+			continue  # the host's snapshots (or the save) bring the crews
 		var rng := RandomNumberGenerator.new()
 		rng.randomize()
 		var boss = spawn_unit(f, "boss", hq.rally_point + Vector2(0, -34))
@@ -660,6 +683,14 @@ func _physics_process(delta: float) -> void:
 		_wanted_test = false
 		for u in get_units():
 			u.add_heat(GameData.HUNT_HEAT)
+
+	if autoplay and _save_test and match_time >= _save_test_at:
+		# Test switch: save mid-match so a second run can load it (--load=quick).
+		_save_test = false
+		var err := save_to("quick")
+		print("AUTOPLAY: saved at %.0fs (%s), %s" % [match_time, err if err != "" else "ok", save_summary()])
+		get_tree().quit(0)
+		return
 
 	_check_victory()
 	if online and not game_over:
@@ -1261,6 +1292,196 @@ func _client_bot(delta: float) -> void:
 			request_enter([mine[i]], targets[(i / 2) % targets.size()])
 
 
+# --- Saving and loading --------------------------------------------------------
+
+## "" if this match can be saved now, otherwise why not.
+func save_error() -> String:
+	if not is_authority:
+		return "Only the host can save an online match"
+	if game_over:
+		return "The match is over"
+	return ""
+
+
+## "" if a saved match can be loaded now, otherwise why not.
+func load_error(slot: String) -> String:
+	if online:
+		return "Leave the online match to load a saved game"
+	if not SaveGame.exists(slot):
+		return "%s is empty" % SaveGame.slot_label(slot)
+	if SaveGame.read(slot).is_empty():
+		return "%s can't be read by this version" % SaveGame.slot_label(slot)
+	return ""
+
+
+func save_to(slot: String) -> String:
+	var err := save_error()
+	if err != "":
+		return err
+	return SaveGame.write(slot, make_save())
+
+
+func load_from(slot: String) -> void:
+	var err := load_error(slot)
+	if err != "":
+		hud.notify(err)
+		return
+	SaveGame.start(get_tree(), SaveGame.read(slot))
+
+
+## Everything the simulation needs to carry on later from this moment.
+func make_save() -> Dictionary:
+	var units := []
+	for u in get_units() + police.cops():
+		units.append({
+			"family": u.family, "type": u.type_id, "pos": SaveGame.vec(u.position), "hp": u.hp,
+			"heat": u.heat, "seen": SaveGame.vec(u.last_seen), "moving": u.has_move_order,
+			"attack_move": u.attack_move, "goal": SaveGame.vec(u.move_target),
+			"home": u.home if u is Cop else 0,
+			"gangster": u.skill_state() if not u is Cop else {},
+			"inside": u.inside.index if u.inside != null else -1,
+			"enter": u.enter_target.index if u.enter_target != null else -1,
+		})
+	var biz := []
+	for b in businesses:
+		biz.append([b.owner_family, b.status, b.control_family, snappedf(b.control, 0.01)])
+	var hq_data := []
+	for h in hqs:
+		hq_data.append(null if h == null else {
+			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point)})
+	var precincts := []
+	for p in police.precincts:
+		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"]])
+	return {
+		"local_family": local_family,
+		"kinds": Net.slots.map(func(s): return s["kind"]),
+		"slot_teams": Net.slots.map(func(s): return s["team"]),
+		"teams": teams.duplicate(),
+		"eliminated": eliminated.duplicate(),
+		"business_count": businesses.size(),
+		"match_time": match_time,
+		"income_timer": _income_timer,
+		"money": money.duplicate(),
+		"arrests": arrests,
+		"bribes": bribes,
+		"raids": raids,
+		"payday_in": payday_in,
+		"paydays": paydays,
+		"boss_dead": boss_dead.duplicate(),
+		"hq_burned": _hq_burned.duplicate(),
+		"lots": Array(backlots.map(func(l): return l.pack())),
+		"jail": jail.duplicate(true),
+		"businesses": biz,
+		"hqs": hq_data,
+		"units": units,
+		"precincts": precincts,
+		"police_timers": [police._spawn, police._tip],
+		"camera": SaveGame.vec(camera.position),
+		"camera_zoom": camera.zoom.x,
+	}
+
+
+## Puts a saved match back on top of the freshly built city.
+func _apply_save(s: Dictionary) -> void:
+	match_time = float(s["match_time"])
+	_income_timer = float(s["income_timer"])
+	for f in GameData.MAX_FAMILIES:
+		money[f] = int(s["money"][f])
+		eliminated[f] = bool(s["eliminated"][f])
+	arrests = int(s["arrests"])
+	bribes = int(s["bribes"])
+	raids = int(s.get("raids", 0))
+	payday_in = float(s.get("payday_in", day_seconds))
+	paydays = int(s.get("paydays", 0))
+	for f in GameData.MAX_FAMILIES:
+		boss_dead[f] = bool(s.get("boss_dead", boss_dead)[f])
+		_hq_burned[f] = bool(s.get("hq_burned", _hq_burned)[f])
+	if int(s["business_count"]) == businesses.size():
+		for i in businesses.size():
+			var b = businesses[i]
+			var e: Array = s["businesses"][i]
+			b.owner_family = int(e[0])
+			b.status = int(e[1])
+			b.control_family = int(e[2])
+			b.control = float(e[3])
+			b.queue_redraw()
+	for d in districts:
+		d.recompute()
+	var lots: Array = s.get("lots", [])
+	if lots.size() == backlots.size():
+		for i in backlots.size():
+			backlots[i].unpack(int(lots[i]))
+	else:
+		for l in backlots:
+			l.recompute()
+	for f in hqs.size():
+		var h = hqs[f]
+		var e = s["hqs"][f]
+		if h == null or e == null:
+			continue
+		h.hp = float(e["hp"])
+		h.queue.assign(e["queue"].map(_candidate_from_save))
+		h.board.assign(e.get("board", []).map(_candidate_from_save))
+		h.build_progress = float(e["build"])
+		h.rally_point = SaveGame.to_vec(e["rally"])
+		h.queue_redraw()
+	jail = []
+	jail_counts = [0, 0, 0, 0]
+	for j in s["jail"]:
+		var f := int(j["family"])
+		jail.append({"family": f, "type": str(j["type"]), "time": float(j["time"]), "gangster": j.get("gangster", {})})
+		jail_counts[f] += 1
+	for i in mini(s["precincts"].size(), police.precincts.size()):
+		var e: Array = s["precincts"][i]
+		var p: Dictionary = police.precincts[i]
+		p["payroll"] = int(e[0])
+		p["time_left"] = float(e[1])
+		p["grudge"] = int(e[2])
+		p["grudge_left"] = float(e[3])
+	police._spawn = float(s["police_timers"][0])
+	police._tip = float(s["police_timers"][1])
+	police.queue_redraw()
+	for e in s["units"]:
+		var f := int(e["family"])
+		var t := str(e["type"])
+		if not (GameData.UNIT_TYPES.has(t) or t == "cop"):
+			continue
+		var u = spawn_unit(f, t, SaveGame.to_vec(e["pos"]))
+		if t != "cop":
+			u.apply_skill_state(e.get("gangster", {}))
+		u.hp = float(e["hp"])
+		u.heat = float(e["heat"])
+		u.last_seen = SaveGame.to_vec(e["seen"])
+		if bool(e["moving"]):
+			if bool(e["attack_move"]):
+				u.command_attack_move(SaveGame.to_vec(e["goal"]))
+			else:
+				u.command_move(SaveGame.to_vec(e["goal"]))
+		if u is Cop:
+			u.home = int(e["home"])
+		var inside_i := int(e.get("inside", -1))
+		var enter_i := int(e.get("enter", -1))
+		if inside_i >= 0 and inside_i < businesses.size():
+			u.command_stop()
+			u._go_inside(businesses[inside_i])
+		elif enter_i >= 0 and enter_i < businesses.size():
+			u.command_enter(businesses[enter_i])
+
+
+## JSON turns every number into a float: put a hiring candidate
+## [type_id, name_id, skills, price] back into ints.
+static func _candidate_from_save(c) -> Array:
+	return [str(c[0]), int(c[1]), Array(c[2]).map(func(v): return int(v)), int(c[3])]
+
+
+## One line for test logs: who holds what.
+func save_summary() -> String:
+	var parts := []
+	for f in active_families():
+		parts.append("%s $%d %d crew %d biz %d dist" % [GameData.FAMILY_SHORT[f], money[f], get_units(f).size(), businesses_held(f), districts_owned(f)])
+	return "t=%.0fs %s, %d cops, %d jailed" % [match_time, ", ".join(parts), police.cops().size(), jail.size()]
+
+
 # --- Player commands ----------------------------------------------------------
 
 func recruit(slot: int) -> void:
@@ -1357,11 +1578,19 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _handle_key(event: InputEventKey) -> void:
+	if event.keycode == KEY_F9:
+		load_from("quick")
+		return
 	if game_over:
 		if event.keycode == KEY_R:
 			restart()
 		return
 	match event.keycode:
+		KEY_F5:
+			var err := save_to("quick")
+			hud.notify(err if err != "" else "Game saved (quick save). F9 loads it.")
+		KEY_F10:
+			hud.toggle_save_panel()
 		KEY_P:
 			if not online:  # an online match can't be frozen by one player
 				get_tree().paused = not get_tree().paused
@@ -1397,6 +1626,8 @@ func _handle_key(event: InputEventKey) -> void:
 		KEY_ESCAPE:
 			if attack_move_armed:
 				attack_move_armed = false
+			elif hud.save_panel_visible():
+				hud.toggle_save_panel()
 			elif hud.territory_visible():
 				hud.toggle_territory()
 			else:
