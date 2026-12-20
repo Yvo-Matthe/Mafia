@@ -1769,7 +1769,8 @@ func _client_bot(delta: float) -> void:
 	request_recruit(randi() % GameData.BOARD_SIZE)
 	if not allies_of(local_family).is_empty() and randi() % 4 == 0:
 		request_ping(hqs[local_family].position if hqs[local_family] != null else GameData.WORLD_SIZE / 2.0)
-		request_gift()
+		if money[local_family] > 1500:
+			request_gift()
 	for u in get_units(local_family):
 		for spec in GameData.SPECIALTY_ORDER:
 			if promote_error(local_family, u, spec) == "" and money[local_family] > 1500:
