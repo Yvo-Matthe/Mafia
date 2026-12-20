@@ -1,0 +1,76 @@
+name: Windows build
+
+# Builds Mafia.exe (no Godot install needed to play) on every push to main,
+# and publishes it as the "windows-latest" release so there is one fixed
+# download link: https://github.com/Yvo-Matthe/Mafia/releases/tag/windows-latest
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-build
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.3"
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot and export templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-windows
+
+      - name: Download Godot and Windows templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          mkdir -p ~/godot
+          curl -sSL --retry 5 -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -qo /tmp/godot.zip -d ~/godot
+          curl -sSL --retry 5 -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$dest"
+          unzip -qoj /tmp/templates.tpz templates/version.txt \
+            templates/windows_release_x86_64.exe templates/windows_release_x86_64_console.exe -d "$dest"
+          rm /tmp/godot.zip /tmp/templates.tpz
+
+      - name: Export Mafia.exe
+        run: |
+          godot=~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          $godot --headless --import 2>&1 | tee import.log
+          if grep -q "SCRIPT ERROR" import.log; then echo "Script errors, not exporting"; exit 1; fi
+          mkdir -p export/windows
+          $godot --headless --export-release "Windows Desktop" export/windows/Mafia.exe
+          test -s export/windows/Mafia.exe
+          cd export/windows && zip -9 ../Mafia-windows.zip Mafia.exe
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mafia-windows
+          path: export/windows/Mafia.exe
+
+      - name: Publish the windows-latest release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete windows-latest --cleanup-tag --yes || true
+          gh release create windows-latest export/Mafia-windows.zip \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Mafia for Windows (latest main)" \
+            --notes "Built from ${GITHUB_SHA::7}. Download Mafia-windows.zip, unzip it and double-click Mafia.exe. No Godot install needed. Windows may show a SmartScreen warning because the file isn't signed: click More info, then Run anyway."

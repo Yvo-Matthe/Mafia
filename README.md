@@ -15,6 +15,16 @@ engine or assets; everything is drawn in code).
 
 ## Play it
 
+**On Windows, no install:** download `Mafia-windows.zip` from the
+[windows-latest release](https://github.com/Yvo-Matthe/Mafia/releases/tag/windows-latest),
+unzip it and double-click `Mafia.exe`. It is rebuilt automatically every time
+`main` changes (see `.github/workflows/windows-build.yml`). Windows may show a
+SmartScreen warning because the file isn't signed: click **More info**, then
+**Run anyway**. Online play needs the host to allow Mafia through the Windows
+firewall when asked.
+
+**From the source, any system:**
+
 1. Install [Godot 4.3 or newer](https://godotengine.org/download) (standard
    build, not .NET).
 2. Open Godot, choose **Import**, and pick this folder's `project.godot`.
