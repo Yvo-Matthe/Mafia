@@ -24,7 +24,9 @@ var _promote_row: HBoxContainer
 var _promote_buttons := {}
 var _notice: Label
 var _notice_time := 0.0
-var _paused: Label
+var _paused: PanelContainer
+var _paused_info: Label
+var _paused_save: Button
 var _end_panel: PanelContainer
 var _end_title: Label
 var _end_reason: Label
@@ -91,6 +93,12 @@ func _ready() -> void:
 	_gift_btn.pressed.connect(func(): main.request_gift())
 	_gift_btn.visible = not main.allies_of(main.local_family).is_empty()
 	screens.add_child(_gift_btn)
+	var pause_btn := Button.new()
+	pause_btn.text = "Pause  [P]"
+	pause_btn.tooltip_text = "Freeze the match. Online it pauses for every player."
+	pause_btn.focus_mode = Control.FOCUS_NONE
+	pause_btn.pressed.connect(main.toggle_pause)
+	screens.add_child(pause_btn)
 	var terr_btn := Button.new()
 	terr_btn.text = "Territory  [Tab]"
 	terr_btn.focus_mode = Control.FOCUS_NONE
@@ -157,7 +165,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P: pause · F5/F9: quick save/load · F10: saves"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
 	if not main.allies_of(main.local_family).is_empty():
 		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
 
@@ -183,10 +191,7 @@ func _ready() -> void:
 	_notice.offset_top = 96
 	_notice.offset_left = -300
 	_notice.offset_right = 300
-	_paused = _label(root, 48)
-	_paused.text = "PAUSED"
-	_paused.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_paused.visible = false
+	_build_pause_menu(root)
 
 	# End banner
 	_end_panel = PanelContainer.new()
@@ -209,6 +214,41 @@ func _ready() -> void:
 	end_box.add_child(again)
 	for l in [_end_title, _end_reason]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func _build_pause_menu(root: Control) -> void:
+	_paused = PanelContainer.new()
+	_paused.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_paused.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_paused.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_paused.custom_minimum_size = Vector2(320, 0)
+	_paused.add_theme_stylebox_override("panel", _panel_style())
+	_paused.visible = false
+	root.add_child(_paused)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	_paused.add_child(box)
+	var title := _label(box, 44)
+	title.text = "PAUSED"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_paused_info = _label(box, 15, Color(0.75, 0.75, 0.75))
+	_paused_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var resume := Button.new()
+	resume.text = "Resume  [P / Esc]"
+	resume.focus_mode = Control.FOCUS_NONE
+	resume.pressed.connect(main.toggle_pause)
+	box.add_child(resume)
+	_paused_save = Button.new()
+	_paused_save.text = "Save / Load  [F10]"
+	_paused_save.focus_mode = Control.FOCUS_NONE
+	_paused_save.pressed.connect(toggle_save_panel)
+	box.add_child(_paused_save)
+	var quit := Button.new()
+	quit.text = "Leave the match" if main.online else "Quit to menu"
+	quit.tooltip_text = "The computer takes over your family." if main.online else "Unsaved progress is lost."
+	quit.focus_mode = Control.FOCUS_NONE
+	quit.pressed.connect(main.quit_to_menu)
+	box.add_child(quit)
 
 
 func _build_business_panel(root: Control) -> void:
@@ -633,7 +673,15 @@ func notify(text: String) -> void:
 
 
 func set_paused(p: bool) -> void:
-	_paused.visible = p and not _save_panel.visible
+	_paused.visible = p and not _save_panel.visible and not main.game_over
+	if not _paused.visible:
+		return
+	if main.online and main.paused_by >= 0:
+		var who := "You" if main.paused_by == main.local_family else "The %s player" % GameData.FAMILY_SHORT[main.paused_by]
+		_paused_info.text = "%s paused the game for everyone.\nAny player can resume it." % who
+	else:
+		_paused_info.text = "The city waits for you."
+	_paused_save.visible = not (main.online and not main.is_authority)  # only the host saves online
 
 
 ## The local family is out but the war goes on; the player can keep watching.
@@ -649,6 +697,7 @@ func show_eliminated() -> void:
 
 
 func show_end(team: int, reason: String) -> void:
+	_paused.visible = false
 	if team < 0:
 		_end_title.text = "Match over."
 	else:

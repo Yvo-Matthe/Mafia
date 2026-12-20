@@ -70,6 +70,7 @@ var _snapshots_sent := 0
 var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
 var _save_test := "--save-test" in OS.get_cmdline_user_args()
 var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
+var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _save_test_at := 90.0
 ## True when this match was restored from a save.
 var loaded := false
@@ -210,8 +211,7 @@ func _ready() -> void:
 		if autoplay:
 			print("AUTOPLAY: loaded save, %s" % save_summary())
 		else:
-			get_tree().paused = true
-			hud.set_paused(true)
+			_apply_pause(true, local_family)
 			hud.notify("Game loaded. Press P to carry on.")
 			if eliminated[local_family]:
 				hud.show_eliminated()
@@ -1391,6 +1391,83 @@ func _show_end(team: int, reason: String) -> void:
 	hud.show_end(team, reason)
 
 
+# --- Pause ------------------------------------------------------------------
+
+## Who paused the match (-1 = nobody). Online, any player can pause for everyone.
+var paused_by := -1
+
+
+func toggle_pause() -> void:
+	request_pause(not get_tree().paused)
+
+
+func request_pause(p: bool) -> void:
+	if game_over:
+		return
+	if is_authority:
+		do_pause(local_family, p)
+	else:
+		_net_pause_request.rpc_id(1, p)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_pause_request(p: bool) -> void:
+	if not is_authority:
+		return
+	var f := Net.family_of_peer(multiplayer.get_remote_sender_id())
+	if f >= 0:
+		do_pause(f, p)
+
+
+## Authority side: freeze or resume the whole match for everybody.
+func do_pause(f: int, p: bool) -> void:
+	if game_over:
+		return
+	_apply_pause(p, f)
+	if online and multiplayer.get_peers().size() > 0:
+		if p:
+			_send_snapshot(true)  # everyone freezes on the same picture
+		_net_pause.rpc(p, f)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_pause(p: bool, f: int) -> void:
+	_apply_pause(p, f)
+
+
+func _apply_pause(p: bool, f: int) -> void:
+	if autoplay:
+		print("AUTOPLAY: %s by %s at %.0fs" % ["paused" if p else "resumed", GameData.FAMILY_SHORT[f] if f >= 0 else "?", match_time])
+	get_tree().paused = p
+	paused_by = f if p else -1
+	_left_down = false
+	drag_active = false
+	attack_move_armed = false
+	hud.set_paused(p)
+	if online and f >= 0 and f != local_family:
+		hud.notify("The %s player %s the game." % [GameData.FAMILY_SHORT[f], "paused" if p else "resumed"])
+
+
+## Test switch (--pause-test): 15 s in, pause for 2 real seconds and check
+## that the match clock stood still.
+func _run_pause_test() -> void:
+	_pause_test = false
+	request_pause(true)
+	await get_tree().create_timer(0.3).timeout
+	var t := match_time
+	await get_tree().create_timer(2.0).timeout
+	print("AUTOPLAY: pause test, paused=%s, clock moved %.2fs while paused" % [get_tree().paused, match_time - t])
+	request_pause(false)
+
+
+## Leave the match from the pause menu.
+func quit_to_menu() -> void:
+	get_tree().paused = false
+	if online:
+		Net.leave()
+	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+
+
 ## Single player starts a new match; online goes back to the menu.
 func restart() -> void:
 	get_tree().paused = false
@@ -2187,6 +2264,8 @@ func _clamp_camera() -> void:
 
 
 func _process(delta: float) -> void:
+	if autoplay and _pause_test and match_time >= 15.0 and not get_tree().paused:
+		_run_pause_test()
 	selected = selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
 	var dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_LEFT):
@@ -2245,10 +2324,8 @@ func _handle_key(event: InputEventKey) -> void:
 			hud.notify(err if err != "" else "Game saved (quick save). F9 loads it.")
 		KEY_F10:
 			hud.toggle_save_panel()
-		KEY_P:
-			if not online:  # an online match can't be frozen by one player
-				get_tree().paused = not get_tree().paused
-				hud.set_paused(get_tree().paused)
+		KEY_P, KEY_PAUSE:
+			toggle_pause()
 		KEY_1:
 			recruit(0)
 		KEY_2:
@@ -2295,6 +2372,9 @@ func _handle_key(event: InputEventKey) -> void:
 				hud.close_newspaper()
 			elif hud.territory_visible():
 				hud.toggle_territory()
+			elif get_tree().paused or (selected.is_empty() and selected_business == null
+					and selected_precinct < 0 and selected_lot == null and not prison_selected):
+				toggle_pause()  # Esc with nothing to close opens (or closes) the pause menu
 			else:
 				set_selection([])
 				select_business(null)
