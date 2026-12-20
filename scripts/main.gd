@@ -154,6 +154,7 @@ func _ready() -> void:
 	var save: Dictionary = Net.pending_load
 	Net.pending_load = {}
 	loaded = not save.is_empty()
+	GameData.apply_styles(Net.slots)
 	for i in GameData.MAX_FAMILIES:
 		var slot: Dictionary = Net.slots[i]
 		var active: bool = slot["kind"] == "human" or slot["kind"] == "ai"
@@ -1998,6 +1999,7 @@ func make_save() -> Dictionary:
 		"local_family": local_family,
 		"kinds": Net.slots.map(func(s): return s["kind"]),
 		"slot_teams": Net.slots.map(func(s): return s["team"]),
+		"styles": Net.slots.map(func(s): return {"name": s.get("name", ""), "color": s.get("color", 0), "boss": s.get("boss", "")}),
 		"teams": teams.duplicate(),
 		"eliminated": eliminated.duplicate(),
 		"win_rules": Net.win_rules.duplicate(true),

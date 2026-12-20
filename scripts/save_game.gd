@@ -68,7 +68,7 @@ static func describe(slot: String) -> String:
 	var t := int(d["match_time"])
 	return "%s: %s  ·  %s  ·  %d:%02d in  ·  $%d" % [
 		slot_label(slot), str(d["saved_at"]).replace("T", " ").left(16),
-		GameData.FAMILY_SHORT[f], t / 60, t % 60, int(d["money"][f])]
+		family_short(d, f), t / 60, t % 60, int(d["money"][f])]
 
 
 ## Start the saved match: set up the seats it had and load the match scene,
@@ -82,10 +82,28 @@ static func start(tree: SceneTree, data: Dictionary) -> void:
 		var kind: String = data["kinds"][i]
 		if kind == "human":
 			kind = "human" if i == me else "ai"
-		Net.slots.append({"kind": kind, "team": int(data["slot_teams"][i]), "peer": 1 if i == me else 0})
+		var slot := {"kind": kind, "team": int(data["slot_teams"][i]), "peer": 1 if i == me else 0}
+		slot.merge(style_of(data, i))
+		Net.slots.append(slot)
 	Net.local_family = me
 	Net.pending_load = data
 	tree.change_scene_to_file("res://scenes/main.tscn")
+
+
+## A seat's name, colour and boss name as saved; older saves get the defaults.
+static func style_of(data: Dictionary, i: int) -> Dictionary:
+	var out := Net.default_style(i)
+	var styles = data.get("styles", [])
+	if styles is Array and i < styles.size() and styles[i] is Dictionary:
+		out["name"] = GameData.clean_name(str(styles[i].get("name", "")))
+		out["color"] = clampi(int(styles[i].get("color", i)), 0, GameData.PALETTE.size() - 1)
+		out["boss"] = GameData.clean_name(str(styles[i].get("boss", "")))
+	return out
+
+
+static func family_short(data: Dictionary, f: int) -> String:
+	var n: String = style_of(data, f)["name"]
+	return n if n != "" else GameData.DEFAULT_SHORT[f]
 
 
 static func vec(v: Vector2) -> Array:
