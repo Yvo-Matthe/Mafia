@@ -93,7 +93,7 @@ play by the same rules and send lookouts out to find you.
 
 **Day and night.** The city clock runs at the speed picked in the lobby: 0.5,
 1 or 2 game minutes per real second (at 1, an hour takes a minute and a day 24
-minutes). At night the streets empty out, which makes gangsters easier to pick
+minutes). The streets are packed in the morning and evening rush, busy all day and almost empty in the dead of night, which makes gangsters easier to pick
 out of the crowd, but everyone sees about a third less far. Every Sunday at
 midnight *The City Gazette* sums up the week: who took what, who runs most
 districts, the dead, the arrests and the rumours of bribes. Everything a
