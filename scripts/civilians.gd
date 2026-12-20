@@ -5,9 +5,16 @@ extends Node2D
 ## player's game makes up its own crowd and nothing is sent over the network
 ## or saved. Rival gangsters nobody has spotted yet are drawn the same way
 ## (see draw_person), which is what lets them hide in plain sight.
-## Fewer people are out at night.
+## How many are out follows the hour: the streets fill up for the morning
+## and evening rush, stay busy all day, thin out in the evening and are
+## almost empty in the dead of night.
 
-const NIGHT_OWLS := 0.3  # share of the crowd still out in the dead of night
+## Share of the crowd out on the streets, by hour of the day (0..23).
+const BUSY := [
+	0.04, 0.03, 0.02, 0.02, 0.03, 0.08, 0.30, 0.75, 1.00, 0.90, 0.85, 0.85,
+	0.95, 0.90, 0.85, 0.85, 0.90, 1.00, 0.95, 0.65, 0.40, 0.22, 0.12, 0.07,
+]
+const FADE := 1.5  # seconds for someone to step out of or into a doorway
 const LANE := 30.0  # distance from the middle of the street to the walkway
 
 const COATS := [
@@ -21,7 +28,7 @@ const HATS := [
 ]
 
 var main: Node
-var _people: Array = []  # {pos, from, to, lane, speed, wait, look, owl}
+var _people: Array = []  # {pos, from, to, lane, speed, wait, look, r, rank, alpha}
 var _rng := RandomNumberGenerator.new()
 
 
@@ -43,6 +50,12 @@ static func draw_person(ci: CanvasItem, pos: Vector2, r: float, look: int, flash
 		ci.draw_circle(pos + Vector2(0, -1), r * 0.45, Color(0.78, 0.62, 0.5, alpha))
 
 
+## Share of the crowd out at `hours` (0..24), blended between whole hours.
+static func busy_share(hours: float) -> float:
+	var h := int(hours) % 24
+	return lerpf(BUSY[h], BUSY[(h + 1) % 24], hours - floorf(hours))
+
+
 func setup(m: Node) -> void:
 	main = m
 	name = "Civilians"
@@ -58,9 +71,11 @@ func setup(m: Node) -> void:
 			"wait": 0.0,
 			"look": _rng.randi(),
 			"r": _rng.randf_range(8.5, 11.0),
-			"owl": _rng.randf() < NIGHT_OWLS,
+			"rank": float(i) / GameData.CIVILIANS,  # who stays home first
+			"alpha": 0.0,
 		}
 		p["pos"] = _crossing(from).lerp(_crossing(to), _rng.randf()) + _lane_offset(from, to, p["lane"])
+		p["alpha"] = 1.0 if p["rank"] < busy_share(main.clock_hours()) else 0.0
 		_people.append(p)
 
 
@@ -87,7 +102,12 @@ func _lane_offset(from: Vector2i, to: Vector2i, lane: float) -> Vector2:
 func _process(delta: float) -> void:
 	if get_tree().paused:
 		return
+	var out := busy_share(main.clock_hours())
 	for p in _people:
+		var want := 1.0 if p["rank"] < out else 0.0
+		p["alpha"] = move_toward(p["alpha"], want, delta / FADE)
+		if p["alpha"] <= 0.0:
+			continue  # at home
 		if p["wait"] > 0.0:
 			p["wait"] -= delta
 			continue
@@ -113,9 +133,8 @@ func _draw() -> void:
 	if cam == null:
 		return
 	var view := Rect2(cam.position - get_viewport_rect().size / cam.zoom / 2.0, get_viewport_rect().size / cam.zoom).grow(30.0)
-	var dark: float = main.darkness()
 	for p in _people:
-		var alpha := 1.0 if p["owl"] else 1.0 - dark
+		var alpha: float = p["alpha"]
 		if alpha <= 0.02 or not view.has_point(p["pos"]):
 			continue
 		draw_person(self, p["pos"], p["r"], p["look"], false, alpha)

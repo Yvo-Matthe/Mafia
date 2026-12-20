@@ -81,7 +81,7 @@ const EXPOSE_TIME := 4.0
 const EXPOSED_SIGHT := 450.0
 const HQ_REVEAL := 380.0
 const HQ_MIN_DISTRICTS_APART := 3  # HQs are at least this many districts apart
-const CIVILIANS := 1000  # passers-by walking the streets (drawn locally)
+const CIVILIANS := 2000  # passers-by at the busiest hour (drawn locally)
 
 # --- Day and night ----------------------------------------------------------------
 # The city clock runs at the clock speed picked in the lobby, in game minutes
