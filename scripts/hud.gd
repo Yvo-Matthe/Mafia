@@ -40,6 +40,10 @@ var _save_panel: PanelContainer
 var _save_rows: VBoxContainer
 var _save_status: Label
 var _paused_before_save := false
+var _paper: PanelContainer
+var _paper_issue: Label
+var _paper_headline: Label
+var _paper_body: Label
 
 
 func _ready() -> void:
@@ -126,7 +130,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a police station, B: bribe · Tab: territory · P: pause · F5/F9: quick save/load · F10: saves · Wheel: zoom"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P: pause · F5/F9: quick save/load · F10: saves"
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -141,6 +145,7 @@ func _ready() -> void:
 	_build_business_panel(root)
 	_build_territory(root)
 	_build_save_panel(root)
+	_build_newspaper(root)
 
 	# Notifications and pause
 	_notice = _label(root, 20, Color(1.0, 0.92, 0.6))
@@ -230,7 +235,7 @@ func _build_territory(root: Control) -> void:
 	close.pressed.connect(toggle_territory)
 	head.add_child(close)
 	var hint := _label(col, 13, Color(0.7, 0.7, 0.7))
-	hint.text = "Income is per in-game hour (%d real seconds). Run a district by holding more than half its businesses. Click a district to go there." % GameData.HOUR_SECONDS
+	hint.text = "Income is paid every hour on the city clock. Run a district by holding more than half its businesses. Click a district to go there.\nRival turf shows as our crew last saw it."
 	_territory_grid = GridContainer.new()
 	_territory_grid.columns = 7
 	_territory_grid.add_theme_constant_override("h_separation", 22)
@@ -320,6 +325,59 @@ func _on_save(slot: String) -> void:
 	_refresh_save_rows()
 
 
+func _build_newspaper(root: Control) -> void:
+	_paper = PanelContainer.new()
+	_paper.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_paper.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_paper.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_paper.custom_minimum_size = Vector2(620, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.93, 0.9, 0.82)
+	style.border_color = Color(0.2, 0.18, 0.15)
+	style.set_border_width_all(3)
+	style.set_content_margin_all(22)
+	_paper.add_theme_stylebox_override("panel", style)
+	_paper.visible = false
+	root.add_child(_paper)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	_paper.add_child(col)
+	var ink := Color(0.1, 0.09, 0.08)
+	var mast := _label(col, 38, ink)
+	mast.text = GameData.NEWSPAPER.to_upper()
+	mast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_paper_issue = _label(col, 13, Color(0.3, 0.28, 0.25))
+	_paper_issue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(HSeparator.new())
+	_paper_headline = _label(col, 26, ink)
+	_paper_headline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_paper_headline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(HSeparator.new())
+	_paper_body = _label(col, 16, Color(0.15, 0.14, 0.12))
+	_paper_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var close := Button.new()
+	close.text = "Fold the paper"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func(): _paper.visible = false)
+	col.add_child(close)
+
+
+## The weekly front page: what the city has been talking about.
+func show_newspaper(paper: Dictionary) -> void:
+	_paper_issue.text = "Sunday edition  ·  Week %d  ·  Five cents" % paper["week"]
+	_paper_headline.text = paper["headline"]
+	_paper_body.text = "\n\n".join(paper["stories"])
+	_paper.visible = true
+
+
+func newspaper_visible() -> bool:
+	return _paper.visible
+
+
+func close_newspaper() -> void:
+	_paper.visible = false
+
+
 func territory_visible() -> bool:
 	return _territory.visible
 
@@ -350,9 +408,9 @@ func _refresh_territory() -> void:
 		_territory_grid.add_child(go)
 		var boss := "nobody"
 		var boss_col := Color(0.7, 0.7, 0.7)
-		if d.controller != GameData.NEUTRAL:
-			boss = GameData.FAMILY_SHORT[d.controller]
-			boss_col = GameData.FAMILY_COLORS[d.controller].lightened(0.3)
+		if d.shown_controller != GameData.NEUTRAL:
+			boss = GameData.FAMILY_SHORT[d.shown_controller]
+			boss_col = GameData.FAMILY_COLORS[d.shown_controller].lightened(0.3)
 		_label(_territory_grid, 15, boss_col).text = boss
 		_label(_territory_grid, 15).text = "%d  ($%d takings)" % [d.businesses.size(), d.total_takings()]
 		var held: int = d.held_by(p)
@@ -361,8 +419,8 @@ func _refresh_territory() -> void:
 		_label(_territory_grid, 15, GameData.FAMILY_COLORS[p].lightened(0.4)).text = "%d  (%d / %d)" % [held, held - owned, owned]
 		var rivals := []
 		for f in main.active_families():
-			if f != p and d.held_by(f) > 0:
-				rivals.append("%s %d" % [GameData.FAMILY_SHORT[f], d.held_by(f)])
+			if f != p and d.shown_held_by(f) > 0:
+				rivals.append("%s %d" % [GameData.FAMILY_SHORT[f], d.shown_held_by(f)])
 		_label(_territory_grid, 14, Color(0.85, 0.7, 0.7)).text = ", ".join(rivals) if not rivals.is_empty() else "-"
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
 		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [d.bonus, "  (ours)" if d.controller == p else ""]
@@ -373,7 +431,9 @@ func _refresh_territory() -> void:
 
 
 func _on_panel_button() -> void:
-	if main.selected_precinct >= 0:
+	if main.prison_selected:
+		main.bail_selected()
+	elif main.selected_precinct >= 0:
 		main.bribe_selected()
 	else:
 		main.takeover_selected()
@@ -384,19 +444,28 @@ func _update_precinct_panel() -> void:
 	var pr: Dictionary = main.police.precincts[i]
 	var p: int = main.local_family
 	_biz_title.text = "%s police station" % pr["name"]
-	var lines := ["Run by %s" % pr["chief"]]
+	var chief = main.police.chiefs[i]
+	var lines := []
+	if chief.hp <= 0.0:
+		lines.append("The chief was shot. A new one takes office in %d seconds" % int(pr["vacant_left"]))
+	else:
+		lines.append("Run by %s, who is %s (in by 7:00, home after 19:00)" % [pr["chief"], chief.activity()])
+	var shown: int = main.police.shown_payroll(i)
 	if pr["payroll"] == p:
 		lines.append("On our payroll for %d more seconds: his cops leave our crew alone here" % int(pr["time_left"]))
-	elif pr["payroll"] >= 0:
-		lines.append("On the %s payroll for %d more seconds" % [GameData.FAMILY_SHORT[pr["payroll"]], int(pr["time_left"])])
+	elif shown >= 0:
+		lines.append("On the %s payroll for %d more seconds" % [GameData.FAMILY_SHORT[shown], int(pr["time_left"])])
+	elif pr["payroll"] >= 0 or chief.hp > 0.0 and main.police.courier(i, p) == null:
+		lines.append("Get one of our crew close to him to see who pays him")
 	else:
 		lines.append("Nobody pays him off right now")
 	if pr["grudge"] == p:
 		lines.append("He holds a grudge: we shot his men, so he won't take our money for now")
-	lines.append("Paid off, his cops ignore our crew here, even wanted gangsters,")
-	lines.append("and kills here add no heat. Shooting a cop ends the deal.")
+	lines.append("Meet him with one of our crew to pay him. Paid off, his cops ignore our")
+	lines.append("crew here, even wanted ones, and kills here add no heat. Shooting a cop")
+	lines.append("ends the deal. Shoot a rival's chief to end theirs, but expect a manhunt.")
 	_biz_info.text = "\n".join(lines)
-	var cost: int = main.police.bribe_cost(i, p)
+	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else GameData.BRIBE_COST
 	var err: String = main.police.bribe_error(i, p, main.money[p])
 	_biz_button.visible = true
 	_biz_button.disabled = err != ""
@@ -442,11 +511,36 @@ func _update_lot_panel() -> void:
 		_lot_buttons[k].tooltip_text = err if err != "" else GameData.ILLEGAL_TYPES[k]["blurb"]
 
 
+func _update_prison_panel() -> void:
+	var p: int = main.local_family
+	_biz_title.text = "City prison"
+	var lines := []
+	var n: int = main.jailed(p)
+	if n == 0:
+		lines.append("None of our crew is locked up")
+	else:
+		lines.append("%d of our crew %s inside" % [n, "is" if n == 1 else "are"])
+		if main.is_authority:
+			var times: Array = main.jail.filter(func(j): return j["family"] == p).map(func(j): return int(j["time"]))
+			lines.append("Out in %s seconds, then they walk home" % ", ".join(times.map(func(t): return str(t))))
+	lines.append("Bail is $%d a head, paid by one of our crew at the gate" % GameData.BAIL_COST)
+	_biz_info.text = "\n".join(lines)
+	var err: String = main.bail_error(p)
+	_biz_button.visible = n > 0
+	_biz_button.disabled = err != ""
+	_biz_button.text = "Bail them out for $%d  [B]" % (n * GameData.BAIL_COST)
+	_biz_button.tooltip_text = err
+
+
 func _update_business_panel() -> void:
 	_lot_row.visible = false
 	if main.selected_lot != null:
 		_biz_panel.visible = true
 		_update_lot_panel()
+		return
+	if main.prison_selected:
+		_biz_panel.visible = true
+		_update_prison_panel()
 		return
 	if main.selected_precinct >= 0:
 		_biz_panel.visible = true
@@ -462,7 +556,9 @@ func _update_business_panel() -> void:
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
 		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost()],
 	]
-	if b.contested:
+	if not b.meter_visible():
+		lines.append("None of our crew is close enough to see who leans on it")
+	elif b.contested:
 		lines.append("Rival crews are fighting over it")
 	elif b.control_family != GameData.NEUTRAL and b.control < 99.5:
 		lines.append("%s pressure: %d%%" % [GameData.FAMILY_SHORT[b.control_family], int(b.control)])
@@ -539,7 +635,10 @@ func _process(delta: float) -> void:
 	var p: int = main.local_family
 	var units: Array = main.get_units(p)
 	_money.text = "%s  $%d" % [GameData.FAMILY_SHORT[p], main.money[p]]
-	_clock.text = main.clock_text()
+	var h: float = main.clock_hours()
+	var day: int = main.day_number()
+	var part := "night" if main.darkness() > 0.5 else ("evening" if h >= 17.0 else ("morning" if h < 12.0 else "afternoon"))
+	_clock.text = "%s, day %d  %02d:%02d  %s" % [GameData.WEEKDAYS[(day - 1) % 7].substr(0, 3), day, int(h), int(fmod(h, 1.0) * 60.0), part]
 	_income.text = "+$%d per hour  ·  Wages $%d/day, payday in %dh" % [
 		main.income_of(p), main.wages_of(p), int(ceil(main.payday_in / main.day_seconds * 24.0))]
 	_districts.text = "Districts %d / %d" % [main.districts_owned(p), main.districts.size()]
@@ -558,7 +657,11 @@ func _process(delta: float) -> void:
 			tag = "  (out)"
 		elif main.teams[f] == main.teams[p]:
 			tag = "  (ally)"
-		_rivals[f].text = "%s %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
+		if main.teams[f] == main.teams[p]:
+			_rivals[f].text = "%s %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
+		else:
+			var where := "HQ found" if main.knows_hq(p, f) else "HQ unknown"
+			_rivals[f].text = "%s · %s%s" % [GameData.FAMILY_SHORT[f], where, tag]
 
 	var hq = main.hqs[p]
 	var rep: int = main.reputation(p)

@@ -61,12 +61,13 @@ host leaves, the match ends. Online matches can't be paused.
 | Left-click a business | Show its details (owner, takings, takeover price) |
 | T | Buy out the selected business |
 | Left-click a middle lot | Start an illegal racket there (once you hold the whole block) |
-| Left-click a police station, then B | Bribe that precinct's chief |
+| Left-click a police station or chief, then B | Bribe that precinct's chief (one of your crew must be next to him) |
+| Left-click the prison, then B | Bail out your jailed crew (one of your crew must be at the gate) |
 | Tab | Territory screen: income per district |
 | A, then left-click | Attack-move (fight anything on the way) |
 | S | Stop |
 | F | Select your whole crew |
-| 1 / 2 / 3 | Recruit Thug / Enforcer / Hitman |
+| 1 / 2 / 3 / 4 | Recruit Thug / Enforcer / Hitman / Lookout |
 | Click your HQ, then right-click | Set the rally point |
 | Arrows, screen edge, middle-drag | Pan |
 | Mouse wheel | Zoom |
@@ -76,11 +77,35 @@ host leaves, the match ends. Online matches can't be paused.
 | F10 | Save / load screen: a quick save and three slots |
 | R | After a match: play again (single player) or back to the menu (online) |
 
-**The clock.** The game has a 24-hour clock in the top bar, starting at 8 in
-the morning of day 1. By default it runs at 1 in-game minute per real
-second, so an in-game hour is a real minute (`CLOCK_SPEED` in
-`scripts/game_data.gd`: 2 makes an hour 30 seconds, 0.5 two minutes).
-Everything a family earns is paid out on the hour.
+**Hidden families.** Nobody sees the whole board. Every headquarters stands
+in a random district, at least three districts from the next, and stays off
+your map until one of your crew walks near it. The streets are full of
+ordinary people, and rival gangsters look just like them until one of your
+crew is close enough to make them out: Enforcers spot them at 130, Thugs at
+150, Hitmen at 260 and the cheap, fast Lookout at 420 (the faint ring around a
+selected gangster). Allies share what they see, and a gangster who fires a gun
+gives himself away to anyone within 450 for a few seconds. Rival turf shows as
+your crew last saw it, dimmed when it may be out of date. Computer families
+play by the same rules and send lookouts out to find you.
+
+**Day and night.** The city clock runs at the speed picked in the lobby: 0.5,
+1 or 2 game minutes per real second (at 1, an hour takes a minute and a day 24
+minutes). At night the streets empty out, which makes gangsters easier to pick
+out of the crowd, but everyone sees about a third less far. Every Sunday at
+midnight *The City Gazette* sums up the week: who took what, who runs most
+districts, the dead, the arrests and the rumours of bribes. Everything a
+family earns is paid out on the hour.
+
+**Police chiefs and the prison.** Each chief works at his station from 7:00
+to 19:00 and walks home through the streets in the evening. To bribe him, get
+one of your crew next to him, wherever he is. Whose payroll a chief is on only
+shows when one of your crew is close enough to watch him. A chief can be shot
+to end a rival's deal, but the shooter is wanted at once and the precinct
+waits 90 seconds for a new chief. Arrested gangsters sit in the city prison in
+the middle of the map and walk home from its gate; bail them out early for
+$250 a head with one of your crew at the gate. In the lobby, the police
+difficulty sets how many cops walk each foot patrol: 1 on Easy, 2 on Medium,
+4 on Hard.
 
 **Blocks.** Every block is 3 x 3 lots: eight businesses facing the streets
 around an empty lot in the middle. Businesses run from barbers ($40 an hour)
@@ -119,7 +144,7 @@ blocks, so the first rackets can open after the first payday.
 
 **Districts.** Hold more than half the businesses in a district and you run
 it: it shows your colour and pays a district bonus ($200 to $500) every hour.
-Each family starts running its home district. The **Territory** screen (Tab)
+Families start with no turf, just their HQ and $900. The **Territory** screen (Tab)
 lists every district with who runs it, your protected and owned businesses,
 rival holdings and what it earns you, plus a breakdown of your income.
 Everything pays every hour on top of your HQ's base income ($500).
