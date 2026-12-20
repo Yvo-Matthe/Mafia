@@ -70,7 +70,7 @@ func _recruit(hq) -> void:
 
 ## Keep the daily wage bill well under what a day brings in.
 func _can_afford_wages(extra: int) -> bool:
-	var per_day: float = main.income_of(family) * main.day_seconds / GameData.INCOME_INTERVAL
+	var per_day: float = main.income_of(family) * main.day_seconds / GameData.HOUR_SECONDS
 	return main.wages_of(family) + extra <= per_day * 0.5 + main.money[family] * 0.5
 
 
