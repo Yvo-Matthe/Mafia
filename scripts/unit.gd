@@ -1,10 +1,13 @@
 class_name Unit
 extends Node2D
 ## A family soldier. Walks where it's told, fights anything hostile nearby
-## when idle or attack-moving, and takes districts just by standing in them.
+## when idle or attack-moving, and takes over a business by walking in its
+## door and staying inside until it's ours. Gangsters inside can't be seen or
+## shot from the street, but rival crews inside the same building shoot it
+## out.
 ## Kills build up heat; a gangster with enough heat is wanted by the police.
+## Each gangster has a name and four skills (see GameData) that grow with use.
 
-const AGGRO := 120.0  # extra sight beyond weapon range
 const LEASH := 320.0  # how far an auto-acquired chase may drag a unit
 const SHOT_TIME := 0.08
 
@@ -24,6 +27,10 @@ var has_move_order := false
 var attack_move := false
 var move_target := Vector2.ZERO
 var attack_target: Node2D = null
+## The business this gangster is walking to, to go inside.
+var enter_target = null
+## The business this gangster is inside, or null out on the street.
+var inside = null
 
 var _auto_target := false
 var _auto_anchor := Vector2.ZERO
@@ -42,6 +49,19 @@ var heat := 0.0
 ## Where the police last saw this gangster (its last kill, or a cop's sighting).
 var last_seen := Vector2.ZERO
 var leash := LEASH
+var max_hp := 1.0
+
+## Who this gangster is: see GameData.gangster_name().
+var name_id := 0
+## Eyes, shooting, stealth, talk; 1 to 5 (see GameData.SKILLS).
+var skills: Array = [1, 1, 1, 1]
+## Progress toward the next level of each skill.
+var xp: Array = [0.0, 0.0, 0.0, 0.0]
+## "" or a key of GameData.SPECIALTIES once promoted.
+var specialty := ""
+var kills := 0
+## Set when the police take it away, so losing a boss to jail isn't a death.
+var arrested := false
 
 
 func setup(m: Node, f: int, t: String, pos: Vector2) -> void:
@@ -49,7 +69,12 @@ func setup(m: Node, f: int, t: String, pos: Vector2) -> void:
 	family = f
 	type_id = t
 	stats = GameData.stats_of(t)
-	hp = stats["hp"]
+	if f == GameData.POLICE:
+		skills = GameData.COP_SKILLS.duplicate()
+	elif t == "boss":
+		skills = GameData.BOSS_SKILLS.duplicate()
+	max_hp = stats["hp"]
+	hp = max_hp
 	radius = stats["radius"]
 	position = pos
 	last_seen = pos
@@ -57,12 +82,120 @@ func setup(m: Node, f: int, t: String, pos: Vector2) -> void:
 	add_to_group("cops" if f == GameData.POLICE else "units")
 
 
+# --- Skills ------------------------------------------------------------------
+
+## Effective level of a skill: a specialist's signature skill goes to 7.
+func skill(k: int) -> int:
+	if specialty != "" and GameData.SPECIALTIES[specialty]["skill"] == k:
+		return GameData.SPECIAL_LEVEL
+	return skills[k]
+
+
+func display_name() -> String:
+	if family == GameData.POLICE:
+		return "Cop"
+	var n := GameData.gangster_name(name_id)
+	if type_id == "boss":
+		return "Boss " + n
+	if specialty != "":
+		return "%s %s" % [GameData.SPECIALTIES[specialty]["name"], n]
+	return n
+
+
+func is_veteran() -> bool:
+	return type_id != "boss" and family != GameData.POLICE and specialty == "" \
+		and GameData.skill_total(skills) >= GameData.VETERAN_TOTAL
+
+
+## Pay per in-game day; rises as skills grow.
+func wage() -> int:
+	if family == GameData.POLICE:
+		return 0
+	return GameData.wage_of(type_id, skills, specialty)
+
+
+func attack_range() -> float:
+	return stats["range"] * (1.33 if specialty == "sharpshooter" else 1.0)
+
+
+## Everything that makes this gangster who it is, as plain values. Used for
+## jail, hiring and save games; apply_skill_state() puts it back.
+func skill_state() -> Dictionary:
+	return {"name_id": name_id, "skills": skills.duplicate(), "xp": xp.duplicate(), "specialty": specialty, "kills": kills}
+
+
+func apply_skill_state(d: Dictionary) -> void:
+	name_id = int(d.get("name_id", name_id))
+	skills = Array(d.get("skills", skills)).map(func(v): return int(v))
+	xp = Array(d.get("xp", xp)).map(func(v): return float(v))
+	specialty = str(d.get("specialty", specialty))
+	kills = int(d.get("kills", kills))
+	_refresh_max_hp(true)
+
+
+func promote(spec: String) -> void:
+	specialty = spec
+	_refresh_max_hp(false)
+
+
+func _refresh_max_hp(full: bool) -> void:
+	var frac := hp / max_hp if max_hp > 0.0 else 1.0
+	max_hp = stats["hp"] * (GameData.SPECIALIST_HP if specialty != "" else 1.0)
+	hp = max_hp if full else frac * max_hp
+
+
+## Host side: practice makes perfect, slowly.
+func gain_xp(k: int, amount: float) -> void:
+	if family == GameData.POLICE or skills[k] >= GameData.SKILL_MAX:
+		return
+	if specialty != "" and GameData.SPECIALTIES[specialty]["skill"] == k:
+		return
+	xp[k] += amount
+	var need := GameData.xp_to_next(skills[k])
+	if xp[k] >= need:
+		xp[k] -= need
+		skills[k] += 1
+		if skills[k] >= GameData.SKILL_MAX:
+			xp[k] = 0.0
+		main.on_skill_up(self, k)
+
+
+## Client side: skills arrive packed in 16 bits with the specialty.
+func unpack_skills(bits: int, new_name_id: int) -> void:
+	name_id = new_name_id
+	for k in 4:
+		skills[k] = (bits >> (k * 3)) & 7
+	var spec_i := (bits >> 12) & 7
+	var spec: String = GameData.SPECIALTY_ORDER[spec_i - 1] if spec_i > 0 else ""
+	if spec != specialty:
+		promote(spec)
+
+
+func pack_skills() -> int:
+	var bits := 0
+	for k in 4:
+		bits |= clampi(skills[k], 0, 7) << (k * 3)
+	if specialty != "":
+		bits |= (GameData.SPECIALTY_ORDER.find(specialty) + 1) << 12
+	return bits
+
+
 func is_alive() -> bool:
 	return hp > 0.0
 
 
 func is_idle() -> bool:
-	return not has_move_order and not has_attack_target()
+	return not has_move_order and not has_attack_target() and enter_target == null and inside == null
+
+
+func is_inside() -> bool:
+	return inside != null
+
+
+## Walk to the business's door and go in to take it over.
+func command_enter(b) -> void:
+	_set_move(b.door(), false)
+	enter_target = b
 
 
 func has_attack_target() -> bool:
@@ -78,12 +211,15 @@ func command_attack_move(p: Vector2) -> void:
 
 
 func command_attack(t: Node2D) -> void:
+	leave_building()
+	enter_target = null
 	attack_target = t
 	_auto_target = false
 	has_move_order = false
 
 
 func command_stop() -> void:
+	enter_target = null
 	has_move_order = false
 	attack_target = null
 
@@ -121,11 +257,32 @@ func take_damage(amount: float, from: Node2D) -> void:
 
 
 func _set_move(p: Vector2, attacking: bool) -> void:
+	leave_building()
+	enter_target = null
 	move_target = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
 	has_move_order = true
 	attack_move = attacking
 	attack_target = null
 	_auto_target = false
+
+
+func _go_inside(b) -> void:
+	inside = b
+	enter_target = null
+	has_move_order = false
+	attack_target = null
+	position = b.center()
+	visible = false
+	main.on_unit_entered(self)
+
+
+## Step back out onto the sidewalk in front of the door.
+func leave_building() -> void:
+	if inside == null:
+		return
+	position = inside.door() + Vector2(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0)) * Vector2(absf(inside.facing.y), absf(inside.facing.x))
+	inside = null
+	visible = true
 
 
 func _acquire(t: Node2D) -> void:
@@ -135,7 +292,7 @@ func _acquire(t: Node2D) -> void:
 
 
 func _is_valid_target(t) -> bool:
-	return t != null and is_instance_valid(t) and t.hp > 0.0 and main.is_enemy(family, t.family)
+	return t != null and is_instance_valid(t) and t.hp > 0.0 and main.is_enemy(family, t.family) and t.get("inside") == null
 
 
 func _die() -> void:
@@ -145,7 +302,8 @@ func _die() -> void:
 
 
 ## Client side: take the host's latest state for this unit.
-func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new_heat := 0.0) -> void:
+func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new_heat := 0.0, is_in := false) -> void:
+	visible = not is_in
 	var was_wanted := is_wanted()
 	var was_hunted := is_hunted()
 	heat = new_heat
@@ -184,22 +342,26 @@ func _physics_process(delta: float) -> void:
 	_cooldown -= delta
 	_flash = maxf(_flash - delta, 0.0)
 	_shot_time = maxf(_shot_time - delta, 0.0)
+	var was_wanted := is_wanted()
 	heat = maxf(heat - GameData.HEAT_DECAY * delta, 0.0)
+	if was_wanted and not is_wanted():
+		gain_xp(GameData.STEALTH, GameData.XP_SHOOK_OFF)
 
 	if attack_target != null and not _is_valid_target(attack_target):
 		attack_target = null
 	if attack_target != null and _auto_target and position.distance_to(_auto_anchor) > leash:
 		attack_target = null
 	if attack_target == null and (not has_move_order or attack_move):
-		var enemy = _find_target(stats["range"] + AGGRO)
+		var enemy = _find_target(attack_range() + GameData.aggro_range(skill(GameData.EYES)))
 		if enemy != null:
 			_acquire(enemy)
+			gain_xp(GameData.EYES, GameData.XP_SPOT)
 
 	var step := Vector2.ZERO
 	var speed: float = stats["speed"]
 	if attack_target != null:
 		var to_target := attack_target.position - position
-		var reach: float = stats["range"] + radius + attack_target.radius
+		var reach: float = attack_range() + radius + attack_target.radius
 		if to_target.length() > reach:
 			step = to_target.normalized() * speed * delta
 		elif _cooldown <= 0.0:
@@ -207,9 +369,11 @@ func _physics_process(delta: float) -> void:
 			_shot_to = attack_target.position
 			_shot_time = SHOT_TIME
 			shots += 1
-			attack_target.take_damage(stats["damage"], self)
-			if attack_target is Unit and attack_target.hp <= 0.0:
-				_on_kill(attack_target)
+			var victim := attack_target
+			victim.take_damage(stats["damage"] * GameData.damage_mult(skill(GameData.SHOOTING)), self)
+			gain_xp(GameData.SHOOTING, GameData.XP_HIT)
+			if victim is Unit and victim.hp <= 0.0:
+				_on_kill(victim)
 	elif has_move_order:
 		var to_goal := move_target - position
 		if to_goal.length() <= maxf(4.0, speed * delta):
@@ -218,11 +382,27 @@ func _physics_process(delta: float) -> void:
 			attack_move = false
 		else:
 			step = to_goal.normalized() * speed * delta
+			gain_xp(GameData.EYES, GameData.XP_PATROL * delta)
 
 	_after_step()
 	position += step + main.separation(self) * delta
 	position = position.clamp(Vector2(radius, radius), GameData.WORLD_SIZE - Vector2(radius, radius))
 	queue_redraw()
+
+
+## Rival crews inside the same building shoot it out.
+func _fight_indoors() -> void:
+	if _cooldown > 0.0 or not inside.contested:
+		return
+	var foes: Array = main.units_inside(inside).filter(func(u): return main.is_enemy(family, u.family))
+	if foes.is_empty():
+		return
+	var foe = foes[randi() % foes.size()]
+	_cooldown = stats["cooldown"]
+	shots += 1
+	foe.take_damage(stats["damage"], self)
+	if foe.hp <= 0.0:
+		_on_kill(foe)
 
 
 ## Who this unit picks a fight with on its own. Idle crew only go for
@@ -238,9 +418,16 @@ func _after_step() -> void:
 
 
 func _on_kill(victim) -> void:
-	if family == GameData.POLICE or main.police.is_covered(self):
+	if family == GameData.POLICE:
+		return
+	kills += 1
+	gain_xp(GameData.SHOOTING, GameData.XP_KILL)
+	if main.police.is_covered(self):
 		return  # the chief on our payroll looks the other way
-	add_heat(GameData.HEAT_PER_COP_KILL if victim.family == GameData.POLICE else GameData.HEAT_PER_KILL)
+	var base: float = GameData.HEAT_PER_COP_KILL if victim.family == GameData.POLICE else GameData.HEAT_PER_KILL
+	add_heat(base * GameData.heat_mult(skill(GameData.STEALTH)))
+	if not is_wanted():
+		gain_xp(GameData.STEALTH, GameData.XP_QUIET_KILL)
 
 
 func _body_color() -> Color:
@@ -253,6 +440,8 @@ func _draw() -> void:
 		col = Color.WHITE
 	if selected:
 		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 24, Color(0.45, 1.0, 0.45), 2.0)
+	if type_id == "boss":
+		draw_arc(Vector2.ZERO, radius + 2.5, 0.0, TAU, 28, GameData.BOSS_COLOR, 2.5)
 	draw_circle(Vector2(2, 3), radius, Color(0, 0, 0, 0.35))
 	draw_circle(Vector2.ZERO, radius, col.darkened(0.45))
 	draw_circle(Vector2.ZERO, radius - 2.0, col)
@@ -261,9 +450,9 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(-radius, radius * 0.75), stats["letter"], HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, int(radius * 1.1), Color(0.05, 0.05, 0.05))
 
-	if selected or hp < stats["hp"]:
+	if selected or hp < max_hp:
 		var w := radius * 2.4
-		var frac: float = clampf(hp / stats["hp"], 0.0, 1.0)
+		var frac: float = clampf(hp / max_hp, 0.0, 1.0)
 		var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))
 		draw_rect(bar, Color(0, 0, 0, 0.7))
 		draw_rect(Rect2(bar.position, Vector2(w * frac, 4.0)), Color(0.3, 0.9, 0.3).lerp(Color(0.95, 0.25, 0.2), 1.0 - frac))
@@ -277,6 +466,18 @@ func _draw() -> void:
 			var blink := int(Time.get_ticks_msec() / 250) % 2 == 0
 			var ring := Color(0.95, 0.2, 0.2) if blink else Color(0.3, 0.5, 1.0)
 			draw_arc(Vector2.ZERO, radius + 8.0, 0.0, TAU, 24, ring, 3.0 if is_hunted() else 2.0)
+
+	if specialty != "" or type_id == "boss":
+		# A gold star marks the boss and the specialists.
+		var c := Vector2(radius * 0.85, radius * 0.85)
+		var pts := PackedVector2Array()
+		for i in 10:
+			var r := 4.5 if i % 2 == 0 else 2.0
+			pts.append(c + Vector2.from_angle(-PI / 2.0 + i * PI / 5.0) * r)
+		draw_colored_polygon(pts, GameData.BOSS_COLOR)
+	if selected and family != GameData.POLICE:
+		var font_s := ThemeDB.fallback_font
+		draw_string(font_s, Vector2(-80, radius + 16.0), display_name(), HORIZONTAL_ALIGNMENT_CENTER, 160.0, 11, Color(0.9, 0.95, 0.9))
 
 	if _shot_time > 0.0:
 		draw_line(Vector2.ZERO, _shot_to - position, Color(1.0, 0.9, 0.5, _shot_time / SHOT_TIME), 2.0)

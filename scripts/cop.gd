@@ -26,19 +26,20 @@ func take_damage(amount: float, from: Node2D) -> void:
 
 func _is_valid_target(t) -> bool:
 	return t != null and is_instance_valid(t) and t is Unit and t.hp > 0.0 \
-		and t.family != GameData.POLICE and t.is_wanted() and not main.police.is_covered(t)
+		and t.family != GameData.POLICE and t.is_wanted() and t.inside == null and not main.police.is_covered(t)
 
 
 func _find_target(reach: float):
 	var best = null
-	var best_d := maxf(reach, GameData.COP_SIGHT)
-	if _is_valid_target(quarry) and position.distance_to(quarry.position) < best_d:
+	var best_d := INF
+	# A stealthy gangster has to come closer before a cop spots him.
+	if _is_valid_target(quarry) and position.distance_to(quarry.position) < maxf(reach, GameData.cop_sight_vs(quarry.skill(GameData.STEALTH))):
 		return quarry
 	for u in main.get_units():
 		if not _is_valid_target(u):
 			continue
 		var dist: float = position.distance_to(u.position)
-		if dist < best_d:
+		if dist < best_d and dist < maxf(reach, GameData.cop_sight_vs(u.skill(GameData.STEALTH))):
 			best_d = dist
 			best = u
 	return best

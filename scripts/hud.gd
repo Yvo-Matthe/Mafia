@@ -5,14 +5,19 @@ extends CanvasLayer
 
 var main: Node
 
+var _clock: Label
 var _money: Label
 var _income: Label
 var _districts: Label
 var _army: Label
 var _rivals := {}  # family -> Label
-var _buttons := {}
+var _buttons: Array = []  # one per hiring board slot
+var _reputation: Label
 var _queue: Label
 var _selection: Label
+var _skills: Label
+var _promote_row: HBoxContainer
+var _promote_buttons := {}
 var _notice: Label
 var _notice_time := 0.0
 var _paused: Label
@@ -25,6 +30,8 @@ var _biz_panel: PanelContainer
 var _biz_title: Label
 var _biz_info: Label
 var _biz_button: Button
+var _lot_row: HBoxContainer
+var _lot_buttons := {}  # operation kind -> Button
 var _territory: PanelContainer
 var _territory_grid: GridContainer
 var _territory_totals: Label
@@ -51,6 +58,7 @@ func _ready() -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 22)
 	top.add_child(bar)
+	_clock = _label(bar, 20, Color(0.8, 0.85, 1.0))
 	_money = _label(bar, 22, Color(0.95, 0.85, 0.4))
 	_income = _label(bar, 18)
 	_districts = _label(bar, 18)
@@ -89,24 +97,36 @@ func _ready() -> void:
 	root.add_child(cmd)
 	var col := VBoxContainer.new()
 	cmd.add_child(col)
-	_label(col, 16).text = "Recruit at headquarters"
+	_label(col, 16).text = "Hire at headquarters"
+	_reputation = _label(col, 13, Color(0.85, 0.78, 0.55))
 	var row := HBoxContainer.new()
 	col.add_child(row)
-	for i in GameData.UNIT_ORDER.size():
-		var t: String = GameData.UNIT_ORDER[i]
-		var s: Dictionary = GameData.UNIT_TYPES[t]
+	for i in GameData.BOARD_SIZE:
 		var b := Button.new()
-		b.text = "%s\n$%d   [%d]" % [s["name"], s["cost"], i + 1]
-		b.tooltip_text = "HP %d  ·  Damage %d  ·  Range %d  ·  Speed %d" % [s["hp"], s["damage"], s["range"], s["speed"]]
-		b.custom_minimum_size = Vector2(120, 52)
+		b.custom_minimum_size = Vector2(150, 90)
 		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(main.recruit.bind(t))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_font_size_override("font_size", 13)
+		b.pressed.connect(main.recruit.bind(i))
 		row.add_child(b)
-		_buttons[t] = b
+		_buttons.append(b)
 	_queue = _label(col, 14)
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
+	_skills = _label(col, 13, Color(0.85, 0.9, 0.85))
+	_promote_row = HBoxContainer.new()
+	_promote_row.visible = false
+	col.add_child(_promote_row)
+	for spec in GameData.SPECIALTY_ORDER:
+		var info: Dictionary = GameData.SPECIALTIES[spec]
+		var pb := Button.new()
+		pb.text = "Make %s" % info["name"]
+		pb.tooltip_text = "%s. Costs $%d." % [info["blurb"], GameData.PROMOTE_COST]
+		pb.focus_mode = Control.FOCUS_NONE
+		pb.pressed.connect(main.promote_selected.bind(spec))
+		_promote_row.add_child(pb)
+		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / lean on a business\nA + click: attack-move · S: stop · F: select all · 1/2/3: recruit · H: home\nClick a business: details, T: take it over · Click a police station, B: bribe\nTab: territory · P: pause · F5/F9: quick save/load · F10: saves · Arrows, screen edge or middle-drag: pan · Wheel: zoom"
+	help.text = "Left-drag: select · Right-click: move / attack / lean on a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: take it over · Click a police station, B: bribe\nTab: territory · P: pause · Arrows, screen edge or middle-drag: pan · Wheel: zoom"
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -175,6 +195,17 @@ func _build_business_panel(root: Control) -> void:
 	_biz_button.focus_mode = Control.FOCUS_NONE
 	_biz_button.pressed.connect(_on_panel_button)
 	col.add_child(_biz_button)
+	_lot_row = HBoxContainer.new()
+	col.add_child(_lot_row)
+	for k in GameData.ILLEGAL_ORDER:
+		var info: Dictionary = GameData.ILLEGAL_TYPES[k]
+		var b := Button.new()
+		b.text = "%s\n$%d" % [info["name"], info["cost"]]
+		b.custom_minimum_size = Vector2(130, 46)
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(func(): main.build_selected(k))
+		_lot_row.add_child(b)
+		_lot_buttons[k] = b
 
 
 func _build_territory(root: Control) -> void:
@@ -199,7 +230,7 @@ func _build_territory(root: Control) -> void:
 	close.pressed.connect(toggle_territory)
 	head.add_child(close)
 	var hint := _label(col, 13, Color(0.7, 0.7, 0.7))
-	hint.text = "Income is per %d seconds. Run a district by holding more than half its businesses. Click a district to go there." % GameData.INCOME_INTERVAL
+	hint.text = "Income is per in-game hour (%d real seconds). Run a district by holding more than half its businesses. Click a district to go there." % GameData.HOUR_SECONDS
 	_territory_grid = GridContainer.new()
 	_territory_grid.columns = 7
 	_territory_grid.add_theme_constant_override("h_separation", 22)
@@ -336,9 +367,9 @@ func _refresh_territory() -> void:
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
 		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [d.bonus, "  (ours)" if d.controller == p else ""]
 	var parts: Dictionary = main.income_breakdown(p)
-	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per %ds\nBusinesses: %d of %d (%d owned)  ·  Districts run: %d of %d" % [
-		parts["protection"], parts["owned"], parts["bonus"], parts["hq"], main.income_of(p), GameData.INCOME_INTERVAL,
-		total_ours, main.businesses.size(), main.businesses_held(p, true), main.districts_owned(p), main.districts.size()]
+	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  Back-room rackets $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per hour\nBusinesses: %d of %d (%d owned)  ·  Whole blocks: %d (%d rackets)  ·  Districts run: %d of %d" % [
+		parts["protection"], parts["owned"], parts["illegal"], parts["bonus"], parts["hq"], main.income_of(p),
+		total_ours, main.businesses.size(), main.businesses_held(p, true), main.blocks_held(p), main.operations_of(p), main.districts_owned(p), main.districts.size()]
 
 
 func _on_panel_button() -> void:
@@ -374,7 +405,49 @@ func _update_precinct_panel() -> void:
 	_biz_button.tooltip_text = err
 
 
+func _update_lot_panel() -> void:
+	var l = main.selected_lot
+	var p: int = main.local_family
+	var dname: String = main.districts[l.district].district_name
+	_biz_button.visible = false
+	var lines := []
+	if l.kind == "":
+		_biz_title.text = "Vacant lot in %s" % dname
+		if l.holder() == p:
+			lines.append("We hold all eight buildings around it. Start a racket here:")
+			for k in GameData.ILLEGAL_ORDER:
+				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
+				lines.append("%s: $%d per hour, %d%% raid risk each hour" % [info["name"], roundi(info["income"] * l.wealth), roundi(info["raid"] * 100.0)])
+			lines.append("Pay off the precinct chief and the cops won't raid it.")
+		else:
+			lines.append("Take over all eight buildings around this lot to open")
+			lines.append("an illegal racket here. We hold %d of 8." % l.held_count(p))
+			if l.holder() >= 0:
+				lines.append("The %ss hold the whole block." % GameData.FAMILY_SHORT[l.holder()])
+	else:
+		_biz_title.text = "%s in %s" % [l.type_name(), dname]
+		lines.append("Run by the %ss · $%d per hour" % [GameData.FAMILY_SHORT[l.owner_family], l.income_per_hour()])
+		if l.closed_hours > 0:
+			lines.append("Shut by a police raid for %d more hours" % l.closed_hours)
+		if l.holder() != l.owner_family:
+			lines.append("Earns nothing until its family holds the whole block again")
+		if l.owner_family != p:
+			lines.append("Take all eight buildings around it and it's ours")
+		lines.append("%d%% chance of a raid each hour unless the precinct chief is paid" % roundi(GameData.ILLEGAL_TYPES[l.kind]["raid"] * 100.0))
+	_biz_info.text = "\n".join(lines)
+	_lot_row.visible = l.kind == "" and l.holder() == p
+	for k in _lot_buttons:
+		var err: String = l.build_error(p, k, main.money[p])
+		_lot_buttons[k].disabled = err != ""
+		_lot_buttons[k].tooltip_text = err if err != "" else GameData.ILLEGAL_TYPES[k]["blurb"]
+
+
 func _update_business_panel() -> void:
+	_lot_row.visible = false
+	if main.selected_lot != null:
+		_biz_panel.visible = true
+		_update_lot_panel()
+		return
 	if main.selected_precinct >= 0:
 		_biz_panel.visible = true
 		_update_precinct_panel()
@@ -387,19 +460,27 @@ func _update_business_panel() -> void:
 	_biz_title.text = b.business_name
 	var lines := [
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
-		"Takings $%d · protection $%d · takeover $%d" % [b.takings, b.protection(), b.takeover_cost()],
+		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost()],
 	]
 	if b.contested:
 		lines.append("Rival crews are fighting over it")
 	elif b.control_family != GameData.NEUTRAL and b.control < 99.5:
 		lines.append("%s pressure: %d%%" % [GameData.FAMILY_SHORT[b.control_family], int(b.control)])
+	var ins: Array = []
+	for f in b.inside.size():
+		if b.inside[f] > 0:
+			ins.append("%d %s" % [b.inside[f], GameData.FAMILY_SHORT[f]])
+	if not ins.is_empty():
+		lines.append("Inside: " + ", ".join(ins))
+	var lot = main.backlots[b.block]
+	lines.append("Block: we hold %d of 8%s" % [lot.held_count(p), "  (the middle lot is open to us)" if lot.holder() == p else ""])
 	if b.owner_family != p:
-		lines.append("Select crew and right-click it to lean on it")
+		lines.append("Select crew and right-click it: they go inside and take it over")
 	_biz_info.text = "\n".join(lines)
 	var err: String = b.takeover_error(p, main.money[p])
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
-	_biz_button.text = "Take over for $%d  [T]" % b.takeover_cost()
+	_biz_button.text = "Buy it out for $%d  [T]" % b.takeover_cost()
 	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
 
 
@@ -458,7 +539,8 @@ func _process(delta: float) -> void:
 	var p: int = main.local_family
 	var units: Array = main.get_units(p)
 	_money.text = "%s  $%d" % [GameData.FAMILY_SHORT[p], main.money[p]]
-	_income.text = "+$%d every %ds" % [main.income_of(p), GameData.INCOME_INTERVAL]
+	_income.text = "+$%d every %ds  ·  Wages $%d/day, payday in %dh" % [
+		main.income_of(p), GameData.INCOME_INTERVAL, main.wages_of(p), int(ceil(main.payday_in / main.day_seconds * 24.0))]
 	_districts.text = "Districts %d / %d" % [main.districts_owned(p), main.districts.size()]
 	_rackets.text = "Businesses %d (%d owned)" % [main.businesses_held(p), main.businesses_held(p, true)]
 	_army.text = "Crew %d / %d" % [units.size(), GameData.POP_CAP]
@@ -467,6 +549,8 @@ func _process(delta: float) -> void:
 		_army.text += " · %d in jail" % main.jailed(p)
 	if wanted > 0:
 		_army.text += " · %d wanted" % wanted
+	if main.boss_of(p) == null and not main.eliminated[p]:
+		_army.text += " · boss in jail"
 	for f in _rivals:
 		var tag := ""
 		if main.eliminated[f]:
@@ -476,18 +560,63 @@ func _process(delta: float) -> void:
 		_rivals[f].text = "%s %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
 
 	var hq = main.hqs[p]
-	for t in _buttons:
-		_buttons[t].disabled = hq.enqueue_error(t) != ""
+	var rep: int = main.reputation(p)
+	var tier := GameData.reputation_tier(rep)
+	var next := ""
+	if tier + 1 < GameData.REP_TIERS.size():
+		next = " · %d more for skill-%d recruits" % [GameData.REP_TIERS[tier + 1] - rep, GameData.skill_cap_for_reputation(GameData.REP_TIERS[tier + 1])]
+	_reputation.text = "Reputation %d: %s (recruits up to skill %d)%s" % [rep, GameData.REP_TIER_NAMES[tier], GameData.skill_cap_for_reputation(rep), next]
+	for i in _buttons.size():
+		var b: Button = _buttons[i]
+		if i >= hq.board.size():
+			b.text = "Nobody waiting"
+			b.disabled = true
+			continue
+		var c: Array = hq.board[i]
+		var sk: Array = c[2]
+		b.text = "%s  $%d  [%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+			GameData.UNIT_TYPES[c[0]]["name"], c[3], i + 1, GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(c[0], sk)]
+		var st: Dictionary = GameData.UNIT_TYPES[c[0]]
+		b.tooltip_text = "%s, %s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [
+			GameData.gangster_name(c[1]), st["name"], sk[0], sk[1], sk[2], sk[3], st["hp"], st["damage"], st["range"], st["speed"]]
+		var err: String = hq.enqueue_error(i)
+		b.disabled = err != ""
+		if err != "":
+			b.tooltip_text += "\n" + err
 	if hq.queue.is_empty():
 		_queue.text = "Queue: empty"
 	else:
-		var names: Array = hq.queue.map(func(t): return GameData.UNIT_TYPES[t]["name"])
+		var names: Array = hq.queue.map(func(c): return GameData.gangster_name(c[1]))
 		_queue.text = "Queue: %s  (%d%%)" % [", ".join(names), int(hq.current_build_fraction() * 100.0)]
 
+	_skills.text = ""
+	_promote_row.visible = false
 	if main.hq_selected:
 		_selection.text = "Headquarters selected: right-click to set the rally point"
 	elif main.selected.is_empty():
 		_selection.text = ""
+	elif main.selected.size() == 1:
+		var u = main.selected[0]
+		_selection.text = "%s, %s · %d kills · wage $%d/day%s" % [u.display_name(), u.stats["name"], u.kills, u.wage(), "  ·  WANTED" if u.is_wanted() else ""]
+		var parts := []
+		for k in GameData.SKILLS.size():
+			var lvl: int = u.skill(k)
+			var txt := "%s %d" % [GameData.SKILL_NAMES[k], lvl]
+			if lvl < GameData.SKILL_MAX and main.is_authority:
+				txt += " (%d%%)" % int(u.xp[k] / GameData.xp_to_next(u.skills[k]) * 100.0)
+			parts.append(txt)
+		_skills.text = "  ·  ".join(parts)
+		if u.type_id == "boss":
+			_skills.text += "\nIf he dies, the family is finished."
+		elif u.specialty != "":
+			_skills.text += "\n" + GameData.SPECIALTIES[u.specialty]["blurb"]
+		elif u.is_veteran():
+			_skills.text += "\nVeteran: promote into a specialist for $%d (%d of %d specialists)" % [GameData.PROMOTE_COST, main.specialists(p), GameData.MAX_SPECIALISTS]
+			_promote_row.visible = true
+			for spec in _promote_buttons:
+				_promote_buttons[spec].disabled = main.promote_error(p, u, spec) != ""
+		else:
+			_skills.text += "\nSkills grow with use. At a total of %d he can be promoted (now %d)." % [GameData.VETERAN_TOTAL, GameData.skill_total(u.skills)]
 	else:
 		var counts := {}
 		for u in main.selected:

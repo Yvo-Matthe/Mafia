@@ -1,8 +1,9 @@
 class_name RivalAI
 extends Node
 ## Computer-controlled family. Thinks once a second: recruits, defends its
-## headquarters, sends small crews to shake down the most profitable nearby
-## businesses, buys out the rackets it already runs when it has spare cash,
+## headquarters, sends small crews into the most profitable nearby businesses
+## (finishing off blocks it nearly holds), opens illegal operations in the
+## blocks it holds whole, buys out the rackets it runs when it has spare cash,
 ## and goes all-in on the nearest enemy HQ once its army is large. Runs only
 ## where the match is simulated (single player, or the host).
 
@@ -34,28 +35,67 @@ func _physics_process(delta: float) -> void:
 		return
 	_timer = THINK_INTERVAL
 	var hq = main.hqs[family]
-	if hq == null or hq.hp <= 0.0:
-		return
+	if hq == null or main.eliminated[family]:
+		return  # a burned HQ can't hire, but the family fights on
 	_recruit(hq)
+	_promote()
+	_guard_boss(hq)
 	_defend(hq)
 	_expand(hq)
 	_pay_off_police()
+	_open_operation()
 	_buy_out()
 
 
+## Hire the best value on the board we can afford; early on, the cheapest.
 func _recruit(hq) -> void:
 	if hq.queue.size() >= 2:
 		return
-	var t := "thug"
-	if main.get_units(family).size() >= 4:
-		var roll := _rng.randf()
-		if roll < 0.4:
-			t = "enforcer"
-		elif roll < 0.65:
-			t = "hitman"
-	if hq.enqueue_error(t) != "":
-		t = "thug"
-	hq.enqueue(t)
+	var early: bool = main.get_units(family).size() < 5
+	var best := -1
+	var best_score := -INF
+	for i in hq.board.size():
+		if hq.enqueue_error(i) != "":
+			continue
+		var c: Array = hq.board[i]
+		if not early and not _can_afford_wages(GameData.wage_of(c[0], c[2])):
+			continue
+		var score: float = -c[3] if early else float(GameData.skill_total(c[2]) + GameData.UNIT_ORDER.find(c[0]) * 2) * 100.0 / c[3]
+		if score > best_score:
+			best_score = score
+			best = i
+	if best >= 0:
+		hq.enqueue(best)
+
+
+## Keep the daily wage bill well under what a day brings in.
+func _can_afford_wages(extra: int) -> bool:
+	var per_day: float = main.income_of(family) * main.day_seconds / GameData.INCOME_INTERVAL
+	return main.wages_of(family) + extra <= per_day * 0.5 + main.money[family] * 0.5
+
+
+## A veteran becomes a specialist in what he's best at.
+func _promote() -> void:
+	if main.money[family] < GameData.PROMOTE_COST + CASH_RESERVE:
+		return
+	for u in main.get_units(family):
+		if not u.is_veteran():
+			continue
+		var best_k := 0
+		for k in GameData.SKILLS.size():
+			if u.skills[k] > u.skills[best_k]:
+				best_k = k
+		var spec: String = GameData.SPECIALTY_ORDER[best_k]
+		if main.promote_error(family, u, spec) == "":
+			main._do_promote(family, u.net_id, spec)
+		return
+
+
+## The boss stays home where the HQ guns cover him.
+func _guard_boss(hq) -> void:
+	var boss = main.boss_of(family)
+	if boss != null and boss.is_idle() and boss.position.distance_to(hq.position) > 220.0:
+		boss.command_move(hq.rally_point)
 
 
 func _enemy_units() -> Array:
@@ -68,19 +108,28 @@ func _defend(hq) -> void:
 	if threats.is_empty():
 		return
 	for u in main.get_units(family):
+		if u.type_id == "boss" and u.position.distance_to(hq.position) > DEFEND_RADIUS:
+			continue
 		if u.position.distance_to(hq.position) < RECALL_RADIUS and not u.has_attack_target():
 			u.command_attack(_nearest(u.position, threats))
 
 
 func _expand(hq) -> void:
-	var units: Array = main.get_units(family)
+	var units: Array = main.get_units(family).filter(func(u): return u.type_id != "boss")
 	var idle: Array = units.filter(func(u): return u.is_idle() and not _is_holding(u))
+	# Rival families still in the game, burned HQ or not: their boss is the prize.
 	var enemy_hq = _nearest(hq.position, main.hqs.filter(
-		func(h): return h != null and h.hp > 0.0 and main.is_enemy(family, h.family)))
+		func(h): return h != null and not main.eliminated[h.family] and main.is_enemy(family, h.family)))
 
-	if units.size() >= ALL_IN_ARMY and main.match_time > ALL_IN_AFTER and enemy_hq != null:
+	var going_all_in: bool = units.size() >= ALL_IN_ARMY and main.match_time > ALL_IN_AFTER
+	if enemy_hq != null and (going_all_in or (enemy_hq.hp <= 0.0 and units.size() >= ALL_IN_ARMY / 2)):
+		# Go for the head of the family: his boss, guarded at home.
+		var target: Vector2 = enemy_hq.position
+		var enemy_boss = main.boss_of(enemy_hq.family)
+		if enemy_boss != null:
+			target = enemy_boss.position
 		for u in idle:
-			u.command_attack_move(enemy_hq.position + Vector2(_rng.randf_range(-40, 40), _rng.randf_range(-40, 40)))
+			u.command_attack_move(target + Vector2(_rng.randf_range(-40, 40), _rng.randf_range(-40, 40)))
 		return
 
 	var min_crew := 1 if main.match_time < 120.0 else CREW_SIZE
@@ -107,7 +156,7 @@ func _expand(hq) -> void:
 		crews[0].append_array(crews.pop_back())  # leftovers reinforce
 	for k in crews.size():
 		var b = targets[k % targets.size()]
-		main.issue_move(crews[k], b.center(), false)
+		main.issue_enter(crews[k], b)
 
 
 ## Businesses worth leaning on: free ones, rivals', and ours that are slipping.
@@ -126,6 +175,11 @@ func _score(b, origin: Vector2) -> float:
 			s -= b.presence[f] * 12.0  # someone's already on it
 	if b.owner_family != GameData.NEUTRAL and main.is_enemy(family, b.owner_family):
 		s += 10.0 if b.status == Business.Status.PROTECTED else -10.0
+	var lot = main.backlots[b.block]
+	if lot.holder() != family:
+		var have: int = lot.held_count(family)
+		if have >= 5:
+			s += 15.0 * (have - 4)  # close to a whole block: worth an operation
 	var d = main.districts[b.district]
 	if d.controller != family and d.held_by(family) >= d.businesses.size() * GameData.DISTRICT_MAJORITY - 1:
 		s += 20.0  # one more and the district is ours
@@ -146,6 +200,20 @@ func _pay_off_police() -> void:
 			if main.police.bribe_error(i, family, main.money[family] - CASH_RESERVE) == "":
 				main._do_bribe(family, i)
 			return
+
+
+## A whole block of ours with an empty middle lot gets the best operation we
+## can afford.
+func _open_operation() -> void:
+	var cash: float = main.money[family] - CASH_RESERVE
+	for l in main.backlots:
+		if l.holder() != family or l.kind != "":
+			continue
+		for k in ["gambling", "numbers", "distillery"]:
+			if l.build_error(family, k, cash) == "":
+				main._do_build(family, l.index, k)
+				return
+		return  # save up for this one first
 
 
 ## Spare cash goes into taking over the best racket we already run.
