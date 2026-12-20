@@ -679,12 +679,12 @@ func goals_text() -> String:
 	if Net.win_on(GameData.WIN_CONTROL):
 		parts.append("control %d of %d districts (we have %d)" % [main.districts_needed(), main.districts.size(), main.team_districts(main.teams[p])])
 	if Net.win_on(GameData.WIN_FORTUNE):
-		parts.append("hold $%s cash" % GameData.money_text(Net.win_target(GameData.WIN_FORTUNE)))
+		parts.append("hold $%s cash (we have $%s)" % [GameData.money_text(Net.win_target(GameData.WIN_FORTUNE)), GameData.money_text(main.team_cash(main.teams[p]))])
 	if Net.win_on(GameData.WIN_GODFATHER):
 		var ranking: Array = main.godfather_ranking()
-		var rank := ranking.find(p) + 1
+		var rank := ranking.find(main.teams[p]) + 1
 		var left: int = main.godfather_weeks_left()
 		parts.append("top score %s (we are %s, $%s)" % [
 			"this week" if left == 0 else "in %d weeks" % (left + 1),
-			"out" if rank == 0 else "#%d" % rank, GameData.money_text(main.godfather_score(p))])
+			"out" if rank == 0 else "#%d" % rank, GameData.money_text(main.godfather_score(main.teams[p]))])
 	return "To win: " + "  ·  or  ".join(parts) if not parts.is_empty() else ""

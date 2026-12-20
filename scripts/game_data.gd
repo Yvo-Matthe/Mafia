@@ -535,9 +535,9 @@ const WIN_CONDITIONS := [
 	{"name": "City control", "targets": [50, 60, 75, 100], "default": 100,
 		"hint": "Your side controls this share of the city's districts."},
 	{"name": "Fortune", "targets": [50000, 100000, 250000], "default": 100000,
-		"hint": "One family holds this much cash."},
+		"hint": "Your side holds this much cash (allies add up)."},
 	{"name": "Godfather by date", "targets": [1, 2, 4], "default": 2,
-		"hint": "Highest score when this many weeks have passed. Score = cash + $1,000 per reputation point. The weekly newspaper prints the race."},
+		"hint": "Highest score when this many weeks have passed. Score = cash + $1,000 per reputation point, allies added up. The weekly newspaper prints the race."},
 ]
 ## Godfather score: cash plus this much per reputation point (a point per
 ## business held, five per district).
