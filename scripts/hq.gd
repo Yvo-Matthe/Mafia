@@ -23,6 +23,10 @@ var radius := 42.0
 var queue: Array = []
 ## Candidates on offer right now.
 var board: Array = []
+## The hitman offering his services, a candidate like those on the board,
+## hired as slot GameData.HITMAN_SLOT. Empty until rolled.
+var hitman: Array = []
+var _hitman_timer := GameData.HITMAN_REFRESH
 var _board_timer := GameData.BOARD_REFRESH
 var _board_tier := -1
 var _best_tier := 0
@@ -65,9 +69,33 @@ func roll_candidate() -> Array:
 	return [t, GameData.random_name_id(_rng), skills, GameData.hire_price(t, skills)]
 
 
+func roll_hitman() -> Array:
+	var skills := GameData.roll_hitman_skills(_rng)
+	return ["hitman", GameData.random_name_id(_rng), skills, GameData.hire_price("hitman", skills)]
+
+
 func _refill_board() -> void:
 	while board.size() < GameData.BOARD_SIZE:
 		board.append(roll_candidate())
+	if hitman.is_empty():
+		hitman = roll_hitman()
+
+
+## The candidate behind a recruit slot: the board, or the hitman.
+func candidate(slot: int) -> Array:
+	if slot == GameData.HITMAN_SLOT:
+		return hitman
+	if slot >= 0 and slot < board.size():
+		return board[slot]
+	return []
+
+
+## Hitmen the family has on the street, in jail or on the way.
+func hitmen_hired() -> int:
+	var n: int = main.get_units(family).filter(func(u): return u.type_id == "hitman").size()
+	n += queue.filter(func(c): return c[0] == "hitman").size()
+	n += main.jail.filter(func(j): return j["family"] == family and j["type"] == "hitman").size()
+	return n
 
 
 func _update_board(delta: float) -> void:
@@ -83,6 +111,10 @@ func _update_board(delta: float) -> void:
 	if _board_timer <= 0.0 and not board.is_empty():
 		_board_timer = GameData.BOARD_REFRESH
 		board.pop_front()  # the one who waited longest found other work
+	_hitman_timer -= delta
+	if _hitman_timer <= 0.0:
+		_hitman_timer = GameData.HITMAN_REFRESH
+		hitman = []  # took a job elsewhere; another one turns up
 	_refill_board()
 
 ## Returns "" if the candidate in board slot `slot` can be hired, otherwise
@@ -90,13 +122,16 @@ func _update_board(delta: float) -> void:
 func enqueue_error(slot: int) -> String:
 	if hp <= 0.0:
 		return "Headquarters destroyed: nobody can be hired"
-	if slot < 0 or slot >= board.size():
+	var c := candidate(slot)
+	if c.is_empty():
 		return "Nobody waiting there"
+	if c[0] == "hitman" and hitmen_hired() >= GameData.MAX_HITMEN:
+		return "We already have a hitman"
 	if queue.size() >= GameData.QUEUE_MAX:
 		return "Recruitment queue full"
 	if main.get_units(family).size() + queue.size() + main.jailed(family) >= GameData.POP_CAP:
 		return "Family is at full strength (%d)" % GameData.POP_CAP
-	if main.money[family] < board[slot][3]:
+	if main.money[family] < c[3]:
 		return "Not enough money"
 	return ""
 
@@ -105,10 +140,14 @@ func enqueue_error(slot: int) -> String:
 func enqueue(slot: int) -> bool:
 	if enqueue_error(slot) != "":
 		return false
-	var c: Array = board[slot]
+	var c := candidate(slot)
 	main.money[family] -= c[3]
 	queue.append(c)
-	board[slot] = roll_candidate()
+	if slot == GameData.HITMAN_SLOT:
+		hitman = roll_hitman()
+		_hitman_timer = GameData.HITMAN_REFRESH
+	else:
+		board[slot] = roll_candidate()
 	return true
 
 
@@ -134,6 +173,7 @@ func apply_net(s: Array) -> void:
 	queue = s[1]
 	build_progress = s[2]
 	board = s[6]
+	hitman = s[7]
 	if family != main.local_family:
 		rally_point = s[3]
 	if s[4] != shots:

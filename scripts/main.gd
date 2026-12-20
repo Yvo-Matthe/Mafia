@@ -69,6 +69,7 @@ var raids := 0
 var _snapshots_sent := 0
 var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
 var _save_test := "--save-test" in OS.get_cmdline_user_args()
+var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
 var _save_test_at := 90.0
 ## True when this match was restored from a save.
 var loaded := false
@@ -835,6 +836,52 @@ func on_unit_died(u) -> void:
 		boss_dead[u.family] = true
 
 
+## Test switch (--hitman-test): 20 s in, the first family hires its hitman
+## off the HQ and sends him after the nearest police chief; the second
+## family's hitman goes after the first family's boss.
+func _start_hitman_test() -> void:
+	_hitman_test = false
+	var fams := active_families()
+	for i in mini(fams.size(), 2):
+		var f: int = fams[i]
+		var hq = hqs[f]
+		money[f] += hq.hitman[3]
+		var err: String = hq.enqueue_error(GameData.HITMAN_SLOT)
+		print("AUTOPLAY: %s hires hitman %s for $%d: %s" % [GameData.FAMILY_SHORT[f], GameData.gangster_name(hq.hitman[1]), hq.hitman[3], err if err != "" else "ok"])
+		if err != "":
+			continue
+		var c: Array = hq.hitman
+		hq.enqueue(GameData.HITMAN_SLOT)
+		hq.queue.erase(c)
+		var u = spawn_unit(f, "hitman", hq.rally_point)
+		u.apply_skill_state({"name_id": c[1], "skills": c[2]})
+		var target = null
+		if i == 0:
+			for ch in police.chiefs:
+				if ch.hp > 0.0 and (target == null or ch.position.distance_to(u.position) < target.position.distance_to(u.position)):
+					target = ch
+		else:
+			target = boss_of(fams[0])
+		print("AUTOPLAY: %s hitman (skills %s, wage $%d/day, second hitman allowed: %s) goes after %s, %.0f away" % [
+			GameData.FAMILY_SHORT[f], str(u.skills), u.wage(), hq.enqueue_error(GameData.HITMAN_SLOT) == "",
+			target.display_name() if target is Unit else police.precincts[target.precinct]["chief"], target.position.distance_to(u.position)])
+		u.command_attack(target)
+
+
+## Host side: a hitman took a long shot. Only contracts (a police chief or a
+## boss) make the news, so a hitman picking off street crew stays quiet.
+func on_sniper_shot(u, victim, hit: bool) -> void:
+	var is_contract: bool = victim is Chief or victim.get("type_id") == "boss"
+	if autoplay:
+		print("AUTOPLAY: %s hitman %s %s at %.0f from %.0fs%s" % [GameData.FAMILY_SHORT[u.family], "hit" if hit else "missed",
+			victim.display_name() if victim is Unit else police.precincts[victim.precinct]["chief"], u.position.distance_to(victim.position), match_time,
+			" (dead)" if victim.hp <= 0.0 else ""])
+		return
+	if not is_contract or u.family != local_family or hit:
+		return
+	hud.notify("%s missed. He lines up another shot." % u.display_name())
+
+
 ## Host side: one of a gangster's skills went up.
 func on_skill_up(u, k: int) -> void:
 	if autoplay:
@@ -1085,6 +1132,8 @@ func _physics_process(delta: float) -> void:
 
 	_update_extortion(delta)
 	_update_jail(delta)
+	if autoplay and _hitman_test and match_time >= 20.0:
+		_start_hitman_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
 		# Test switch: put every gangster on the run once to exercise the police.
 		_wanted_test = false
@@ -1386,7 +1435,7 @@ func _make_state() -> Array:
 		b.pack(ds)
 	var hs := []
 	for h in hqs:
-		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to, h.board])
+		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to, h.board, h.hitman])
 	var ls := PackedInt32Array()
 	for l in backlots:
 		ls.append(l.pack())
@@ -1941,7 +1990,7 @@ func make_save() -> Dictionary:
 	var hq_data := []
 	for h in hqs:
 		hq_data.append(null if h == null else {
-			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point)})
+			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "hitman": Array(h.hitman), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point)})
 	var precincts := []
 	for p in police.precincts:
 		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"]])
@@ -2019,6 +2068,8 @@ func _apply_save(s: Dictionary) -> void:
 		h.hp = float(e["hp"])
 		h.queue.assign(e["queue"].map(_candidate_from_save))
 		h.board.assign(e.get("board", []).map(_candidate_from_save))
+		var hm: Array = e.get("hitman", [])
+		h.hitman = _candidate_from_save(hm) if hm.size() == 4 else []
 		h.build_progress = float(e["build"])
 		h.rally_point = SaveGame.to_vec(e["rally"])
 		h.queue_redraw()
@@ -2088,9 +2139,12 @@ func recruit(slot: int) -> void:
 	if err != "":
 		hud.notify(err)
 		return
-	var c: Array = hqs[local_family].board[slot]
+	var c: Array = hqs[local_family].candidate(slot)
 	request_recruit(slot)
-	hud.notify("Hired %s" % GameData.gangster_name(c[1]))
+	if c[0] == "hitman":
+		hud.notify("Hired the hitman %s. Right-click a police chief or a rival boss to put out a contract." % GameData.gangster_name(c[1]))
+	else:
+		hud.notify("Hired %s" % GameData.gangster_name(c[1]))
 
 
 ## Promote the one selected gangster into a specialist.
@@ -2201,6 +2255,8 @@ func _handle_key(event: InputEventKey) -> void:
 			recruit(2)
 		KEY_4:
 			recruit(3)
+		KEY_5:
+			recruit(GameData.HITMAN_SLOT)
 		KEY_G:
 			var boss = boss_of(local_family)
 			if boss != null:
