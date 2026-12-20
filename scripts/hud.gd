@@ -60,6 +60,7 @@ func _ready() -> void:
 	top.add_child(bar)
 	_clock = _label(bar, 20, Color(0.8, 0.85, 1.0))
 	_money = _label(bar, 22, Color(0.95, 0.85, 0.4))
+	_clock = _label(bar, 18, Color(0.75, 0.82, 1.0))
 	_income = _label(bar, 18)
 	_districts = _label(bar, 18)
 	_rackets = _label(bar, 18)
@@ -350,9 +351,9 @@ func _refresh_territory() -> void:
 		_territory_grid.add_child(go)
 		var boss := "nobody"
 		var boss_col := Color(0.7, 0.7, 0.7)
-		if d.controller != GameData.NEUTRAL:
-			boss = GameData.FAMILY_SHORT[d.controller]
-			boss_col = GameData.FAMILY_COLORS[d.controller].lightened(0.3)
+		if d.shown_controller != GameData.NEUTRAL:
+			boss = GameData.FAMILY_SHORT[d.shown_controller]
+			boss_col = GameData.FAMILY_COLORS[d.shown_controller].lightened(0.3)
 		_label(_territory_grid, 15, boss_col).text = boss
 		_label(_territory_grid, 15).text = "%d  ($%d takings)" % [d.businesses.size(), d.total_takings()]
 		var held: int = d.held_by(p)
@@ -361,8 +362,8 @@ func _refresh_territory() -> void:
 		_label(_territory_grid, 15, GameData.FAMILY_COLORS[p].lightened(0.4)).text = "%d  (%d / %d)" % [held, held - owned, owned]
 		var rivals := []
 		for f in main.active_families():
-			if f != p and d.held_by(f) > 0:
-				rivals.append("%s %d" % [GameData.FAMILY_SHORT[f], d.held_by(f)])
+			if f != p and d.shown_held_by(f) > 0:
+				rivals.append("%s %d" % [GameData.FAMILY_SHORT[f], d.shown_held_by(f)])
 		_label(_territory_grid, 14, Color(0.85, 0.7, 0.7)).text = ", ".join(rivals) if not rivals.is_empty() else "-"
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
 		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [d.bonus, "  (ours)" if d.controller == p else ""]
@@ -373,7 +374,9 @@ func _refresh_territory() -> void:
 
 
 func _on_panel_button() -> void:
-	if main.selected_precinct >= 0:
+	if main.prison_selected:
+		main.bail_selected()
+	elif main.selected_precinct >= 0:
 		main.bribe_selected()
 	else:
 		main.takeover_selected()
@@ -384,19 +387,28 @@ func _update_precinct_panel() -> void:
 	var pr: Dictionary = main.police.precincts[i]
 	var p: int = main.local_family
 	_biz_title.text = "%s police station" % pr["name"]
-	var lines := ["Run by %s" % pr["chief"]]
+	var chief = main.police.chiefs[i]
+	var lines := []
+	if chief.hp <= 0.0:
+		lines.append("The chief was shot. A new one takes office in %d seconds" % int(pr["vacant_left"]))
+	else:
+		lines.append("Run by %s, who is %s (in by 7:00, home after 19:00)" % [pr["chief"], chief.activity()])
+	var shown: int = main.police.shown_payroll(i)
 	if pr["payroll"] == p:
 		lines.append("On our payroll for %d more seconds: his cops leave our crew alone here" % int(pr["time_left"]))
-	elif pr["payroll"] >= 0:
-		lines.append("On the %s payroll for %d more seconds" % [GameData.FAMILY_SHORT[pr["payroll"]], int(pr["time_left"])])
+	elif shown >= 0:
+		lines.append("On the %s payroll for %d more seconds" % [GameData.FAMILY_SHORT[shown], int(pr["time_left"])])
+	elif pr["payroll"] >= 0 or chief.hp > 0.0 and main.police.courier(i, p) == null:
+		lines.append("Get one of our crew close to him to see who pays him")
 	else:
 		lines.append("Nobody pays him off right now")
 	if pr["grudge"] == p:
 		lines.append("He holds a grudge: we shot his men, so he won't take our money for now")
-	lines.append("Paid off, his cops ignore our crew here, even wanted gangsters,")
-	lines.append("and kills here add no heat. Shooting a cop ends the deal.")
+	lines.append("Meet him with one of our crew to pay him. Paid off, his cops ignore our")
+	lines.append("crew here, even wanted ones, and kills here add no heat. Shooting a cop")
+	lines.append("ends the deal. Shoot a rival's chief to end theirs, but expect a manhunt.")
 	_biz_info.text = "\n".join(lines)
-	var cost: int = main.police.bribe_cost(i, p)
+	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else GameData.BRIBE_COST
 	var err: String = main.police.bribe_error(i, p, main.money[p])
 	_biz_button.visible = true
 	_biz_button.disabled = err != ""
@@ -462,7 +474,9 @@ func _update_business_panel() -> void:
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
 		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost()],
 	]
-	if b.contested:
+	if not b.meter_visible():
+		lines.append("None of our crew is close enough to see who leans on it")
+	elif b.contested:
 		lines.append("Rival crews are fighting over it")
 	elif b.control_family != GameData.NEUTRAL and b.control < 99.5:
 		lines.append("%s pressure: %d%%" % [GameData.FAMILY_SHORT[b.control_family], int(b.control)])
@@ -557,7 +571,11 @@ func _process(delta: float) -> void:
 			tag = "  (out)"
 		elif main.teams[f] == main.teams[p]:
 			tag = "  (ally)"
-		_rivals[f].text = "%s %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
+		if main.teams[f] == main.teams[p]:
+			_rivals[f].text = "%s %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
+		else:
+			var where := "HQ found" if main.knows_hq(p, f) else "HQ unknown"
+			_rivals[f].text = "%s · %s%s" % [GameData.FAMILY_SHORT[f], where, tag]
 
 	var hq = main.hqs[p]
 	var rep: int = main.reputation(p)

@@ -8,8 +8,11 @@ const STATION_SIZE := Vector2(92, 64)
 const THINK_INTERVAL := 0.5
 
 var main: Node
-## {name, chief, station: Vector2, payroll: family or -1, time_left: float}
+## {name, chief, station: Vector2, payroll: family or -1, time_left: float,
+##  grudge, grudge_left, generation (chiefs killed so far), vacant_left}
 var precincts: Array = []
+## One Chief node per precinct.
+var chiefs: Array = []
 
 var _think := 0.0
 var _spawn := 0.0
@@ -37,7 +40,83 @@ func setup(m: Node) -> void:
 				"time_left": 0.0,
 				"grudge": GameData.NEUTRAL,  # family whose money he refuses
 				"grudge_left": 0.0,
+				"generation": 0,
+				"vacant_left": 0.0,  # seconds until a dead chief is replaced
 			})
+	# Each chief lives at a street corner of his own precinct.
+	var homes := RandomNumberGenerator.new()
+	homes.seed = 1932
+	for i in precincts.size():
+		var c: int = (i % GameData.PRECINCT_COLS) * span.x + [0, 1, 3, 4][homes.randi() % 4]
+		var r: int = (i / GameData.PRECINCT_COLS) * span.y + [0, 1, 3, 4][homes.randi() % 4]
+		var chief := Chief.new()
+		chief.setup(m, self, i, Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(c, r) * step + Vector2(18, 18))
+		add_child(chief)
+		chiefs.append(chief)
+
+
+## The city prison's gate, on its street crossing.
+func prison_pos() -> Vector2:
+	var step := GameData.BLOCK + Vector2(GameData.STREET, GameData.STREET)
+	return Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(GameData.PRISON_CROSSING) * step
+
+
+const PRISON_SIZE := Vector2(140, 100)
+
+
+func prison_at(p: Vector2) -> bool:
+	return Rect2(prison_pos() - PRISON_SIZE / 2.0, PRISON_SIZE).has_point(p)
+
+
+## Whose payroll the chief is on, as this screen can tell: always for our
+## own team's deal, otherwise only while one of our crew is close enough to
+## watch him (its spot range). -1 if nobody, or we can't tell.
+func shown_payroll(i: int) -> int:
+	var payer: int = precincts[i]["payroll"]
+	if payer < 0:
+		return payer
+	var lf: int = main.local_family
+	if main.teams[payer] == main.teams[lf]:
+		return payer
+	var chief = chiefs[i]
+	if chief.hp <= 0.0:
+		return GameData.NEUTRAL
+	var sight: float = main.sight_factor()
+	for u in main.get_units():
+		if main.teams[u.family] == main.teams[lf] and u.position.distance_to(chief.position) <= maxf(u.stats["spot"] * sight, GameData.BRIBE_REACH):
+			return payer
+	return GameData.NEUTRAL
+
+
+## Whether this screen can see who pays the chief right now.
+func payroll_visible(i: int) -> bool:
+	return precincts[i]["payroll"] < 0 or shown_payroll(i) >= 0
+
+
+## A gangster of the family close enough to the chief to hand him money.
+func courier(i: int, family: int):
+	var chief = chiefs[i]
+	if chief.hp <= 0.0:
+		return null
+	for u in main.get_units(family):
+		if u.position.distance_to(chief.position) <= GameData.BRIBE_REACH:
+			return u
+	return null
+
+
+## Host side: the chief of precinct i was shot dead.
+func on_chief_killed(i: int, killer: int) -> void:
+	var p: Dictionary = precincts[i]
+	p["time_left"] = 0.0
+	_set_payroll(i, GameData.NEUTRAL)
+	p["vacant_left"] = GameData.CHIEF_REPLACE_TIME
+	main.on_chief_killed(i, killer)
+
+
+func _set_generation(i: int, g: int) -> void:
+	var p: Dictionary = precincts[i]
+	p["generation"] = g
+	p["chief"] = GameData.CHIEFS[(i + g * 5) % GameData.CHIEFS.size()]
 
 
 func _ordinal(n: int) -> String:
@@ -85,10 +164,14 @@ func bribe_cost(i: int, family: int) -> int:
 func bribe_error(i: int, family: int, cash: int) -> String:
 	if i < 0 or i >= precincts.size():
 		return "No such precinct"
+	if chiefs[i].hp <= 0.0:
+		return "The %s has no chief until a new one takes office" % precincts[i]["name"]
 	if precincts[i]["grudge"] == family:
 		return "%s won't take our money after we shot his men" % precincts[i]["chief"]
 	if cash < bribe_cost(i, family):
 		return "Not enough money"
+	if courier(i, family) == null:
+		return "Send one of our crew to meet %s first (he's %s)" % [precincts[i]["chief"], chiefs[i].activity()]
 	return ""
 
 
@@ -109,8 +192,9 @@ func _set_payroll(i: int, family: int) -> void:
 
 
 ## A gangster shot at a cop: no chief covers his family there any more.
-func on_cop_attacked(u) -> void:
-	var i := precinct_at(u.position)
+func on_cop_attacked(u, i := -1) -> void:
+	if i < 0:
+		i = precinct_at(u.position)
 	precincts[i]["grudge"] = u.family
 	precincts[i]["grudge_left"] = GameData.GRUDGE_TIME
 	if precincts[i]["payroll"] == u.family:
@@ -121,7 +205,7 @@ func on_cop_attacked(u) -> void:
 func pack() -> Array:
 	var out := []
 	for p in precincts:
-		out.append([p["payroll"], p["time_left"], p["grudge"]])
+		out.append([p["payroll"], p["time_left"], p["grudge"], p["generation"], chiefs[out.size()].hp])
 	return out
 
 
@@ -129,11 +213,26 @@ func unpack(data: Array) -> void:
 	for i in mini(data.size(), precincts.size()):
 		precincts[i]["time_left"] = data[i][1]
 		precincts[i]["grudge"] = data[i][2]
+		if data[i][3] != precincts[i]["generation"]:
+			_set_generation(i, data[i][3])
+		if data[i][4] < chiefs[i].hp:
+			chiefs[i]._flash = 0.12
+		chiefs[i].hp = data[i][4]
 		_set_payroll(i, data[i][0])
 
 
 func cops() -> Array:
 	return get_tree().get_nodes_in_group("cops").filter(func(c): return c.hp > 0.0)
+
+
+var _redraw := 0.0
+
+
+func _process(delta: float) -> void:
+	_redraw -= delta
+	if _redraw <= 0.0:
+		_redraw = 0.25  # payroll stripes depend on who's watching, prison count
+		queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
@@ -149,6 +248,12 @@ func _physics_process(delta: float) -> void:
 			p["grudge_left"] -= delta
 			if p["grudge_left"] <= 0.0:
 				p["grudge"] = GameData.NEUTRAL
+		if chiefs[i].hp <= 0.0:
+			p["vacant_left"] -= delta
+			if p["vacant_left"] <= 0.0:
+				_set_generation(i, p["generation"] + 1)
+				chiefs[i].hp = GameData.CHIEF_HP
+				main.on_new_chief(i)
 	_spawn -= delta
 	_tip -= delta
 	_think -= delta
@@ -171,7 +276,7 @@ func _run_manhunt() -> void:
 
 	var retip := _tip <= 0.0
 	if retip:
-		_tip = GameData.TIP_INTERVAL
+		_tip = GameData.DIFFICULTIES[Net.difficulty]["tip"]
 	var needed := 0
 	for w in wanted:
 		var want: int = GameData.HUNTERS_HUNTED if w.is_hunted() else GameData.HUNTERS_WANTED
@@ -190,22 +295,56 @@ func _run_manhunt() -> void:
 				if not c.has_attack_target():
 					_send_search(c, w)
 
+	var patrol_size: int = GameData.DIFFICULTIES[Net.difficulty]["patrol"]
+	var groups := {}
 	for c in force:
-		if c.is_idle():
-			if c.quarry != null:
+		if c.quarry != null:
+			if c.is_idle():
 				_send_search(c, c.quarry)
-			else:
-				c.command_attack_move(_patrol_spot(c.home))
+		else:
+			if not groups.has(c.home):
+				groups[c.home] = []
+			groups[c.home].append(c)
+	# Each precinct's patrol walks its streets together, corner to corner.
+	for i in groups:
+		var group: Array = groups[i]
+		if group[0].is_idle():
+			var spot := _patrol_step(i, group[0].position)
+			for k in group.size():
+				group[k].command_attack_move(spot + Vector2((k % 2) * 24.0 - 12.0, (k / 2) * 24.0 - 12.0) * (0.0 if group.size() == 1 else 1.0))
 
-	var desired := mini(GameData.PATROL_COPS + needed, GameData.COP_MAX)
-	if force.size() < desired and _spawn <= 0.0:
-		_spawn = GameData.COP_SPAWN_TIME
+	# Keep every patrol at full strength, plus enough cops for the manhunts.
+	var patrol_total := GameData.PATROLS * patrol_size
+	var desired := mini(patrol_total + needed, patrol_total + GameData.COP_MAX_HUNTERS)
+	if force.size() < patrol_total:
 		var from := _quietest_precinct(force)
-		if not wanted.is_empty() and force.size() >= GameData.PATROL_COPS:
-			from = _nearest_station(wanted[0].last_seen)
-		var c = main.spawn_unit(GameData.POLICE, "cop", precincts[from]["station"] + Vector2(_rng.randf_range(-30, 30), STATION_SIZE.y / 2.0 + 14.0))
-		c.home = from
-		c.command_attack_move(_patrol_spot(from))
+		_spawn_cop(from)
+	elif force.size() < desired and _spawn <= 0.0:
+		_spawn = GameData.COP_SPAWN_TIME
+		_spawn_cop(_nearest_station(wanted[0].last_seen) if not wanted.is_empty() else _quietest_precinct(force))
+
+
+func _spawn_cop(from: int) -> void:
+	var c = main.spawn_unit(GameData.POLICE, "cop", precincts[from]["station"] + Vector2(_rng.randf_range(-30, 30), STATION_SIZE.y / 2.0 + 14.0))
+	c.home = from
+
+
+## The next street corner a patrol in precinct i walks to from `p`: one
+## crossing along the street, staying inside the precinct.
+func _patrol_step(i: int, p: Vector2) -> Vector2:
+	var step := GameData.BLOCK + Vector2(GameData.STREET, GameData.STREET)
+	var span := Vector2i(GameData.COLS / GameData.PRECINCT_COLS, GameData.ROWS / GameData.PRECINCT_ROWS)
+	var lo := Vector2i((i % GameData.PRECINCT_COLS) * span.x, (i / GameData.PRECINCT_COLS) * span.y)
+	var hi := lo + span
+	var at := Vector2i(((p - Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0)) / step).round())
+	at = at.clamp(lo, hi)
+	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	dirs.shuffle()
+	for d in dirs:
+		var n: Vector2i = at + d
+		if n.x >= lo.x and n.y >= lo.y and n.x <= hi.x and n.y <= hi.y:
+			return Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(n) * step
+	return _patrol_spot(i)
 
 
 ## A wanted gangster is searched for around where it was last seen; a hunted
@@ -255,6 +394,22 @@ func _draw() -> void:
 		draw_circle(body.position + Vector2(body.size.x / 2.0, 0), 7.0, Color(0.35, 0.6, 1.0))
 		draw_string(font, body.position + Vector2(0, 30), "POLICE", HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 16, Color(0.95, 0.95, 1.0))
 		draw_string(font, body.position + Vector2(0, 50), _ordinal(i + 1), HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 13, Color(0.8, 0.85, 1.0))
-		if p["payroll"] >= 0:
+		if shown_payroll(i) >= 0:
 			# A stripe in the colours of the family that pays the chief.
 			draw_rect(Rect2(body.position + Vector2(0, body.size.y - 8), Vector2(body.size.x, 8)), GameData.FAMILY_COLORS[p["payroll"]])
+	# The city prison: grey walls, barred windows and a yard.
+	var prison := Rect2(prison_pos() - PRISON_SIZE / 2.0, PRISON_SIZE)
+	if main.prison_selected:
+		draw_rect(prison.grow(8.0), Color(0.45, 1.0, 0.45), false, 2.0)
+	draw_rect(prison.grow(5.0), Color(0, 0, 0, 0.45))
+	draw_rect(prison, Color(0.5, 0.5, 0.52))
+	draw_rect(prison.grow(-8.0), Color(0.32, 0.32, 0.34))
+	for k in 6:
+		var w := Rect2(prison.position + Vector2(16 + k * 19, 18), Vector2(10, 16))
+		draw_rect(w, Color(0.12, 0.12, 0.14))
+		for b in 3:
+			draw_line(w.position + Vector2(2 + b * 3, 0), w.position + Vector2(2 + b * 3, 16), Color(0.6, 0.6, 0.62), 1.0)
+	draw_string(font, prison.position + Vector2(0, 62), "PRISON", HORIZONTAL_ALIGNMENT_CENTER, prison.size.x, 18, Color(0.92, 0.92, 0.95))
+	var inside: int = main.jail.size() if main.is_authority else main.jail_counts.reduce(func(a, b): return a + b, 0)
+	draw_string(font, prison.position + Vector2(0, 84), "%d inside" % inside, HORIZONTAL_ALIGNMENT_CENTER, prison.size.x, 13, Color(0.85, 0.85, 0.9))
+	draw_rect(Rect2(prison.position + Vector2(prison.size.x / 2.0 - 14, prison.size.y - 6), Vector2(28, 6)), Color(0.15, 0.15, 0.17))

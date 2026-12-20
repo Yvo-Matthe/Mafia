@@ -18,26 +18,32 @@ func _draw() -> void:
 	for d in main.districts:
 		for blk in d.blocks:
 			var col := Color(0.2, 0.2, 0.22)
-			if d.controller != GameData.NEUTRAL:
-				col = col.lerp(GameData.FAMILY_COLORS[d.controller], 0.3)
+			if d.shown_controller != GameData.NEUTRAL:
+				col = col.lerp(GameData.FAMILY_COLORS[d.shown_controller], 0.3)
 			draw_rect(Rect2(_to_map(blk.position), _to_map(blk.size)), col)
 	for b in main.businesses:
 		var r := Rect2(_to_map(b.rect.position), _to_map(b.rect.size)).grow(-1.0)
-		if b.owner_family != GameData.NEUTRAL:
-			var fc: Color = GameData.FAMILY_COLORS[b.owner_family]
-			draw_rect(r, fc if b.status == Business.Status.OWNED else fc.darkened(0.4))
+		var who: int = b.shown_owner()
+		if who != GameData.NEUTRAL:
+			var fc: Color = GameData.FAMILY_COLORS[who]
+			draw_rect(r, fc if b.shown_status() == Business.Status.OWNED else fc.darkened(0.4))
 		else:
 			draw_rect(r, Color(0.36, 0.35, 0.33))
-		if b.contested:
+		if b.contested and b.meter_visible():
 			draw_rect(r, Color(1, 0.85, 0.3), false, 1.0)
 	for hq in main.hqs:
-		if hq != null and hq.hp > 0.0:
+		if hq != null and hq.hp > 0.0 and main.knows_hq(main.local_family, hq.family):
 			var c := _to_map(hq.position)
 			draw_rect(Rect2(c - Vector2(5, 5), Vector2(10, 10)), GameData.FAMILY_COLORS[hq.family].lightened(0.4))
-	for p in main.police.precincts:
+	for i in main.police.precincts.size():
+		var p: Dictionary = main.police.precincts[i]
+		var payer: int = main.police.shown_payroll(i)
 		var c := _to_map(p["station"])
-		draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), GameData.FAMILY_COLORS[p["payroll"]] if p["payroll"] >= 0 else Color(0.5, 0.65, 1.0))
+		draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), GameData.FAMILY_COLORS[payer] if payer >= 0 else Color(0.5, 0.65, 1.0))
 		draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Color(0.9, 0.9, 1.0), false, 1.0)
+	var jail := _to_map(main.police.prison_pos())
+	draw_rect(Rect2(jail - Vector2(4, 3), Vector2(8, 6)), Color(0.6, 0.6, 0.62))
+	draw_rect(Rect2(jail - Vector2(4, 3), Vector2(8, 6)), Color(0.95, 0.95, 0.95), false, 1.0)
 	for c in main.police.cops():
 		draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
 	for u in main.get_units():

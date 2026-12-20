@@ -66,7 +66,7 @@ host leaves, the match ends. Online matches can't be paused.
 | A, then left-click | Attack-move (fight anything on the way) |
 | S | Stop |
 | F | Select your whole crew |
-| 1 / 2 / 3 | Recruit Thug / Enforcer / Hitman |
+| 1 / 2 / 3 / 4 | Recruit Thug / Enforcer / Hitman / Lookout |
 | Click your HQ, then right-click | Set the rally point |
 | Arrows, screen edge, middle-drag | Pan |
 | Mouse wheel | Zoom |

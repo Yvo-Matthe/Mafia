@@ -27,6 +27,14 @@ var control_family := GameData.NEUTRAL
 var control := 0.0  # 0..100
 var contested := false
 var presence := [0, 0, 0, 0]
+## Set by the match. Used to show this screen's view of the business.
+var main: Node
+## What this screen's family last saw: rival turf stays as last seen until
+## one of our crew comes by again.
+var seen_owner := GameData.NEUTRAL
+var seen_status := Status.FREE
+## One of our crew is close enough to see what's going on here right now.
+var in_view := false
 var highlighted := false:
 	set(v):
 		if v != highlighted:
@@ -68,6 +76,42 @@ func type_name() -> String:
 	return GameData.BUSINESS_TYPES[type_id]["name"]
 
 
+## The owner as this screen's family knows it.
+func shown_owner() -> int:
+	if main == null or _ours(owner_family):
+		return owner_family
+	return seen_owner if not _ours(seen_owner) else GameData.NEUTRAL
+
+
+func shown_status() -> int:
+	if main == null or _ours(owner_family):
+		return status
+	return seen_status if shown_owner() != GameData.NEUTRAL else Status.FREE
+
+
+## Whether family f is on this screen's team.
+func _ours(f: int) -> bool:
+	return f >= 0 and main.teams[f] == main.teams[main.local_family]
+
+
+## Whether this screen sees the extortion meter and any fight over it.
+func meter_visible() -> bool:
+	return main == null or in_view or _ours(owner_family) or _ours(control_family)
+
+
+## Called when our crew looks at the business: refresh what we know.
+func observe(visible: bool) -> bool:
+	var changed := visible != in_view
+	in_view = visible
+	if visible and (seen_owner != owner_family or seen_status != status):
+		seen_owner = owner_family
+		seen_status = status
+		changed = true
+	if changed:
+		queue_redraw()
+	return changed
+
+
 func protection() -> int:
 	return maxi(1, roundi(takings * GameData.PROTECTION_SHARE))
 
@@ -87,12 +131,13 @@ func income() -> int:
 
 
 func status_text() -> String:
-	match status:
-		Status.PROTECTED:
-			return "pays protection to the %ss" % GameData.FAMILY_SHORT[owner_family]
-		Status.OWNED:
-			return "owned by the %ss" % GameData.FAMILY_SHORT[owner_family]
-	return "independent"
+	var who := shown_owner()
+	var text := "independent"
+	if who != GameData.NEUTRAL:
+		text = ("owned by the %ss" if shown_status() == Status.OWNED else "pays protection to the %ss") % GameData.FAMILY_SHORT[who]
+	if main != null and not in_view and not _ours(owner_family):
+		text += " (last we saw)"
+	return text
 
 
 ## Distance from a point to the walls, 0 inside.
@@ -243,8 +288,10 @@ func _draw() -> void:
 	var info: Dictionary = GameData.BUSINESS_TYPES[type_id]
 	var col: Color = info["color"]
 	var wall := Color(0.24, 0.23, 0.22).lerp(col, 0.18)
-	if status == Status.OWNED:
-		wall = wall.lerp(GameData.FAMILY_COLORS[owner_family], 0.45)
+	var who := shown_owner()
+	var how := shown_status()
+	if who != GameData.NEUTRAL and how == Status.OWNED:
+		wall = wall.lerp(GameData.FAMILY_COLORS[who], 0.45)
 	draw_rect(rect, wall)
 	draw_rect(rect.grow(-6.0), wall.lightened(0.06))
 	# Striped awning over the door, on the street side.
@@ -287,15 +334,21 @@ func _draw() -> void:
 		tag = "$%d / %d" % [income(), takings]
 	draw_string(font, Vector2(body.position.x, top + 58.0), tag, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 12, Color(0.95, 0.85, 0.4))
 
-	if owner_family != GameData.NEUTRAL:
-		var fc: Color = GameData.FAMILY_COLORS[owner_family]
-		draw_rect(rect, fc, false, 4.0 if status == Status.OWNED else 2.5)
+	if who != GameData.NEUTRAL:
+		var fc: Color = GameData.FAMILY_COLORS[who]
+		if not in_view and not _ours(owner_family):
+			fc = fc.darkened(0.35)  # last seen, may have changed since
+		draw_rect(rect, fc, false, 4.0 if how == Status.OWNED else 2.5)
 		# A small flag: hollow for protection, filled for owned.
 		var flag := Rect2(body.end.x - 16.0, body.position.y + 2.0, 12.0, 9.0)
 		if status == Status.OWNED:
 			draw_rect(flag, fc)
 		else:
 			draw_rect(flag, fc, false, 2.0)
+	if not meter_visible():
+		if highlighted:
+			draw_rect(rect.grow(6.0), Color(0.45, 1.0, 0.45), false, 2.0)
+		return
 	if control_family != GameData.NEUTRAL and control > 0.5 and control < 99.5:
 		var bar := Rect2(body.position.x + 4.0, body.end.y - 9.0, body.size.x - 8.0, 6.0)
 		draw_rect(bar, Color(0, 0, 0, 0.75))

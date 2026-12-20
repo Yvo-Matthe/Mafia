@@ -15,6 +15,8 @@ var _rows: VBoxContainer
 var _status: Label
 var _lobby_status: Label
 var _start: Button
+var _difficulty: OptionButton
+var _clock_speed: OptionButton
 var _port: LineEdit
 var _address: LineEdit
 var _buttons: Array[Button] = []
@@ -121,6 +123,29 @@ func _build() -> void:
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 8)
 	_lobby_box.add_child(_rows)
+	var diff_row := HBoxContainer.new()
+	diff_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_lobby_box.add_child(diff_row)
+	var diff_label := _label(diff_row, "Police", 16, Color(0.85, 0.85, 0.9))
+	diff_label.custom_minimum_size = Vector2(80, 0)
+	_difficulty = OptionButton.new()
+	for d in GameData.DIFFICULTIES:
+		_difficulty.add_item("%s: %d cop%s per patrol" % [d["name"], d["patrol"], "" if d["patrol"] == 1 else "s"])
+	_difficulty.item_selected.connect(func(idx):
+		Net.difficulty = idx
+		_sync_lobby())
+	diff_row.add_child(_difficulty)
+	var clock_label := _label(diff_row, "   Clock", 16, Color(0.85, 0.85, 0.9))
+	clock_label.custom_minimum_size = Vector2(80, 0)
+	_clock_speed = OptionButton.new()
+	for sp in GameData.CLOCK_SPEEDS:
+		_clock_speed.add_item("%s: 1 hour = %s" % ["Slow" if sp < 1.0 else ("Normal" if sp == 1.0 else "Fast"),
+			"%d s" % int(60.0 / sp) if sp > 1.0 else "%d min" % int(1.0 / sp)])
+	_clock_speed.tooltip_text = "Game minutes per real second: 0.5, 1 or 2. A day has 24 hours."
+	_clock_speed.item_selected.connect(func(idx):
+		Net.clock_speed = idx
+		_sync_lobby())
+	diff_row.add_child(_clock_speed)
 	_lobby_status = _label(_lobby_box, "", 15, Color(1.0, 0.9, 0.6))
 	_lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var actions := HBoxContainer.new()
@@ -237,6 +262,10 @@ func _refresh_lobby() -> void:
 		team.item_selected.connect(func(idx): _set_team(i, idx))
 		row.add_child(team)
 
+	_difficulty.select(Net.difficulty)
+	_difficulty.disabled = not _can_edit()
+	_clock_speed.select(Net.clock_speed)
+	_clock_speed.disabled = not _can_edit()
 	var err := _setup_error()
 	_start.visible = _can_edit()
 	_start.disabled = err != ""
@@ -273,27 +302,33 @@ func _set_team(i: int, team: int) -> void:
 func _sync_lobby() -> void:
 	_refresh_lobby()
 	if Net.mode == Net.Mode.HOST:
-		_lobby_sync.rpc(Net.slots)
+		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _lobby_sync(slots: Array) -> void:
+func _lobby_sync(slots: Array, difficulty: int, clock_speed: int) -> void:
 	Net.slots = slots
+	Net.difficulty = difficulty
+	Net.clock_speed = clock_speed
 	_show_lobby(true)
 
 
 func _on_start() -> void:
 	if _setup_error() != "":
 		return
+	var match_seed := randi()
 	if Net.mode == Net.Mode.HOST:
-		start_match.rpc(Net.match_slots())
+		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed)
 	else:
-		start_match(Net.match_slots())
+		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed)
 
 
 @rpc("authority", "call_local", "reliable")
-func start_match(slots: Array) -> void:
+func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int) -> void:
 	Net.slots = slots
+	Net.match_seed = match_seed
+	Net.difficulty = difficulty
+	Net.clock_speed = clock_speed
 	Net.local_family = Net.family_of_peer(multiplayer.get_unique_id())
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
@@ -343,6 +378,8 @@ func _apply_slot_args(args: PackedStringArray) -> void:
 			for i in mini(kinds.size(), Net.slots.size()):
 				if i > 0 and kinds[i] in ["ai", "open", "closed"]:
 					Net.slots[i]["kind"] = kinds[i]
+		elif a.begins_with("--difficulty="):
+			Net.difficulty = clampi(int(a.trim_prefix("--difficulty=")), 0, GameData.DIFFICULTIES.size() - 1)
 		elif a.begins_with("--teams="):
 			var teams := a.trim_prefix("--teams=").split(",")
 			for i in mini(teams.size(), Net.slots.size()):

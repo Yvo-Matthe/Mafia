@@ -176,11 +176,14 @@ func _physics_process(delta: float) -> void:
 			_shot_to = enemy.position
 			_shot_time = SHOT_TIME
 			shots += 1
+			main.discover_hq(enemy.family, family)  # the guards gave it away
 			enemy.take_damage(GUN_DAMAGE, self)
 	queue_redraw()
 
 
 func _draw() -> void:
+	if not main.knows_hq(main.local_family, family):
+		return  # somewhere out there, but we don't know where
 	var col: Color = GameData.FAMILY_COLORS[family]
 	var font := ThemeDB.fallback_font
 	var body := Rect2(Vector2(-radius, -radius), Vector2(radius, radius) * 2.0)

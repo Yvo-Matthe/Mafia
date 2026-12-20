@@ -316,6 +316,7 @@ func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new
 		_flash = 0.12
 	hp = new_hp
 	if new_shots != shots:
+		exposed = GameData.EXPOSE_TIME
 		shots = new_shots
 		_shot_to = target
 		_shot_time = SHOT_TIME
@@ -332,6 +333,7 @@ func _process(delta: float) -> void:
 		return
 	_flash = maxf(_flash - delta, 0.0)
 	_shot_time = maxf(_shot_time - delta, 0.0)
+	exposed = maxf(exposed - delta, 0.0)
 	position = position.lerp(_net_pos, 1.0 - exp(-15.0 * delta))
 	queue_redraw()
 
@@ -435,6 +437,10 @@ func _body_color() -> Color:
 
 
 func _draw() -> void:
+	if not main.can_see(main.local_family, self):
+		# To us it's just another face in the crowd.
+		Civilians.draw_person(self, Vector2.ZERO, minf(radius, 11.0), net_id * 7919, _flash > 0.0)
+		return
 	var col: Color = _body_color()
 	if _flash > 0.0:
 		col = Color.WHITE
