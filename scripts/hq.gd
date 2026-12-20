@@ -1,7 +1,13 @@
 class_name HQ
 extends Node2D
-## A family's headquarters: recruits soldiers, pays a base income and
-## defends itself. Lose it and the family is finished.
+## A family's headquarters: hires gangsters, pays a base income and defends
+## itself. Every new face walks out of here, so a family whose HQ burns can't
+## hire any more, but it is only finished once its boss is dead.
+##
+## Hiring works from a board of candidates, each with a name, a type and
+## random skills; better skills cost more, and a family with a bigger
+## reputation draws better candidates. A candidate is an Array:
+## [type_id, name_id, skills, price], plain values that save and sync as is.
 
 const MAX_HP := 2500.0
 const GUN_DAMAGE := 9.0
@@ -13,7 +19,14 @@ var main: Node
 var family := 0
 var hp := MAX_HP
 var radius := 42.0
-var queue: Array[String] = []
+## Hired candidates waiting to walk out, in order.
+var queue: Array = []
+## Candidates on offer right now.
+var board: Array = []
+var _board_timer := GameData.BOARD_REFRESH
+var _board_tier := -1
+var _best_tier := 0
+var _rng := RandomNumberGenerator.new()
 var build_progress := 0.0
 var rally_point := Vector2.ZERO
 var selected := false:
@@ -39,33 +52,70 @@ func setup(m: Node, f: int, pos: Vector2) -> void:
 	name = "HQ_%d" % f
 	var toward_center := (GameData.WORLD_SIZE / 2.0 - pos).normalized()
 	rally_point = pos + toward_center * 130.0
+	_rng.randomize()
 
 
-## Returns "" if the unit can be queued, otherwise the reason it can't.
-func enqueue_error(t: String) -> String:
+## Host side: a fresh candidate for the board, as good as our name allows.
+func roll_candidate() -> Array:
+	var t: String = GameData.UNIT_ORDER[_rng.randi() % GameData.UNIT_ORDER.size()]
+	if _rng.randf() < 0.4:
+		t = "thug"  # most who come asking are street muscle
+	var cap := GameData.skill_cap_for_reputation(main.reputation(family))
+	var skills := GameData.roll_skills(t, cap, _rng)
+	return [t, GameData.random_name_id(_rng), skills, GameData.hire_price(t, skills)]
+
+
+func _refill_board() -> void:
+	while board.size() < GameData.BOARD_SIZE:
+		board.append(roll_candidate())
+
+
+func _update_board(delta: float) -> void:
+	var tier := GameData.reputation_tier(main.reputation(family))
+	if tier != _board_tier:
+		# Word gets around: a whole new crowd comes asking for work.
+		if _board_tier >= 0 and tier > _best_tier:
+			main.on_reputation_tier(family, tier)
+		_board_tier = tier
+		_best_tier = maxi(_best_tier, tier)
+		board.clear()
+	_board_timer -= delta
+	if _board_timer <= 0.0 and not board.is_empty():
+		_board_timer = GameData.BOARD_REFRESH
+		board.pop_front()  # the one who waited longest found other work
+	_refill_board()
+
+## Returns "" if the candidate in board slot `slot` can be hired, otherwise
+## the reason it can't.
+func enqueue_error(slot: int) -> String:
 	if hp <= 0.0:
-		return "Headquarters destroyed"
+		return "Headquarters destroyed: nobody can be hired"
+	if slot < 0 or slot >= board.size():
+		return "Nobody waiting there"
 	if queue.size() >= GameData.QUEUE_MAX:
 		return "Recruitment queue full"
 	if main.get_units(family).size() + queue.size() + main.jailed(family) >= GameData.POP_CAP:
 		return "Family is at full strength (%d)" % GameData.POP_CAP
-	if main.money[family] < GameData.UNIT_TYPES[t]["cost"]:
+	if main.money[family] < board[slot][3]:
 		return "Not enough money"
 	return ""
 
 
-func enqueue(t: String) -> bool:
-	if enqueue_error(t) != "":
+## Host side: hire the candidate in `slot`; a new face takes his place.
+func enqueue(slot: int) -> bool:
+	if enqueue_error(slot) != "":
 		return false
-	main.money[family] -= GameData.UNIT_TYPES[t]["cost"]
-	queue.append(t)
+	var c: Array = board[slot]
+	main.money[family] -= c[3]
+	queue.append(c)
+	board[slot] = roll_candidate()
 	return true
 
 
 func current_build_fraction() -> float:
 	if queue.is_empty():
 		return 0.0
-	return build_progress / GameData.UNIT_TYPES[queue[0]]["build_time"]
+	return build_progress / GameData.UNIT_TYPES[queue[0][0]]["build_time"]
 
 
 func take_damage(amount: float, _from: Node2D) -> void:
@@ -81,8 +131,9 @@ func apply_net(s: Array) -> void:
 	if s[0] < hp:
 		_flash = 0.1
 	hp = s[0]
-	queue.assign(s[1])
+	queue = s[1]
 	build_progress = s[2]
+	board = s[6]
 	if family != main.local_family:
 		rally_point = s[3]
 	if s[4] != shots:
@@ -106,14 +157,16 @@ func _physics_process(delta: float) -> void:
 	_shot_time = maxf(_shot_time - delta, 0.0)
 	_cooldown -= delta
 
+	_update_board(delta)
 	if not queue.is_empty():
 		build_progress += delta
-		if build_progress >= GameData.UNIT_TYPES[queue[0]]["build_time"]:
+		if build_progress >= GameData.UNIT_TYPES[queue[0][0]]["build_time"]:
 			build_progress = 0.0
-			var t: String = queue.pop_front()
+			var c: Array = queue.pop_front()
 			var out := (rally_point - position).normalized()
 			var spawn_at := position + out * (radius + 14.0) + Vector2(randf_range(-12, 12), randf_range(-12, 12))
-			var u = main.spawn_unit(family, t, spawn_at)
+			var u = main.spawn_unit(family, c[0], spawn_at)
+			u.apply_skill_state({"name_id": c[1], "skills": c[2]})
 			u.command_move(rally_point + Vector2(randf_range(-30, 30), randf_range(-30, 30)))
 
 	if _cooldown <= 0.0:
