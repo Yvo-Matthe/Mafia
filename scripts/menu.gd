@@ -14,6 +14,7 @@ var _lobby_box: VBoxContainer
 var _rows: VBoxContainer
 var _status: Label
 var _lobby_status: Label
+var _presets: HBoxContainer
 var _start: Button
 var _difficulty: OptionButton
 var _clock_speed: OptionButton
@@ -123,6 +124,13 @@ func _build() -> void:
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 8)
 	_lobby_box.add_child(_rows)
+	_presets = HBoxContainer.new()
+	_presets.alignment = BoxContainer.ALIGNMENT_CENTER
+	_presets.add_theme_constant_override("separation", 12)
+	_lobby_box.add_child(_presets)
+	_button(_presets, "Co-op vs computer", _preset_coop).tooltip_text = \
+		"All players (and open seats) on one team against computer families. Alone, one computer family joins your side."
+	_button(_presets, "Free for all", _preset_free_for_all).tooltip_text = "Every family for itself."
 	var diff_row := HBoxContainer.new()
 	diff_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_lobby_box.add_child(diff_row)
@@ -262,6 +270,7 @@ func _refresh_lobby() -> void:
 		team.item_selected.connect(func(idx): _set_team(i, idx))
 		row.add_child(team)
 
+	_presets.visible = _can_edit()
 	_difficulty.select(Net.difficulty)
 	_difficulty.disabled = not _can_edit()
 	_clock_speed.select(Net.clock_speed)
@@ -287,6 +296,26 @@ func _setup_error() -> String:
 	if teams.size() < 2:
 		return "Put at least two families on different teams."
 	return ""
+
+
+## Players on team 1, the computer on team 2. Empty seats fill with computer
+## families so there is someone to fight; a lone player gets a computer ally.
+func _preset_coop() -> void:
+	for slot in Net.slots:
+		if slot["kind"] == "closed":
+			slot["kind"] = "ai"
+		slot["team"] = 1 if slot["kind"] == "ai" else 0
+	var ai_seats := Net.slots.filter(func(sl): return sl["kind"] == "ai")
+	var players := Net.slots.size() - ai_seats.size()
+	if players == 1 and ai_seats.size() >= 3:
+		ai_seats[0]["team"] = 0
+	_sync_lobby()
+
+
+func _preset_free_for_all() -> void:
+	for i in Net.slots.size():
+		Net.slots[i]["team"] = i
+	_sync_lobby()
 
 
 func _set_seat(i: int, kind: String) -> void:

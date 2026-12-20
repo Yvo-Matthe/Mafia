@@ -11,6 +11,10 @@ extends Node
 ## gangsters its crew has spotted, keeps a lookout or two roaming the city
 ## to find hidden headquarters, and has to send a gangster to a police
 ## chief to pay him.
+##
+## Allies are on its side: it calls them when its HQ is attacked, answers
+## their calls with part of its crew, helps defend their HQs, and sends
+## money to an ally who has run dry.
 
 const THINK_INTERVAL := 1.0
 const DEFEND_RADIUS := 500.0
@@ -24,6 +28,9 @@ var main: Node
 var family := 1
 
 var _timer := 0.0
+var _gift_timer := 0.0
+var _call_timer := 0.0
+const CALL_EVERY := 30.0  # seconds between our own calls for help
 var _rng := RandomNumberGenerator.new()
 
 
@@ -32,6 +39,7 @@ func setup(m: Node, f: int) -> void:
 	family = f
 	name = "AI_%d" % f
 	_rng.randomize()
+	main.ally_ping.connect(_on_ally_ping)
 
 
 func _physics_process(delta: float) -> void:
@@ -39,6 +47,8 @@ func _physics_process(delta: float) -> void:
 	if _timer > 0.0:
 		return
 	_timer = THINK_INTERVAL
+	_gift_timer -= THINK_INTERVAL
+	_call_timer -= THINK_INTERVAL
 	var hq = main.hqs[family]
 	if hq == null or main.eliminated[family]:
 		return  # a burned HQ can't hire, but the family fights on
@@ -46,6 +56,8 @@ func _physics_process(delta: float) -> void:
 	_promote()
 	_guard_boss(hq)
 	_defend(hq)
+	_defend_allies()
+	_help_allies_with_money()
 	_expand(hq)
 	_pay_off_police()
 	_open_operation()
@@ -57,6 +69,10 @@ func _recruit(hq) -> void:
 	if hq.queue.size() >= 2:
 		return
 	var early: bool = main.get_units(family).size() < 5
+	var crew: Array = main.get_units(family)
+	var lookouts: int = crew.filter(func(u): return u.type_id == "lookout").size() \
+		+ hq.queue.filter(func(q): return q[0] == "lookout").size()
+	var want_lookout: bool = crew.size() >= 3 and lookouts < (2 if _unknown_hqs() > 0 else 1)
 	var best := -1
 	var best_score := -INF
 	for i in hq.board.size():
@@ -66,6 +82,8 @@ func _recruit(hq) -> void:
 		if not early and not _can_afford_wages(GameData.wage_of(c[0], c[2])):
 			continue
 		var score: float = -c[3] if early else float(GameData.skill_total(c[2]) + GameData.UNIT_ORDER.find(c[0]) * 2) * 100.0 / c[3]
+		if want_lookout and c[0] == "lookout":
+			score = INF  # someone has to find the rival headquarters
 		if score > best_score:
 			best_score = score
 			best = i
@@ -75,7 +93,7 @@ func _recruit(hq) -> void:
 
 ## Keep the daily wage bill well under what a day brings in.
 func _can_afford_wages(extra: int) -> bool:
-	var per_day: float = main.income_of(family) * main.day_seconds / GameData.INCOME_INTERVAL
+	var per_day: float = main.income_of(family) * main.day_seconds / main.seconds_per_hour()
 	return main.wages_of(family) + extra <= per_day * 0.5 + main.money[family] * 0.5
 
 
@@ -128,21 +146,78 @@ func _defend(hq) -> void:
 			continue
 		if u.position.distance_to(hq.position) < RECALL_RADIUS and not u.has_attack_target():
 			u.command_attack(_nearest(u.position, threats))
+	if _call_timer <= 0.0 and not main.allies_of(family).is_empty():
+		_call_timer = CALL_EVERY
+		main.do_ping(family, hq.position)
+
+
+## Help hold off attacks on our allies' headquarters, human or computer.
+func _defend_allies() -> void:
+	var enemies := _enemy_units()
+	for g in main.allies_of(family):
+		var ally_hq = main.hqs[g]
+		if ally_hq == null or ally_hq.hp <= 0.0:
+			continue
+		var threats := enemies.filter(func(u): return u.position.distance_to(ally_hq.position) < DEFEND_RADIUS)
+		if threats.is_empty():
+			continue
+		var helpers: Array = main.get_units(family).filter(func(u): return _can_help(u, ally_hq.position))
+		for u in helpers.slice(0, int(ceil(helpers.size() * GameData.AI_PING_ANSWER))):
+			u.command_attack(_nearest(u.position, threats))
+
+
+func _can_help(u, at: Vector2) -> bool:
+	return u.type_id != "boss" and u.inside == null and not u.has_attack_target() \
+		and u.position.distance_to(at) < GameData.ALLY_HELP_RADIUS
+
+
+## An ally called for help: send part of our crew, the closest first.
+func _on_ally_ping(f: int, p: Vector2) -> void:
+	if f == family or main.eliminated[family] or main.teams[f] != main.teams[family]:
+		return
+	var crew: Array = main.get_units(family).filter(func(u): return u.type_id != "boss" and not u.has_attack_target())
+	if crew.is_empty():
+		return
+	crew.sort_custom(func(a, b): return a.position.distance_to(p) < b.position.distance_to(p))
+	var going: Array = crew.slice(0, maxi(1, int(ceil(crew.size() * GameData.AI_PING_ANSWER))))
+	main.issue_attack_move(going, p)
+	if main.autoplay:
+		print("AUTOPLAY: %s answers the %s call with %d crew" % [GameData.FAMILY_SHORT[family], GameData.FAMILY_SHORT[f], going.size()])
+
+
+## Bail out an ally who has run out of money, if we are flush.
+func _help_allies_with_money() -> void:
+	if _gift_timer > 0.0 or main.money[family] < GameData.AI_GIFT_RICH:
+		return
+	for g in main.allies_of(family):
+		if main.money[g] <= GameData.AI_GIFT_POOR:
+			_gift_timer = GameData.AI_GIFT_EVERY
+			main.do_gift(family, g)
+			return
 
 
 func _expand(hq) -> void:
 	var units: Array = main.get_units(family).filter(func(u): return u.type_id != "boss")
+	# Lookouts roam the city looking for hidden headquarters.
+	for u in units:
+		if u.type_id == "lookout" and u.is_idle():
+			u.command_move(_scout_spot())
+	units = units.filter(func(u): return u.type_id != "lookout")
 	var idle: Array = units.filter(func(u): return u.is_idle() and not _is_holding(u))
 	# Rival families still in the game, burned HQ or not: their boss is the prize.
 	var enemy_hq = _nearest(hq.position, main.hqs.filter(
-		func(h): return h != null and not main.eliminated[h.family] and main.is_enemy(family, h.family)))
+		func(h): return h != null and not main.eliminated[h.family] and main.is_enemy(family, h.family) and main.knows_hq(family, h.family)))
 
 	var going_all_in: bool = units.size() >= ALL_IN_ARMY and main.match_time > ALL_IN_AFTER
+	if going_all_in and enemy_hq == null:
+		for u in idle:
+			u.command_attack_move(_scout_spot())  # comb the city for them
+		return
 	if enemy_hq != null and (going_all_in or (enemy_hq.hp <= 0.0 and units.size() >= ALL_IN_ARMY / 2)):
 		# Go for the head of the family: his boss, guarded at home.
 		var target: Vector2 = enemy_hq.position
 		var enemy_boss = main.boss_of(enemy_hq.family)
-		if enemy_boss != null:
+		if enemy_boss != null and main.can_see(family, enemy_boss):
 			target = enemy_boss.position
 		for u in idle:
 			u.command_attack_move(target + Vector2(_rng.randf_range(-40, 40), _rng.randf_range(-40, 40)))
