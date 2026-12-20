@@ -6,6 +6,8 @@ extends CanvasLayer
 var main: Node
 
 var _clock: Label
+## Top left, under the bar: the ways to win this match and how close we are.
+var _goals: Label
 var _money: Label
 var _income: Label
 var _districts: Label
@@ -98,6 +100,13 @@ func _ready() -> void:
 	save_btn.focus_mode = Control.FOCUS_NONE
 	save_btn.pressed.connect(toggle_save_panel)
 	screens.add_child(save_btn)
+
+	_goals = _label(root, 15, Color(0.95, 0.85, 0.5))
+	_goals.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_goals.offset_top = 58
+	_goals.offset_left = 12
+	_goals.add_theme_color_override("font_outline_color", Color.BLACK)
+	_goals.add_theme_constant_override("outline_size", 4)
 
 	# Recruit panel (bottom-left)
 	var cmd := PanelContainer.new()
@@ -647,6 +656,7 @@ func show_end(team: int, reason: String) -> void:
 
 func _process(delta: float) -> void:
 	var p: int = main.local_family
+	_goals.text = goals_text()
 	var units: Array = main.get_units(p)
 	_money.text = "%s  $%d" % [GameData.FAMILY_SHORT[p], main.money[p]]
 	var h: float = main.clock_hours()
@@ -759,3 +769,24 @@ func _process(delta: float) -> void:
 	_notice_time -= delta
 	_notice.visible = _notice_time > 0.0
 	_minimap.queue_redraw()
+
+
+## "To win: ..." with our progress on every goal that is on.
+func goals_text() -> String:
+	var p: int = main.local_family
+	var parts := []
+	if Net.win_on(GameData.WIN_LAST):
+		var left: int = main.active_families().filter(func(f): return not main.eliminated[f] and main.teams[f] != main.teams[p]).size()
+		parts.append("kill every rival boss (%d left)" % left)
+	if Net.win_on(GameData.WIN_CONTROL):
+		parts.append("control %d of %d districts (we have %d)" % [main.districts_needed(), main.districts.size(), main.team_districts(main.teams[p])])
+	if Net.win_on(GameData.WIN_FORTUNE):
+		parts.append("hold $%s cash (we have $%s)" % [GameData.money_text(Net.win_target(GameData.WIN_FORTUNE)), GameData.money_text(main.team_cash(main.teams[p]))])
+	if Net.win_on(GameData.WIN_GODFATHER):
+		var ranking: Array = main.godfather_ranking()
+		var rank := ranking.find(main.teams[p]) + 1
+		var left: int = main.godfather_weeks_left()
+		parts.append("top score %s (we are %s, $%s)" % [
+			"this week" if left == 0 else "in %d weeks" % (left + 1),
+			"out" if rank == 0 else "#%d" % rank, GameData.money_text(main.godfather_score(main.teams[p]))])
+	return "To win: " + "  ·  or  ".join(parts) if not parts.is_empty() else ""

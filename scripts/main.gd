@@ -491,11 +491,28 @@ func _publish_newspaper(number: int) -> void:
 		stories.append("Rumours of envelopes changing hands at %d police station%s." % [w["bribes"], "" if w["bribes"] == 1 else "s"])
 	if stories.is_empty():
 		stories.append("Nothing much happened. The city held its breath.")
+	var godfather := -1
+	if Net.win_on(GameData.WIN_GODFATHER):
+		var ranking := godfather_ranking()
+		var race: Array = ranking.map(func(t): return "%s $%s" % [team_name(t), GameData.money_text(godfather_score(t))])
+		var weeks := Net.win_target(GameData.WIN_GODFATHER)
+		if number >= weeks and not ranking.is_empty():
+			godfather = ranking[0]
+			headline = "%s NAMED GODFATHER OF THE CITY" % team_name(godfather).to_upper()
+			stories.push_front("After %d week%s %s stand%s above all others. Final standing: %s." % [
+				weeks, "" if weeks == 1 else "s", team_name(godfather), "" if team_name(godfather).ends_with("families") else "s", ", ".join(race)])
+		elif not ranking.is_empty():
+			var left := weeks - number
+			stories.push_front("The race to be Godfather, %d week%s to go: %s." % [left, "" if left == 1 else "s", ", ".join(race)])
 	var paper := {"week": number, "headline": headline, "stories": stories}
 	_reset_week()
 	if online:
 		_net_newspaper.rpc(paper)
 	_show_newspaper(paper)
+	if godfather >= 0 and not game_over:
+		_end_match(godfather, "%s %s the Godfather after %d week%s, with a score of $%s." % [
+			team_name(godfather), "are" if team_name(godfather).ends_with("families") else "is", Net.win_target(GameData.WIN_GODFATHER),
+			"" if Net.win_target(GameData.WIN_GODFATHER) == 1 else "s", GameData.money_text(godfather_score(godfather))])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1170,15 +1187,75 @@ func _check_victory() -> void:
 		if not eliminated[f]:
 			alive[teams[f]] = true
 	if alive.size() <= 1:
+		# Even with Last family standing off there is nobody left to beat.
 		var team: int = alive.keys()[0] if alive.size() == 1 else -1
 		_end_match(team, "Every rival boss is dead.")
 		return
-	var owner_teams := {}
+	if Net.win_on(GameData.WIN_CONTROL):
+		var need := districts_needed()
+		for team in alive:
+			var held := team_districts(team)
+			if held >= need:
+				var verb := "control" if team_name(team).ends_with("families") else "controls"
+				if held >= districts.size():
+					_end_match(team, "%s %s every district in the city." % [team_name(team), verb])
+				else:
+					_end_match(team, "%s %s %d of the city's %d districts." % [team_name(team), verb, held, districts.size()])
+				return
+	if Net.win_on(GameData.WIN_FORTUNE):
+		for team in alive:
+			var cash := team_cash(team)
+			if cash >= Net.win_target(GameData.WIN_FORTUNE):
+				_end_match(team, "%s made a fortune: $%s in cash." % [team_name(team), GameData.money_text(cash)])
+				return
+
+
+# --- Ways to win ---------------------------------------------------------------
+
+## Districts a side must control to win by City control.
+func districts_needed() -> int:
+	return maxi(1, ceili(districts.size() * Net.win_target(GameData.WIN_CONTROL) / 100.0))
+
+
+func team_districts(team: int) -> int:
+	var n := 0
 	for d in districts:
-		owner_teams[teams[d.controller] if d.controller >= 0 else -1] = true
-	if owner_teams.size() == 1 and not owner_teams.has(-1):
-		var team: int = owner_teams.keys()[0]
-		_end_match(team, "%s %s every district in the city." % [team_name(team), "control" if team_name(team).ends_with("families") else "controls"])
+		if d.controller >= 0 and teams[d.controller] == team:
+			n += 1
+	return n
+
+
+## Fortune: the cash of a side's living families together.
+func team_cash(team: int) -> int:
+	var n := 0
+	for f in active_families():
+		if teams[f] == team and not eliminated[f]:
+			n += money[f]
+	return n
+
+
+## Godfather by date: a side's cash plus the worth of its families' reputation.
+func godfather_score(team: int) -> int:
+	var n := 0
+	for f in active_families():
+		if teams[f] == team and not eliminated[f]:
+			n += money[f] + reputation(f) * GameData.SCORE_PER_REPUTATION
+	return n
+
+
+## Sides with a living family, best Godfather score first.
+func godfather_ranking() -> Array:
+	var sides := []
+	for f in active_families():
+		if not eliminated[f] and not sides.has(teams[f]):
+			sides.append(teams[f])
+	sides.sort_custom(func(a, b): return godfather_score(a) > godfather_score(b))
+	return sides
+
+
+## Weeks left until the Godfather is named; 0 in the final week.
+func godfather_weeks_left() -> int:
+	return maxi(0, Net.win_target(GameData.WIN_GODFATHER) - int(total_hours() / (24.0 * 7.0)) - 1)
 
 
 ## A family whose boss dies is out: its crew scatters and its blocks go neutral.
@@ -1874,6 +1951,7 @@ func make_save() -> Dictionary:
 		"slot_teams": Net.slots.map(func(s): return s["team"]),
 		"teams": teams.duplicate(),
 		"eliminated": eliminated.duplicate(),
+		"win_rules": Net.win_rules.duplicate(true),
 		"business_count": businesses.size(),
 		"match_time": match_time,
 		"money": money.duplicate(),
@@ -1900,6 +1978,7 @@ func make_save() -> Dictionary:
 ## Puts a saved match back on top of the freshly built city.
 func _apply_save(s: Dictionary) -> void:
 	match_time = float(s["match_time"])
+	Net.win_rules = Net.clean_win_rules(s.get("win_rules"))
 	for f in GameData.MAX_FAMILIES:
 		money[f] = int(s["money"][f])
 		eliminated[f] = bool(s["eliminated"][f])

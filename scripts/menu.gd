@@ -4,6 +4,7 @@ extends Control
 ## computer family or empty, and given a team.
 ## Command-line shortcuts (after `--`): --autoplay, --host, --join=<address>,
 ## --slots=you,ai,open,closed  --teams=0,1,2,3  --load=quick|1|2|3
+## --win=last,control=60,fortune=100000,godfather=2 (only these ways to win are on)
 
 const SEAT_CHOICES_ONLINE := ["open", "ai", "closed"]
 const SEAT_CHOICES_OFFLINE := ["ai", "closed"]
@@ -18,6 +19,8 @@ var _presets: HBoxContainer
 var _start: Button
 var _difficulty: OptionButton
 var _clock_speed: OptionButton
+## One row per way to win: [CheckButton, OptionButton or null].
+var _win_rows: Array = []
 var _port: LineEdit
 var _address: LineEdit
 var _buttons: Array[Button] = []
@@ -154,6 +157,7 @@ func _build() -> void:
 		Net.clock_speed = idx
 		_sync_lobby())
 	diff_row.add_child(_clock_speed)
+	_build_win_rows()
 	_lobby_status = _label(_lobby_box, "", 15, Color(1.0, 0.9, 0.6))
 	_lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var actions := HBoxContainer.new()
@@ -275,6 +279,7 @@ func _refresh_lobby() -> void:
 	_difficulty.disabled = not _can_edit()
 	_clock_speed.select(Net.clock_speed)
 	_clock_speed.disabled = not _can_edit()
+	_refresh_win_rows()
 	var err := _setup_error()
 	_start.visible = _can_edit()
 	_start.disabled = err != ""
@@ -295,6 +300,8 @@ func _setup_error() -> String:
 			teams[s["team"]] = true
 	if teams.size() < 2:
 		return "Put at least two families on different teams."
+	if not Net.win_rules["on"].has(true):
+		return "Switch on at least one way to win."
 	return ""
 
 
@@ -331,12 +338,13 @@ func _set_team(i: int, team: int) -> void:
 func _sync_lobby() -> void:
 	_refresh_lobby()
 	if Net.mode == Net.Mode.HOST:
-		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed)
+		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed, Net.win_rules)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _lobby_sync(slots: Array, difficulty: int, clock_speed: int) -> void:
+func _lobby_sync(slots: Array, difficulty: int, clock_speed: int, win_rules: Dictionary) -> void:
 	Net.slots = slots
+	Net.win_rules = Net.clean_win_rules(win_rules)
 	Net.difficulty = difficulty
 	Net.clock_speed = clock_speed
 	_show_lobby(true)
@@ -347,14 +355,15 @@ func _on_start() -> void:
 		return
 	var match_seed := randi()
 	if Net.mode == Net.Mode.HOST:
-		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed)
+		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules)
 	else:
-		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed)
+		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules)
 
 
 @rpc("authority", "call_local", "reliable")
-func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int) -> void:
+func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int, win_rules: Dictionary) -> void:
 	Net.slots = slots
+	Net.win_rules = Net.clean_win_rules(win_rules)
 	Net.match_seed = match_seed
 	Net.difficulty = difficulty
 	Net.clock_speed = clock_speed
@@ -409,11 +418,30 @@ func _apply_slot_args(args: PackedStringArray) -> void:
 					Net.slots[i]["kind"] = kinds[i]
 		elif a.begins_with("--difficulty="):
 			Net.difficulty = clampi(int(a.trim_prefix("--difficulty=")), 0, GameData.DIFFICULTIES.size() - 1)
+		elif a.begins_with("--win="):
+			_apply_win_arg(a.trim_prefix("--win="))
 		elif a.begins_with("--teams="):
 			var teams := a.trim_prefix("--teams=").split(",")
 			for i in mini(teams.size(), Net.slots.size()):
 				Net.slots[i]["team"] = clampi(int(teams[i]), 0, GameData.MAX_FAMILIES - 1)
 	_sync_lobby()
+
+
+## --win=last,control=60: only the named ways to win are on; a number after
+## = sets the target (any value, for tests).
+func _apply_win_arg(text: String) -> void:
+	var names := ["last", "control", "fortune", "godfather"]
+	var rules := GameData.default_win_rules()
+	rules["on"] = [false, false, false, false]
+	for part in text.split(","):
+		var kv := part.split("=")
+		var i := names.find(kv[0])
+		if i < 0:
+			continue
+		rules["on"][i] = true
+		if kv.size() > 1 and i != GameData.WIN_LAST:
+			rules["target"][i] = maxi(1, int(kv[1]))
+	Net.win_rules = rules
 
 
 ## Under --autoplay, start as soon as no seat is waiting for a player.
@@ -500,3 +528,61 @@ func _on_server_disconnected() -> void:
 	_set_waiting(false)
 	_show_lobby(false)
 	_status.text = "The host closed the game."
+
+
+# --- Ways to win ---------------------------------------------------------------
+
+func _build_win_rows() -> void:
+	_label(_lobby_box, "How to win (the first goal reached ends the war)", 16, Color(0.85, 0.85, 0.9))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 16)
+	var center := CenterContainer.new()
+	center.add_child(grid)
+	_lobby_box.add_child(center)
+	for i in GameData.WIN_CONDITIONS.size():
+		var c: Dictionary = GameData.WIN_CONDITIONS[i]
+		var check := CheckButton.new()
+		check.text = c["name"]
+		check.tooltip_text = c["hint"]
+		check.custom_minimum_size = Vector2(240, 0)
+		check.toggled.connect(func(on):
+			Net.win_rules["on"][i] = on
+			_sync_lobby())
+		grid.add_child(check)
+		var pick: OptionButton = null
+		if c["targets"].is_empty():
+			var l := Label.new()
+			l.text = "kill every rival boss"
+			l.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
+			grid.add_child(l)
+		else:
+			pick = OptionButton.new()
+			pick.tooltip_text = c["hint"]
+			for v in c["targets"]:
+				pick.add_item(GameData.win_target_text(i, v))
+			pick.item_selected.connect(func(idx):
+				if idx < c["targets"].size():
+					Net.win_rules["target"][i] = c["targets"][idx]
+				_sync_lobby())
+			grid.add_child(pick)
+		_win_rows.append([check, pick])
+
+
+func _refresh_win_rows() -> void:
+	for i in _win_rows.size():
+		var check: CheckButton = _win_rows[i][0]
+		check.set_pressed_no_signal(Net.win_on(i))
+		check.disabled = not _can_edit()
+		var pick = _win_rows[i][1]
+		if pick == null:
+			continue
+		var targets: Array = GameData.WIN_CONDITIONS[i]["targets"]
+		var idx := targets.find(Net.win_target(i))
+		if idx < 0:  # a test target from the command line
+			if pick.item_count == targets.size():
+				pick.add_item("")
+			idx = pick.item_count - 1
+			pick.set_item_text(idx, GameData.win_target_text(i, Net.win_target(i)))
+		pick.select(idx)
+		pick.disabled = not _can_edit() or not Net.win_on(i)
