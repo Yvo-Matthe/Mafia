@@ -100,7 +100,8 @@ func display_name() -> String:
 		return "Cop"
 	var n := GameData.gangster_name(name_id)
 	if type_id == "boss":
-		return "Boss " + n
+		var chosen := Net.boss_name(family)
+		return "Boss " + (chosen if chosen != "" else n)
 	if specialty != "":
 		return "%s %s" % [GameData.SPECIALTIES[specialty]["name"], n]
 	return n

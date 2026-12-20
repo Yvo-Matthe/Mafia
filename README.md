@@ -43,6 +43,12 @@ don't take each other's districts, and win together. Some setups:
 * 2 vs 2: you and a friend against two computer families
 * Three players and one computer family, everyone for themselves
 
+Every family also gets a **colour** (ten to choose from; picking one another
+family wears swaps the two), a **family name** and a **name for its boss**.
+Leave a name box empty for the default family name or a random boss. Online,
+the host sets up the computer families and each joined player picks their
+own. The choices are kept in saved games.
+
 ## Online multiplayer (up to 4 players)
 
 1. One player clicks **Host a game** (default port 7777). The lobby shows
