@@ -67,7 +67,8 @@ host leaves, the match ends. Online matches can't be paused.
 | A, then left-click | Attack-move (fight anything on the way) |
 | S | Stop |
 | F | Select your whole crew |
-| 1 / 2 / 3 / 4 | Recruit Thug / Enforcer / Hitman / Lookout |
+| 1 / 2 / 3 / 4 | Hire the candidate in that slot of the hiring board |
+| 5 | Hire the hitman |
 | Click your HQ, then right-click | Set the rally point |
 | Arrows, screen edge, middle-drag | Pan |
 | Mouse wheel | Zoom |
@@ -82,9 +83,11 @@ in a random district, at least three districts from the next, and stays off
 your map until one of your crew walks near it. The streets are full of
 ordinary people, and rival gangsters look just like them until one of your
 crew is close enough to make them out: Enforcers spot them at 130, Thugs at
-150, Hitmen at 260 and the cheap, fast Lookout at 420 (the faint ring around a
-selected gangster). Allies share what they see, and a gangster who fires a gun
-gives himself away to anyone within 450 for a few seconds. Rival turf shows as
+150, Gunmen at 260, the Hitman at 340 and the cheap, fast Lookout at 420
+(the faint ring around a selected gangster), further with good Eyes, less
+far against a rival with good Stealth. Allies share what they see, and a
+gangster who fires a gun gives himself away to anyone within 450 for a few
+seconds. Rival turf shows as
 your crew last saw it, dimmed when it may be out of date. Computer families
 play by the same rules and send lookouts out to find you.
 
@@ -155,7 +158,27 @@ Everything pays every hour on top of your HQ's base income ($500).
 | --- | --- | --- | --- | --- | --- |
 | Thug | $150 | 80 | 8 | short | Cheap and fast, good for grabbing blocks |
 | Enforcer | $300 | 230 | 14 | short | Slow, soaks damage |
-| Hitman | $450 | 70 | 32 | long | Fragile, hits hard from range |
+| Gunman | $450 | 70 | 32 | long | Fragile, hits hard from range |
+| Lookout | $100 | 45 | 4 | short | Weak, but spots rivals from far off |
+| Hitman | $1500 | 110 | 110 | very long (380) | The special: see below |
+
+(Cost is the base price; better skills cost more on top.)
+
+**The hitman.** Next to the hiring board, every headquarters has one hitman
+offering his services (key **5**). He is a seasoned contract killer: every
+skill at least 3 and Shooting at least 4, whatever your reputation, so he
+costs $2000 or more to hire and draws one and a half times the usual wage,
+about $2500 a day. A family keeps one hitman at a time, and he can't be
+promoted. He shoots from 380, more than twice as far as a gunman, and one
+hit kills most gangsters, but long shots don't always land: a Shooting 5
+hitman lands 85% of his shots up close and 45% at full range (Shooting 4:
+77% and 37%). A missed shot's tracer ends next to the target. Select him and
+right-click a **police chief** or a **rival boss** to put out a contract: he
+walks into range and keeps shooting until the job is done, and hits on a
+chief or a boss do half as much damage again (a chief goes down in one hit,
+a boss in about three). Killing a chief makes him wanted at once, and he is
+fragile up close, so get him out after the job. The computer families don't
+hire hitmen yet.
 
 Headquarters have 2500 HP and a small gun that shoots units close by. Idle
 crew only fight other gangsters; to hit a headquarters, order an attack on it
@@ -253,6 +276,10 @@ godot --headless --fixed-fps 60 --path . -- --autoplay
 
 Add `--wanted-test` to make every gangster hunted two minutes in, which
 exercises the police and arrests (`AUTOPLAY: police arrested ...`).
+
+Add `--hitman-test` to have the first family's hitman go after the nearest
+police chief and the second family's hitman after the first family's boss, 20
+seconds in (`AUTOPLAY: ... hitman hit ...` / `missed ...`).
 
 Add `--save-test` to quick save 90 seconds in (or 90 seconds after loading)
 and quit; `--load=quick` (or `1`, `2`, `3`) starts from a save, so the two

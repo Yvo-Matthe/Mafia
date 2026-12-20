@@ -12,6 +12,7 @@ var _districts: Label
 var _army: Label
 var _rivals := {}  # family -> Label
 var _buttons: Array = []  # one per hiring board slot
+var _hitman_button: Button
 var _reputation: Label
 var _queue: Label
 var _selection: Label
@@ -114,6 +115,15 @@ func _ready() -> void:
 		b.pressed.connect(main.recruit.bind(i))
 		row.add_child(b)
 		_buttons.append(b)
+	_hitman_button = Button.new()
+	_hitman_button.custom_minimum_size = Vector2(170, 90)
+	_hitman_button.focus_mode = Control.FOCUS_NONE
+	_hitman_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_hitman_button.add_theme_font_size_override("font_size", 13)
+	_hitman_button.add_theme_color_override("font_color", Color(1.0, 0.78, 0.72))
+	_hitman_button.pressed.connect(main.recruit.bind(GameData.HITMAN_SLOT))
+	row.add_child(VSeparator.new())
+	row.add_child(_hitman_button)
 	_queue = _label(col, 14)
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
 	_skills = _label(col, 13, Color(0.85, 0.9, 0.85))
@@ -130,7 +140,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P: pause · F5/F9: quick save/load · F10: saves"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · 5: hitman · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P: pause · F5/F9: quick save/load · F10: saves"
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -631,6 +641,29 @@ func show_end(team: int, reason: String) -> void:
 	_end_panel.visible = true
 
 
+## The hitman sits apart from the board: one at a time, at a steep price.
+func _update_hitman_button(hq) -> void:
+	var b := _hitman_button
+	var c: Array = hq.hitman
+	if c.is_empty():
+		b.text = "Hitman\nNobody offering"
+		b.disabled = true
+		return
+	var sk: Array = c[2]
+	var st: Dictionary = GameData.UNIT_TYPES["hitman"]
+	b.text = "HITMAN  $%d  [5]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+		c[3], GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of("hitman", sk)]
+	b.tooltip_text = ("%s, contract killer\nShoots from %d away (others: 35 to 170) for %d damage, but not every shot lands:\n%d%% up close, %d%% at full range. Hits police chiefs and bosses half as hard again.\n" +
+		"Right-click a chief or a rival boss to send him after them. One hitman per family.\nHP %d · Speed %d") % [
+		GameData.gangster_name(c[1]), st["range"], st["damage"],
+		roundi(GameData.hit_chance(sk[1], 0.0, st["range"]) * 100.0), roundi(GameData.hit_chance(sk[1], st["range"], st["range"]) * 100.0),
+		st["hp"], st["speed"]]
+	var err: String = hq.enqueue_error(GameData.HITMAN_SLOT)
+	b.disabled = err != ""
+	if err != "":
+		b.tooltip_text += "\n" + err
+
+
 func _process(delta: float) -> void:
 	var p: int = main.local_family
 	var units: Array = main.get_units(p)
@@ -687,6 +720,7 @@ func _process(delta: float) -> void:
 		b.disabled = err != ""
 		if err != "":
 			b.tooltip_text += "\n" + err
+	_update_hitman_button(hq)
 	if hq.queue.is_empty():
 		_queue.text = "Queue: empty"
 	else:
@@ -712,6 +746,10 @@ func _process(delta: float) -> void:
 		_skills.text = "  ·  ".join(parts)
 		if u.type_id == "boss":
 			_skills.text += "\nIf he dies, the family is finished."
+		elif u.type_id == "hitman":
+			var reach: float = u.attack_range()
+			_skills.text += "\nContract killer: right-click a police chief or a rival boss. Lands %d%% of shots up close, %d%% at full range." % [
+				roundi(GameData.hit_chance(u.skill(GameData.SHOOTING), 0.0, reach) * 100.0), roundi(GameData.hit_chance(u.skill(GameData.SHOOTING), reach, reach) * 100.0)]
 		elif u.specialty != "":
 			_skills.text += "\n" + GameData.SPECIALTIES[u.specialty]["blurb"]
 		elif u.is_veteran():

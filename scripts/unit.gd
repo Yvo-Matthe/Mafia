@@ -107,7 +107,7 @@ func display_name() -> String:
 
 
 func is_veteran() -> bool:
-	return type_id != "boss" and family != GameData.POLICE and specialty == "" \
+	return type_id != "boss" and type_id != "hitman" and family != GameData.POLICE and specialty == "" \
 		and GameData.skill_total(skills) >= GameData.VETERAN_TOTAL
 
 
@@ -121,6 +121,11 @@ func wage() -> int:
 ## How far it picks rival gangsters out of the crowd, before night falls.
 func spot_range() -> float:
 	return stats.get("spot", 150.0) * GameData.spot_mult(skill(GameData.EYES))
+
+
+## How long a shot's tracer stays up: a hitman's long shot lingers.
+func shot_length() -> float:
+	return GameData.SNIPER_SHOT_TIME if stats.get("sniper", false) else SHOT_TIME
 
 
 func attack_range() -> float:
@@ -328,7 +333,7 @@ func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new
 		exposed = GameData.EXPOSE_TIME
 		shots = new_shots
 		_shot_to = target
-		_shot_time = SHOT_TIME
+		_shot_time = shot_length()
 
 
 ## Client side: the host no longer reports this unit, so it died.
@@ -388,14 +393,24 @@ func _physics_process(delta: float) -> void:
 		elif _cooldown <= 0.0:
 			_cooldown = stats["cooldown"]
 			_shot_to = attack_target.position
-			_shot_time = SHOT_TIME
+			_shot_time = shot_length()
 			shots += 1
 			exposed = GameData.EXPOSE_TIME
 			var victim := attack_target
-			victim.take_damage(stats["damage"] * GameData.damage_mult(skill(GameData.SHOOTING)), self)
-			gain_xp(GameData.SHOOTING, GameData.XP_HIT)
-			if victim is Unit and victim.hp <= 0.0:
-				_on_kill(victim)
+			if stats.get("sniper", false) and randf() >= GameData.hit_chance(skill(GameData.SHOOTING), to_target.length(), attack_range()):
+				# A long shot that goes wide: the tracer ends next to the target.
+				_shot_to = victim.position + Vector2.from_angle(randf() * TAU) * randf_range(victim.radius + 10.0, victim.radius + 40.0)
+				main.on_sniper_shot(self, victim, false)
+			else:
+				var dmg: float = stats["damage"] * GameData.damage_mult(skill(GameData.SHOOTING))
+				if stats.get("sniper", false) and (victim is Chief or victim.get("type_id") == "boss"):
+					dmg *= GameData.CONTRACT_DAMAGE
+				victim.take_damage(dmg, self)
+				if stats.get("sniper", false):
+					main.on_sniper_shot(self, victim, true)
+				gain_xp(GameData.SHOOTING, GameData.XP_HIT)
+				if victim is Unit and victim.hp <= 0.0:
+					_on_kill(victim)
 	elif has_move_order:
 		var to_goal := move_target - position
 		if to_goal.length() <= maxf(4.0, speed * delta):
@@ -510,4 +525,4 @@ func _draw() -> void:
 		draw_string(font_s, Vector2(-80, radius + 16.0), display_name(), HORIZONTAL_ALIGNMENT_CENTER, 160.0, 11, Color(0.9, 0.95, 0.9))
 
 	if _shot_time > 0.0:
-		draw_line(Vector2.ZERO, _shot_to - position, Color(1.0, 0.9, 0.5, _shot_time / SHOT_TIME), 2.0)
+		draw_line(Vector2.ZERO, _shot_to - position, Color(1.0, 0.9, 0.5, _shot_time / shot_length()), 2.5 if stats.get("sniper", false) else 2.0)

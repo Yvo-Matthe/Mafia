@@ -32,9 +32,11 @@ const FAMILY_COLORS := [
 	Color(0.30, 0.80, 0.42), Color(0.95, 0.74, 0.20),
 ]
 
-## Types you can hire. Every type that travels over the network, in order.
-const UNIT_ORDER := ["thug", "enforcer", "hitman", "lookout"]
-const UNIT_KINDS := ["thug", "enforcer", "hitman", "lookout", "boss"]
+## Types that turn up on the hiring board. The hitman is hired separately
+## (see HITMAN_SLOT). UNIT_KINDS is every type that travels over the network,
+## in order; it must stay under 8 entries.
+const UNIT_ORDER := ["thug", "enforcer", "gunman", "lookout"]
+const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
@@ -46,10 +48,18 @@ const UNIT_TYPES := {
 		"hp": 230.0, "damage": 14.0, "range": 45.0, "cooldown": 1.0,
 		"speed": 82.0, "radius": 13.0, "spot": 130.0,
 	},
-	"hitman": {
-		"name": "Hitman", "letter": "H", "cost": 450, "build_time": 6.0,
+	"gunman": {
+		"name": "Gunman", "letter": "G", "cost": 450, "build_time": 6.0,
 		"hp": 70.0, "damage": 32.0, "range": 170.0, "cooldown": 1.6,
 		"speed": 95.0, "radius": 9.0, "spot": 260.0,
+	},
+	# The special: an experienced contract killer who shoots from twice as far
+	# as anyone else and hits very hard, but not every shot lands (see
+	# hit_chance). Costs a fortune to hire and to keep.
+	"hitman": {
+		"name": "Hitman", "letter": "H", "cost": 1500, "build_time": 8.0,
+		"hp": 110.0, "damage": 110.0, "range": 380.0, "cooldown": 3.5,
+		"speed": 100.0, "radius": 10.0, "spot": 340.0, "sniper": true,
 	},
 	# A sharp-eyed runner: weak in a fight, but picks rival gangsters out of
 	# the crowd from far off and finds hidden headquarters.
@@ -320,14 +330,15 @@ const SPECIAL_LEVEL := 7  # a specialist's signature skill
 
 ## Hiring price: the type's base cost plus this much per skill at each level,
 ## so one 5 costs far more than two 3s. A 1/1/1/1 thug costs $150; a
-## 5/5/5/5 hitman about $1,600.
+## 5/5/5/5 gunman about $1,600.
 const SKILL_PRICE := [0, 0, 30, 80, 160, 280]
 ## Which skills each type tends to be good at (rolled with an extra die).
 const TYPE_TALENTS := {
 	"thug": [TALK],
 	"boss": [],
 	"enforcer": [EYES, SHOOTING],
-	"hitman": [SHOOTING, STEALTH],
+	"gunman": [SHOOTING, STEALTH],
+	"hitman": [SHOOTING, STEALTH, EYES],
 	"lookout": [EYES],
 }
 
@@ -380,7 +391,42 @@ static func wage_of(type_id: String, skills: Array, specialty := "") -> int:
 	var w := hire_price(type_id, skills) * WAGE_SHARE
 	if specialty != "":
 		w *= SPECIALIST_WAGE
+	if type_id == "hitman":
+		w *= HITMAN_WAGE
 	return int(round(w / 5.0)) * 5
+
+
+# --- The hitman ------------------------------------------------------------------
+# One hitman waits at every headquarters, apart from the hiring board (its
+# slot is HITMAN_SLOT, key 5). He comes with every skill at least
+# HITMAN_MIN_SKILL and Shooting at least HITMAN_MIN_SHOOTING, whatever the
+# family's reputation. A family keeps one hitman at a time. Send him after a
+# police chief or a rival boss and he takes his shot from long range: a hit
+# on a chief or a boss does CONTRACT_DAMAGE times the damage.
+const HITMAN_SLOT := 4  # recruit slot number; the board uses 0..BOARD_SIZE-1
+const MAX_HITMEN := 1
+const HITMAN_MIN_SKILL := 3
+const HITMAN_MIN_SHOOTING := 4
+const HITMAN_WAGE := 1.5  # on top of the normal share of his price
+const HITMAN_REFRESH := 180.0  # seconds before a new hitman offers his services
+const CONTRACT_DAMAGE := 1.5
+const SNIPER_SHOT_TIME := 0.3  # how long the long shot's tracer stays up
+
+
+## A long-range shot's chance to land: better shooters hit more often, and
+## every shot is harder the further away the target is. Shooting 5 lands 85%
+## of shots up close and 45% at full range; Shooting 4 lands 77% and 37%.
+static func hit_chance(shooting: int, distance: float, reach: float) -> float:
+	return clampf(0.45 + 0.08 * shooting - 0.4 * distance / maxf(reach, 1.0), 0.15, 0.95)
+
+
+## A hitman's skills: experienced in everything, a crack shot.
+static func roll_hitman_skills(rng: RandomNumberGenerator) -> Array:
+	var out := []
+	for k in SKILLS.size():
+		var lo := HITMAN_MIN_SHOOTING if k == SHOOTING else HITMAN_MIN_SKILL
+		out.append(rng.randi_range(lo, SKILL_MAX))
+	return out
 
 
 const FIRST_NAMES := [
