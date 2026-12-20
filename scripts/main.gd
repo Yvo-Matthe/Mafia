@@ -318,11 +318,11 @@ func _spawn_families(from_save := false) -> void:
 			continue  # the host's snapshots (or the save) bring the crews
 		var rng := RandomNumberGenerator.new()
 		rng.randomize()
-		var boss = spawn_unit(f, "boss", hq.rally_point + Vector2(0, -34))
+		var boss = spawn_unit(f, "boss", Nav.nearest_walkable(hq.rally_point + Vector2(0, -34)))
 		boss.apply_skill_state({"name_id": GameData.random_name_id(rng)})
 		boss.command_stop()
 		for i in 3:
-			var u = spawn_unit(f, "thug", hq.rally_point + Vector2(i * 26 - 26, 0))
+			var u = spawn_unit(f, "thug", Nav.nearest_walkable(hq.rally_point + Vector2(i * 26 - 26, 0)))
 			u.apply_skill_state({"name_id": GameData.random_name_id(rng), "skills": GameData.roll_skills("thug", 3, rng)})
 			u.command_stop()
 
@@ -610,7 +610,7 @@ func find_enemy_unit_near(pos: Vector2, family: int, radius: float):
 	var best = null
 	var best_d := radius
 	for u in get_tree().get_nodes_in_group("units"):
-		if u.hp <= 0.0 or u.inside != null or not is_enemy(family, u.family) or not can_see(family, u):
+		if u.hp <= 0.0 or u.is_inside() or not is_enemy(family, u.family) or not can_see(family, u):
 			continue
 		var dist: float = pos.distance_to(u.position) - u.radius
 		if dist < best_d:
@@ -636,10 +636,10 @@ func find_enemy_near(pos: Vector2, family: int, radius: float):
 ## Push-apart vector so crowds don't stack on one pixel.
 func separation(unit) -> Vector2:
 	var push := Vector2.ZERO
-	if unit.inside != null:
+	if unit.is_inside():
 		return push
 	for other in get_tree().get_nodes_in_group("units") + get_tree().get_nodes_in_group("cops"):
-		if other == unit or other.inside != null:
+		if other == unit or other.is_inside():
 			continue
 		var offset: Vector2 = unit.position - other.position
 		var min_dist: float = unit.radius + other.radius + 2.0
@@ -823,6 +823,54 @@ func _formation(center: Vector2, n: int) -> Array:
 func on_unit_entered(u) -> void:
 	selected.erase(u)
 	u.selected = false
+
+
+func on_boss_hid(u) -> void:
+	on_unit_entered(u)
+	if u.family == local_family:
+		hud.notify("The boss is inside the headquarters, out of harm's way. [J] brings him out.")
+
+
+## Whether family f's boss is hiding in the HQ. Clients only see that he is
+## out of sight right where the HQ stands.
+func boss_in_hq(f: int) -> bool:
+	var boss = boss_of(f)
+	if boss == null or hqs[f] == null:
+		return false
+	if is_authority:
+		return boss.in_hq
+	return not boss.visible and boss._net_pos.distance_to(hqs[f].position) < 2.0
+
+
+## The boss hides in the HQ, or steps out again if he is already in there.
+func request_boss_hq() -> void:
+	if is_authority:
+		_do_boss_hq(local_family)
+	else:
+		_net_boss_hq.rpc_id(1)
+
+
+func _do_boss_hq(f: int) -> void:
+	var boss = boss_of(f)
+	if boss == null:
+		return
+	if boss.in_hq:
+		boss.leave_building()
+		boss.command_stop()
+		if f == local_family:
+			set_selection([boss])
+	elif hqs[f] == null or hqs[f].hp <= 0.0:
+		if f == local_family:
+			hud.notify("The headquarters is gone: the boss has nowhere to hide")
+	else:
+		boss.command_enter_hq()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_boss_hq() -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_boss_hq(f)
 
 
 func on_unit_died(u) -> void:
@@ -1493,7 +1541,7 @@ func _pack_units() -> PackedByteArray:
 	var buf := StreamPeerBuffer.new()
 	for u in get_units() + police.cops():
 		buf.put_u16(u.net_id & 0xFFFF)
-		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_KINDS.find(u.type_id) | (8 if u.inside != null else 0)))
+		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_KINDS.find(u.type_id) | (8 if u.is_inside() else 0)))
 		buf.put_u16(clampi(int(u.position.x), 0, 65535))
 		buf.put_u16(clampi(int(u.position.y), 0, 65535))
 		buf.put_u8(clampi(int(ceil(u.hp / u.stats["hp"] * 255.0)), 1, 255))
@@ -1815,7 +1863,7 @@ func request_stop(units: Array) -> void:
 
 
 func request_rally(p: Vector2) -> void:
-	hqs[local_family].rally_point = p
+	hqs[local_family].rally_point = Nav.nearest_walkable(p)
 	if not is_authority:
 		_net_rally.rpc_id(1, p)
 
@@ -1960,7 +2008,7 @@ func _net_stop(ids: PackedInt32Array) -> void:
 func _net_rally(p: Vector2) -> void:
 	var f := _sender_family()
 	if f >= 0:
-		hqs[f].rally_point = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
+		hqs[f].rally_point = Nav.nearest_walkable(p)
 
 
 ## Test stand-in for a joined player under --autoplay: exercises every order
@@ -2061,6 +2109,7 @@ func make_save() -> Dictionary:
 			"gangster": u.skill_state() if not u is Cop else {},
 			"inside": u.inside.index if u.inside != null else -1,
 			"enter": u.enter_target.index if u.enter_target != null else -1,
+			"in_hq": u.in_hq, "hq_bound": u.hq_bound,
 		})
 	var biz := []
 	for b in businesses:
@@ -2193,6 +2242,11 @@ func _apply_save(s: Dictionary) -> void:
 			u._go_inside(businesses[inside_i])
 		elif enter_i >= 0 and enter_i < businesses.size():
 			u.command_enter(businesses[enter_i])
+		elif bool(e.get("in_hq", false)) and hqs[f] != null and hqs[f].hp > 0.0:
+			u.command_stop()
+			u._go_into_hq(hqs[f])
+		elif bool(e.get("hq_bound", false)):
+			u.command_enter_hq()
 
 
 ## JSON turns every number into a float: put a hiring candidate
@@ -2341,6 +2395,8 @@ func _handle_key(event: InputEventKey) -> void:
 			if boss != null:
 				set_selection([boss])
 				center_camera(boss.position)
+		KEY_J:
+			request_boss_hq()
 		KEY_A:
 			if not selected.is_empty():
 				attack_move_armed = true
@@ -2419,13 +2475,13 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 	if drag_active:
 		var box := Rect2(drag_start, wp - drag_start).abs()
 		for u in get_units(local_family):
-			if u.inside == null and box.has_point(u.position):
+			if not u.is_inside() and box.has_point(u.position):
 				picked.append(u)
 	else:
 		var best = null
 		var best_d := INF
 		for u in get_units(local_family):
-			if u.inside != null:
+			if u.is_inside():
 				continue
 			var dist: float = wp.distance_to(u.position)
 			if dist < u.radius + 6.0 and dist < best_d:
@@ -2486,6 +2542,16 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		request_attack(selected, target)
 		markers.append({"pos": target.position, "age": 0.0, "attack": true})
 		return
+	var own_hq = hqs[local_family]
+	if own_hq != null and own_hq.hp > 0.0 and wp.distance_to(own_hq.position) < own_hq.radius:
+		var boss = boss_of(local_family)
+		if boss != null and selected.has(boss):
+			request_boss_hq()
+			var others := selected.filter(func(u): return u != boss)
+			if not others.is_empty():
+				request_move(others, wp, false)
+			markers.append({"pos": own_hq.position, "age": 0.0, "attack": false})
+			return
 	var b = business_at(wp, 0.0)
 	if b != null:
 		# Send the crew in through the front door to take it over.

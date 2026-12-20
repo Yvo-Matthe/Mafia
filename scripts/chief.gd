@@ -17,7 +17,7 @@ var precinct := 0
 var family := GameData.POLICE
 var hp := GameData.CHIEF_HP
 var radius := RADIUS
-## Station door, the street corner where he turns, and his front door.
+## Station door, the street corners where he turns, and his front door.
 var route: Array[Vector2] = []
 var _flash := 0.0
 
@@ -29,7 +29,9 @@ func setup(m: Node, p: Node, i: int, home: Vector2) -> void:
 	name = "Chief_%d" % i
 	z_index = 3
 	var door: Vector2 = police.precincts[i]["station"] + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0)
-	route = [door, Vector2(home.x, door.y), home]
+	route = [door]
+	for w in Nav.find_path(door, home):  # along the streets, round the corners
+		route.append(w)
 	position = door
 	add_to_group("chiefs")
 
@@ -39,15 +41,20 @@ func is_alive() -> bool:
 
 
 func _route_length() -> float:
-	return route[0].distance_to(route[1]) + route[1].distance_to(route[2])
+	var total := 0.0
+	for k in range(1, route.size()):
+		total += route[k - 1].distance_to(route[k])
+	return total
 
 
 ## Point `d` pixels along the way from the station to his home.
 func _along(d: float) -> Vector2:
-	var first := route[0].distance_to(route[1])
-	if d <= first:
-		return route[0].move_toward(route[1], d)
-	return route[1].move_toward(route[2], d - first)
+	for k in range(1, route.size()):
+		var leg := route[k - 1].distance_to(route[k])
+		if d <= leg:
+			return route[k - 1].move_toward(route[k], d)
+		d -= leg
+	return route[route.size() - 1]
 
 
 ## Where the chief is at this hour, and what he's doing.
@@ -63,7 +70,7 @@ func where(hours: float) -> Array:
 	if hours >= on.y and hours < on.y + walk_hours:
 		var d := (hours - on.y) * per_hour * GameData.CHIEF_SPEED
 		return [_along(d), "walking home"]
-	return [route[2], "at home"]
+	return [route[route.size() - 1], "at home"]
 
 
 func activity() -> String:
