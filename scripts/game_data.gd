@@ -525,57 +525,14 @@ static func bribe_mult(best_talk: int) -> float:
 	return clampf(1.1 - 0.1 * best_talk, 0.5, 1.0)
 
 
-# --- How to win ---------------------------------------------------------------
-# Each way to win is switched on or off in the lobby, and the ones with a
-# target get it picked there too. Several can be on at once: the first one
-# met ends the war. Even with Last family standing off, a side with no rival
-# family left wins, since there is nobody left to beat.
-const WIN_LAST := 0
-const WIN_CONTROL := 1
-const WIN_FORTUNE := 2
-const WIN_GODFATHER := 3
-const WIN_CONDITIONS := [
-	{"name": "Last family standing", "targets": [],
-		"hint": "Kill every rival boss. A family whose boss dies is out."},
-	{"name": "City control", "targets": [50, 60, 75, 100], "default": 100,
-		"hint": "Your side controls this share of the city's districts."},
-	{"name": "Fortune", "targets": [50000, 100000, 250000], "default": 100000,
-		"hint": "Your side holds this much cash (allies add up)."},
-	{"name": "Godfather by date", "targets": [1, 2, 4], "default": 2,
-		"hint": "Highest score when this many weeks have passed. Score = cash + $1,000 per reputation point, allies added up. The weekly newspaper prints the race."},
-]
-## Godfather score: cash plus this much per reputation point (a point per
-## business held, five per district).
-const SCORE_PER_REPUTATION := 1000
-
-
-## The lobby's starting rules: Last family standing and taking the whole city,
-## as before win conditions could be picked.
-static func default_win_rules() -> Dictionary:
-	var on := [true, true, false, false]
-	var target := []
-	for c in WIN_CONDITIONS:
-		target.append(c.get("default", 0))
-	return {"on": on, "target": target}
-
-
-## How a target reads in the lobby and on screen.
-static func win_target_text(i: int, value: int) -> String:
-	match i:
-		WIN_CONTROL:
-			return "%d%% of districts" % value
-		WIN_FORTUNE:
-			return "$%s" % money_text(value)
-		WIN_GODFATHER:
-			return "after %d week%s" % [value, "" if value == 1 else "s"]
-	return ""
-
-
-## 100000 -> "100,000".
-static func money_text(value: int) -> String:
-	var s := str(absi(value))
-	var out := ""
-	while s.length() > 3:
-		out = "," + s.right(3) + out
-		s = s.left(s.length() - 3)
-	return ("-" if value < 0 else "") + s + out
+## Co-op. Allies can call each other to a spot on the map (V) and hand each
+## other money (M). Computer allies answer calls with spare crew, help defend
+## an ally's HQ, and bail out an ally who runs dry.
+const PING_TIME := 4.0  # seconds a call stays on the map
+const PING_COOLDOWN := 2.0
+const GIFT_AMOUNT := 500
+const AI_GIFT_RICH := 2500  # a computer ally with this much helps out...
+const AI_GIFT_POOR := 300  # ...an ally down to this much
+const AI_GIFT_EVERY := 60.0  # at most once a minute
+const AI_PING_ANSWER := 0.5  # share of its crew a computer ally sends
+const ALLY_HELP_RADIUS := 1400.0  # computer allies defend HQs this close

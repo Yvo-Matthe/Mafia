@@ -54,6 +54,9 @@ func _draw() -> void:
 		draw_rect(Rect2(_to_map(u.position) - Vector2(1.5, 1.5), Vector2(3, 3)), GameData.FAMILY_COLORS[u.family].lightened(0.45))
 		if u.is_wanted():
 			draw_arc(_to_map(u.position), 4.0, 0.0, TAU, 10, Color(0.95, 0.25, 0.2), 1.0)
+	for pg in main.pings:
+		var col: Color = GameData.FAMILY_COLORS[pg["family"]].lightened(0.5)
+		draw_arc(_to_map(pg["pos"]), 4.0 + fmod(pg["age"], 1.0) * 10.0, 0.0, TAU, 16, col, 2.0)
 	var cam: Camera2D = main.camera
 	var view := get_viewport_rect().size / cam.zoom
 	draw_rect(Rect2(_to_map(cam.position - view / 2.0), _to_map(view)), Color.WHITE, false, 1.0)
