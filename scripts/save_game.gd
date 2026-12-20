@@ -1,8 +1,8 @@
 class_name SaveGame
 extends RefCounted
 ## Saved matches on disk: a quick save (F5 / F9) and three numbered slots,
-## kept as JSON files in the game's user folder
-## (on Windows: %APPDATA%\Godot\app_userdata\Mafia City of Families\saves).
+## kept as JSON files in the saves folder inside the game folder (see
+## GamePaths; next to Mafia.exe on Windows).
 ##
 ## A save holds everything the host simulates: money, every business and
 ## district, headquarters and their recruit queues, every gangster and cop
@@ -12,7 +12,6 @@ extends RefCounted
 ## computer running the families other players had.
 
 const VERSION := 1
-const DIR := "user://saves"
 const SLOTS := ["quick", "1", "2", "3"]
 
 
@@ -21,7 +20,7 @@ static func slot_label(slot: String) -> String:
 
 
 static func path(slot: String) -> String:
-	return "%s/%s.json" % [DIR, slot]
+	return GamePaths.saves_dir().path_join(slot + ".json")
 
 
 static func exists(slot: String) -> bool:
@@ -30,7 +29,7 @@ static func exists(slot: String) -> bool:
 
 ## Returns "" on success, otherwise what went wrong.
 static func write(slot: String, data: Dictionary) -> String:
-	DirAccess.make_dir_recursive_absolute(DIR)
+	DirAccess.make_dir_recursive_absolute(GamePaths.saves_dir())
 	data["version"] = VERSION
 	data["saved_at"] = Time.get_datetime_string_from_system(false, true)
 	# Write next to the old save first so a crash can't leave a half file.

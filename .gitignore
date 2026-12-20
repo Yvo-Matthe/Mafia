@@ -4,6 +4,10 @@
 export/
 *.translation
 
+# Saves and settings the game writes into its own folder
+saves/
+settings.cfg
+
 # OS
 .DS_Store
 Thumbs.db
