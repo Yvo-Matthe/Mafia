@@ -111,6 +111,8 @@ func _build() -> void:
 	_label(_load_box, "Load a saved game", 30, Color(0.95, 0.85, 0.5))
 	_label(_load_box, "Pick up a match where you saved it. Saved online matches carry on here against the computer.",
 		14, Color(0.7, 0.7, 0.7)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label(_load_box, "Saves are kept in " + GamePaths.saves_dir_for_display(),
+		12, Color(0.55, 0.55, 0.55)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_load_rows = VBoxContainer.new()
 	_load_rows.add_theme_constant_override("separation", 8)
 	_load_box.add_child(_load_rows)
