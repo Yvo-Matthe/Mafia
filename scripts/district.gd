@@ -1,17 +1,15 @@
 class_name District
 extends Node2D
-## A named neighbourhood of 2 x 2 city blocks, each lined with businesses and
-## apartment houses. Whoever holds more than half of its businesses runs the
+## A named neighbourhood of 2 x 2 city blocks, each a ring of eight
+## businesses around an empty lot. Whoever holds more than half of its businesses runs the
 ## district and collects its bonus on top of the rackets themselves.
 
 signal controller_changed(district: District, previous: int)
 
 const LOT_COLS := 3
-const LOT_ROWS := 2
+const LOT_ROWS := 3
 const LOT_GAP := 8.0
 const SIDEWALK := 10.0
-const BUSINESS_CHANCE := 0.7
-const MIN_BUSINESSES := 3  # per block
 
 var index := 0
 var district_name := ""
@@ -25,7 +23,6 @@ var controller := GameData.NEUTRAL
 ## Who runs it as far as this screen's family knows (see Business.shown_owner).
 var shown_controller := GameData.NEUTRAL
 
-var _houses: Array = []  # {rect, color}
 
 
 func setup(i: int, block_rects: Array[Rect2], data: Dictionary) -> void:
@@ -40,49 +37,35 @@ func setup(i: int, block_rects: Array[Rect2], data: Dictionary) -> void:
 	name = "District_%d" % i
 
 
-## Lays out the lots of every block. Returns the new businesses (not yet in
-## the tree); `next_index` is the first business number to use.
-func generate(rng: RandomNumberGenerator, next_index: int, mix: Array) -> Array:
+## Lays out every block as 3 x 3 lots: eight businesses facing the streets
+## around an empty lot in the middle. Returns {businesses, lots}, not yet in
+## the tree; `next_index` and `next_lot` are the first numbers to use.
+func generate(rng: RandomNumberGenerator, next_index: int, next_lot: int, mix: Array) -> Dictionary:
 	var out := []
+	var lots := []
 	for block in blocks:
 		var inner := block.grow(-SIDEWALK)
 		var lot := Vector2(inner.size.x / LOT_COLS, inner.size.y / LOT_ROWS)
-		var lots := []
+		var ring := []
 		for gy in LOT_ROWS:
 			for gx in LOT_COLS:
-				lots.append(Rect2(inner.position + Vector2(gx, gy) * lot, lot).grow(-LOT_GAP / 2.0))
-		var is_shop := []
-		var shop_count := 0
-		for l in lots:
-			var shop := rng.randf() < BUSINESS_CHANCE
-			is_shop.append(shop)
-			shop_count += int(shop)
-		while shop_count < MIN_BUSINESSES:
-			var k := rng.randi() % lots.size()
-			if not is_shop[k]:
-				is_shop[k] = true
-				shop_count += 1
-		for k in lots.size():
-			var r: Rect2 = lots[k]
-			if is_shop[k]:
+				var r := Rect2(inner.position + Vector2(gx, gy) * lot, lot).grow(-LOT_GAP / 2.0)
+				if gx == 1 and gy == 1:
+					continue
+				var face := Vector2.UP if gy == 0 else (Vector2.DOWN if gy == 2 else (Vector2.LEFT if gx == 0 else Vector2.RIGHT))
 				var b := Business.new()
 				var t: String = mix[rng.randi() % mix.size()]
 				var who: String = GameData.BUSINESS_OWNERS[rng.randi() % GameData.BUSINESS_OWNERS.size()]
-				b.setup(next_index + out.size(), index, t, who, r, wealth, k >= LOT_COLS)
+				b.setup(next_index + out.size(), index, t, who, r, wealth, face)
+				b.block = next_lot + lots.size()
 				out.append(b)
-			else:
-				# Apartment houses: one or two buildings on the lot.
-				var parts: Array[Rect2] = [r]
-				if rng.randf() < 0.5:
-					var w := r.size.x * rng.randf_range(0.4, 0.6)
-					parts = [Rect2(r.position, Vector2(w - 3.0, r.size.y)),
-						Rect2(r.position + Vector2(w + 3.0, 0), Vector2(r.size.x - w - 3.0, r.size.y))]
-				for p in parts:
-					var shade := rng.randf_range(0.17, 0.27)
-					var warm := rng.randf_range(0.0, 0.05)
-					_houses.append({"rect": p, "color": Color(shade + warm, shade, shade - warm * 0.5)})
+				ring.append(b)
+		var middle := BackLot.new()
+		middle.setup(next_lot + lots.size(), index, Rect2(inner.position + lot, lot).grow(-LOT_GAP / 2.0), wealth)
+		middle.ring = ring
+		lots.append(middle)
 	businesses = out
-	return out
+	return {"businesses": out, "lots": lots}
 
 
 func center() -> Vector2:
@@ -162,14 +145,8 @@ func _draw() -> void:
 	for b in blocks:
 		draw_rect(b, tint)  # sidewalk
 		draw_rect(b.grow(-SIDEWALK + 2.0), tint.darkened(0.2))
-	for h in _houses:
-		var r: Rect2 = h["rect"]
-		draw_rect(r, h["color"])
-		draw_rect(r.grow(-5.0), h["color"].lightened(0.05))
-		# rooftop details
-		draw_rect(Rect2(r.position + Vector2(8, 8), Vector2(10, 8)), h["color"].darkened(0.3))
-	if who != GameData.NEUTRAL:
-		draw_rect(rect.grow(GameData.STREET / 2.0 - 6.0), GameData.FAMILY_COLORS[who], false, 3.0)
+	if controller != GameData.NEUTRAL:
+		draw_rect(rect.grow(GameData.STREET / 2.0 - 6.0), GameData.FAMILY_COLORS[controller], false, 3.0)
 
 	var font := ThemeDB.fallback_font
 	var title_pos := Vector2(rect.position.x, rect.position.y - GameData.STREET / 2.0 + 9.0)

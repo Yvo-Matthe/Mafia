@@ -151,11 +151,13 @@ func is_covered(u) -> bool:
 	return precincts[precinct_at(u.position)]["payroll"] == u.family
 
 
+## The price goes down with the best talker the family has inside the precinct.
 func bribe_cost(i: int, family: int) -> int:
 	var p: int = precincts[i]["payroll"]
+	var base: int = GameData.BRIBE_COST
 	if p >= 0 and p != family:
-		return GameData.BRIBE_COST * GameData.OUTBID_FACTOR
-	return GameData.BRIBE_COST
+		base *= GameData.OUTBID_FACTOR
+	return int(round(base * GameData.bribe_mult(main.best_talk_in_precinct(family, i)) / 10.0)) * 10
 
 
 ## "" if the family can pay this chief now, otherwise why not.

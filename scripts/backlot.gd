@@ -1,0 +1,181 @@
+class_name BackLot
+extends Node2D
+## The empty lot in the middle of a city block. It opens up to a family that
+## holds all eight buildings around it, which can then set up an illegal
+## operation there: a distillery, a numbers den or a gambling den. The
+## operation pays every hour while its family still holds the whole block
+## and the police haven't shut it down. Whoever takes the whole block takes
+## the operation with it.
+
+var index := 0
+var district := 0
+var rect := Rect2()
+## The eight buildings around the lot.
+var ring: Array = []
+## The family running the operation, or NEUTRAL while the lot is vacant.
+var owner_family := GameData.NEUTRAL
+## "" while vacant, else a key of GameData.ILLEGAL_TYPES.
+var kind := ""
+## Hours the operation stays shut after a police raid.
+var closed_hours := 0
+var wealth := 1.0
+var highlighted := false:
+	set(v):
+		if v != highlighted:
+			highlighted = v
+			queue_redraw()
+
+var _holder := GameData.NEUTRAL
+
+
+func setup(i: int, d: int, r: Rect2, w: float) -> void:
+	index = i
+	district = d
+	rect = r
+	wealth = w
+	name = "BackLot_%d" % i
+	z_index = 0
+
+
+func center() -> Vector2:
+	return rect.get_center()
+
+
+func type_name() -> String:
+	return GameData.ILLEGAL_TYPES[kind]["name"] if kind != "" else "Vacant lot"
+
+
+## The family holding all eight buildings, or NEUTRAL.
+func holder() -> int:
+	return _holder
+
+
+func held_count(f: int) -> int:
+	return ring.filter(func(b): return b.owner_family == f).size()
+
+
+## Called when one of the buildings around the lot changes hands. Returns
+## true when a family that completed the block took over a running operation.
+func recompute() -> bool:
+	var first: int = ring[0].owner_family
+	var all_same := ring.all(func(b): return b.owner_family == first)
+	var now := first if all_same else GameData.NEUTRAL
+	var seized := false
+	if now != _holder:
+		_holder = now
+		if kind != "" and now != GameData.NEUTRAL and now != owner_family:
+			owner_family = now
+			seized = true
+		queue_redraw()
+	return seized
+
+
+func income_per_hour() -> int:
+	if kind == "":
+		return 0
+	return roundi(GameData.ILLEGAL_TYPES[kind]["income"] * wealth)
+
+
+## What the operation pays family f this hour.
+func income_for(f: int) -> int:
+	if kind == "" or owner_family != f or _holder != f or closed_hours > 0:
+		return 0
+	return income_per_hour()
+
+
+func is_running() -> bool:
+	return kind != "" and _holder == owner_family and closed_hours <= 0
+
+
+## "" if family f with `money` could set up `k` here now.
+func build_error(f: int, k: String, money: float) -> String:
+	if not GameData.ILLEGAL_TYPES.has(k):
+		return "No such operation"
+	if _holder != f:
+		return "Hold all eight buildings around this lot first (we hold %d)" % held_count(f)
+	if kind != "":
+		return "There's already a %s here" % type_name()
+	var cost: int = GameData.ILLEGAL_TYPES[k]["cost"]
+	if money < cost:
+		return "A %s costs $%d" % [GameData.ILLEGAL_TYPES[k]["name"], cost]
+	return ""
+
+
+func build(f: int, k: String) -> void:
+	owner_family = f
+	kind = k
+	closed_hours = 0
+	queue_redraw()
+
+
+## The police shut the operation down for a few hours.
+func raid() -> void:
+	closed_hours = GameData.RAID_CLOSED_HOURS
+	queue_redraw()
+
+
+## Once an hour: a shut operation gets closer to opening again.
+func tick_hour() -> void:
+	if closed_hours > 0:
+		closed_hours -= 1
+		queue_redraw()
+
+
+func pack() -> int:
+	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9)
+
+
+func unpack(v: int) -> void:
+	var new_owner := (v & 7) - 1
+	var k := ((v >> 3) & 3) - 1
+	var new_kind: String = GameData.ILLEGAL_ORDER[k] if k >= 0 else ""
+	var new_closed := (v >> 5) & 15
+	var new_holder := ((v >> 9) & 7) - 1
+	if [new_owner, new_kind, new_closed, new_holder] != [owner_family, kind, closed_hours, _holder]:
+		owner_family = new_owner
+		kind = new_kind
+		closed_hours = new_closed
+		_holder = new_holder
+		queue_redraw()
+
+
+func _draw() -> void:
+	var font := ThemeDB.fallback_font
+	if kind == "":
+		# Packed dirt, weeds and a broken fence.
+		draw_rect(rect, Color(0.25, 0.22, 0.17))
+		for k in 7:
+			var p := rect.position + Vector2(fmod(k * 37.0 + index * 13.0, rect.size.x - 16.0) + 8.0, fmod(k * 53.0 + index * 29.0, rect.size.y - 16.0) + 8.0)
+			draw_circle(p, 4.0 + k % 3, Color(0.26, 0.33, 0.18))
+		for x in range(int(rect.position.x) + 4, int(rect.end.x) - 4, 9):
+			draw_line(Vector2(x, rect.position.y + 2), Vector2(x, rect.position.y + 8), Color(0.45, 0.38, 0.28), 2.0)
+		var label := "VACANT LOT"
+		var col := Color(0.75, 0.7, 0.6)
+		if _holder != GameData.NEUTRAL:
+			col = GameData.FAMILY_COLORS[_holder].lightened(0.35)
+			label = "OPEN TO THE"
+			draw_rect(rect.grow(-3.0), GameData.FAMILY_COLORS[_holder], false, 2.0)
+			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 14.0), "%sS" % GameData.FAMILY_SHORT[_holder].to_upper(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, col)
+		draw_string(font, Vector2(rect.position.x, rect.get_center().y), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, col)
+	else:
+		var info: Dictionary = GameData.ILLEGAL_TYPES[kind]
+		var fc: Color = GameData.FAMILY_COLORS[owner_family]
+		draw_rect(rect, Color(0.12, 0.1, 0.1))
+		draw_rect(rect.grow(-6.0), Color(0.17, 0.14, 0.13))
+		var lit: bool = is_running()
+		var neon: Color = info["color"] if lit else Color(0.3, 0.3, 0.3)
+		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon.darkened(0.5))
+		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon, false, 2.0)
+		draw_string(font, Vector2(rect.position.x, rect.position.y + 25.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, neon.lightened(0.4))
+		draw_string(font, Vector2(rect.position.x, rect.get_center().y + 12.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 26, neon.lightened(0.2))
+		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), "$%d/h" % income_per_hour(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, Color(0.95, 0.85, 0.4) if lit else Color(0.5, 0.5, 0.5))
+		draw_rect(rect, fc, false, 4.0)
+		if closed_hours > 0:
+			# Police tape across the door.
+			draw_line(rect.position + Vector2(4, rect.size.y * 0.35), rect.end - Vector2(4, rect.size.y * 0.35), Color(0.95, 0.85, 0.2), 6.0)
+			draw_line(Vector2(rect.position.x + 4, rect.end.y - rect.size.y * 0.35), Vector2(rect.end.x - 4, rect.position.y + rect.size.y * 0.35), Color(0.95, 0.85, 0.2), 6.0)
+			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 4.0), "RAIDED", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 14, Color(0.1, 0.1, 0.1))
+		elif _holder != owner_family:
+			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 30.0), "BLOCK LOST", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, Color(0.95, 0.4, 0.35))
+	if highlighted:
+		draw_rect(rect.grow(6.0), Color(0.45, 1.0, 0.45), false, 2.0)
