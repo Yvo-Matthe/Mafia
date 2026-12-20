@@ -179,7 +179,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · J: boss hides in HQ · K: all out of HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\nA + click: attack-move · S: stop · F: select all · Shift+1-5: hire · Ctrl+1-9: save group, 1-9: pick it · G: boss · J: boss hides in HQ · K: all out of HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
 	if not main.allies_of(main.local_family).is_empty():
 		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
 
@@ -737,7 +737,7 @@ func _update_hitman_button(hq) -> void:
 		return
 	var sk: Array = c[2]
 	var st: Dictionary = GameData.UNIT_TYPES["hitman"]
-	b.text = "HITMAN  $%d  [5]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+	b.text = "HITMAN  $%d  [Shift+5]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
 		c[3], GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of("hitman", sk)]
 	b.tooltip_text = ("%s, contract killer\nShoots from %d away (others: 35 to 170) for %d damage, but not every shot lands:\n%d%% up close, %d%% at full range. Hits police chiefs and bosses half as hard again.\n" +
 		"Right-click a chief or a rival boss to send him after them. One hitman per family.\nHP %d · Speed %d") % [
@@ -811,7 +811,7 @@ func _process(delta: float) -> void:
 			continue
 		var c: Array = hq.board[i]
 		var sk: Array = c[2]
-		b.text = "%s  $%d  [%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+		b.text = "%s  $%d  [Shift+%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
 			GameData.UNIT_TYPES[c[0]]["name"], c[3], i + 1, GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(c[0], sk)]
 		var st: Dictionary = GameData.UNIT_TYPES[c[0]]
 		b.tooltip_text = "%s, %s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [

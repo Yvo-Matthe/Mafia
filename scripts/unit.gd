@@ -33,6 +33,8 @@ var enter_target = null
 var inside = null
 ## Hiding inside the family's own headquarters, out of harm's way.
 var in_hq := false
+## Was selected when it went inside: rejoins the selection on the way out.
+var reselect := false
 ## Walking home to hide in the headquarters.
 var hq_bound := false
 ## Street route to the current goal (see Nav.find_path) and when to re-plan.
@@ -332,6 +334,7 @@ func leave_building() -> void:
 	if in_hq:
 		in_hq = false
 		visible = true
+		main.on_unit_left(self)
 		var hq = _own_hq()
 		if hq != null:
 			var out: Vector2 = (hq.rally_point - hq.position).normalized()
@@ -344,6 +347,7 @@ func leave_building() -> void:
 	position = inside.door() + Vector2(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0)) * Vector2(absf(inside.facing.y), absf(inside.facing.x))
 	inside = null
 	visible = true
+	main.on_unit_left(self)
 
 
 func _acquire(t: Node2D) -> void:
@@ -364,6 +368,11 @@ func _die() -> void:
 
 ## Client side: take the host's latest state for this unit.
 func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new_heat := 0.0, is_in := false) -> void:
+	if visible == is_in and _net_pos != Vector2.ZERO:
+		if is_in:
+			main.on_unit_entered(self)
+		else:
+			main.on_unit_left(self)
 	visible = not is_in
 	var was_wanted := is_wanted()
 	var was_hunted := is_hunted()

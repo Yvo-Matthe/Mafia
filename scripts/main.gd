@@ -90,6 +90,10 @@ var payday_in := day_seconds
 var paydays := 0
 var quits := 0
 var selected: Array = []
+## Control groups: Ctrl + 1-9 stores the selection, 1-9 picks it again.
+var groups := {}
+var _last_group := -1
+var _last_group_time := 0
 var hq_selected := false
 var game_over := false
 var winning_team := -1
@@ -820,9 +824,21 @@ func _formation(center: Vector2, n: int) -> Array:
 	return out
 
 
+## Our crew went out of sight (into a building or the HQ). Selected crew
+## drop out of the selection for now and rejoin it when they come out.
 func on_unit_entered(u) -> void:
+	if selected.has(u):
+		u.reselect = true
 	selected.erase(u)
 	u.selected = false
+
+
+func on_unit_left(u) -> void:
+	if u.reselect and u.family == local_family and is_instance_valid(u) and u.hp > 0.0:
+		u.reselect = false
+		if not selected.has(u):
+			selected.append(u)
+			u.selected = true
 
 
 func on_hid_in_hq(u) -> void:
@@ -2344,10 +2360,44 @@ func promote_selected(spec: String) -> void:
 	hud.notify("%s is now our %s" % [GameData.gangster_name(selected[0].name_id), GameData.SPECIALTIES[spec]["name"]])
 
 
+func save_group(n: int) -> void:
+	var units := selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
+	if units.is_empty():
+		groups.erase(n)
+		hud.notify("Group %d cleared" % n)
+		return
+	groups[n] = units
+	hud.notify("Group %d: %d crew. Press %d to select them, twice to jump to them." % [n, units.size(), n])
+
+
+## Select control group n; pressing it twice quickly centres the camera on it.
+func select_group(n: int) -> void:
+	var units: Array = groups.get(n, []).filter(func(u): return is_instance_valid(u) and u.hp > 0.0 and u.family == local_family)
+	groups[n] = units
+	if units.is_empty():
+		hud.notify("Group %d is empty. Select crew and press Ctrl+%d to make it." % [n, n])
+		return
+	var out := units.filter(func(u): return u.visible)
+	set_selection(out)
+	for u in units:
+		if not u.visible:
+			u.reselect = true  # inside a building: joins when he comes out
+	var now := Time.get_ticks_msec()
+	if n == _last_group and now - _last_group_time < 400 and not out.is_empty():
+		var c := Vector2.ZERO
+		for u in out:
+			c += u.position
+		center_camera(c / out.size())
+	_last_group = n
+	_last_group_time = now
+
+
 func set_selection(units: Array, select_hq := false) -> void:
 	for u in selected:
 		if is_instance_valid(u):
 			u.selected = false
+	for u in get_units(local_family):
+		u.reselect = false  # a new selection: crew still inside stay out of it
 	selected = units.duplicate()
 	for u in selected:
 		u.selected = true
@@ -2432,16 +2482,17 @@ func _handle_key(event: InputEventKey) -> void:
 			hud.toggle_save_panel()
 		KEY_P, KEY_PAUSE:
 			toggle_pause()
-		KEY_1:
-			recruit(0)
-		KEY_2:
-			recruit(1)
-		KEY_3:
-			recruit(2)
-		KEY_4:
-			recruit(3)
-		KEY_5:
-			recruit(GameData.HITMAN_SLOT)
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
+			var n: int = event.keycode - KEY_0
+			if event.ctrl_pressed or event.meta_pressed:
+				save_group(n)
+			elif event.shift_pressed:
+				if n <= 4:
+					recruit(n - 1)
+				elif n == 5:
+					recruit(GameData.HITMAN_SLOT)
+			else:
+				select_group(n)
 		KEY_G:
 			var boss = boss_of(local_family)
 			if boss != null:
