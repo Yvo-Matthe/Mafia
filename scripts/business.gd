@@ -186,11 +186,11 @@ func takeover_error(f: int, money: float) -> String:
 	return ""
 
 
-## Host side: `counts[f]` is how many of family f's crew stand at this
+## Host side: `counts[f]` is how many of family f's crew are inside this
 ## business, and `power[f]` their Talk multipliers added up. Crew of exactly
 ## one team move the meter.
 func update_extortion(delta: float, counts: Array, teams: Array, power: Array = []) -> void:
-	var was := [owner_family, status, control_family, int(control), contested]
+	var was := [owner_family, status, control_family, int(control), contested, inside]
 	presence = counts
 	inside = counts
 	var team_counts := {}
@@ -330,8 +330,8 @@ func _draw() -> void:
 	draw_string(font, Vector2(body.position.x, top + 30.0), owner_name, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text)
 	draw_string(font, Vector2(body.position.x, top + 43.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text.darkened(0.15))
 	var tag := "$%d/h" % takings
-	if owner_family != GameData.NEUTRAL:
-		tag = "$%d / %d" % [income(), takings]
+	if who != GameData.NEUTRAL:
+		tag = "$%d / %d" % [maxi(1, roundi(takings * GameData.PROTECTION_SHARE)) if how != Status.OWNED else takings, takings]
 	draw_string(font, Vector2(body.position.x, top + 58.0), tag, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 12, Color(0.95, 0.85, 0.4))
 
 	if who != GameData.NEUTRAL:
@@ -341,7 +341,7 @@ func _draw() -> void:
 		draw_rect(rect, fc, false, 4.0 if how == Status.OWNED else 2.5)
 		# A small flag: hollow for protection, filled for owned.
 		var flag := Rect2(body.end.x - 16.0, body.position.y + 2.0, 12.0, 9.0)
-		if status == Status.OWNED:
+		if how == Status.OWNED:
 			draw_rect(flag, fc)
 		else:
 			draw_rect(flag, fc, false, 2.0)

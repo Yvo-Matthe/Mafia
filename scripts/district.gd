@@ -145,8 +145,8 @@ func _draw() -> void:
 	for b in blocks:
 		draw_rect(b, tint)  # sidewalk
 		draw_rect(b.grow(-SIDEWALK + 2.0), tint.darkened(0.2))
-	if controller != GameData.NEUTRAL:
-		draw_rect(rect.grow(GameData.STREET / 2.0 - 6.0), GameData.FAMILY_COLORS[controller], false, 3.0)
+	if who != GameData.NEUTRAL:
+		draw_rect(rect.grow(GameData.STREET / 2.0 - 6.0), GameData.FAMILY_COLORS[who], false, 3.0)
 
 	var font := ThemeDB.fallback_font
 	var title_pos := Vector2(rect.position.x, rect.position.y - GameData.STREET / 2.0 + 9.0)

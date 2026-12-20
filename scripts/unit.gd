@@ -62,6 +62,10 @@ var specialty := ""
 var kills := 0
 ## Set when the police take it away, so losing a boss to jail isn't a death.
 var arrested := false
+## Bit t is set while team t can tell this is a gangster (see Main._update_sight).
+var spotted := 0
+## Seconds left during which recent gunfire gives this gangster away.
+var exposed := 0.0
 
 
 func setup(m: Node, f: int, t: String, pos: Vector2) -> void:
@@ -112,6 +116,11 @@ func wage() -> int:
 	if family == GameData.POLICE:
 		return 0
 	return GameData.wage_of(type_id, skills, specialty)
+
+
+## How far it picks rival gangsters out of the crowd, before night falls.
+func spot_range() -> float:
+	return stats.get("spot", 150.0) * GameData.spot_mult(skill(GameData.EYES))
 
 
 func attack_range() -> float:
@@ -345,9 +354,19 @@ func _physics_process(delta: float) -> void:
 	_flash = maxf(_flash - delta, 0.0)
 	_shot_time = maxf(_shot_time - delta, 0.0)
 	var was_wanted := is_wanted()
+	exposed = maxf(exposed - delta, 0.0)
 	heat = maxf(heat - GameData.HEAT_DECAY * delta, 0.0)
 	if was_wanted and not is_wanted():
 		gain_xp(GameData.STEALTH, GameData.XP_SHOOK_OFF)
+	if inside != null:
+		_fight_indoors()
+		return
+	if enter_target != null and position.distance_to(enter_target.door()) <= GameData.DOOR_REACH:
+		if enter_target.is_secured_by(family) and not enter_target.contested:
+			command_stop()  # nothing to do in there, it's already ours
+		else:
+			_go_inside(enter_target)
+			return
 
 	if attack_target != null and not _is_valid_target(attack_target):
 		attack_target = null
@@ -371,6 +390,7 @@ func _physics_process(delta: float) -> void:
 			_shot_to = attack_target.position
 			_shot_time = SHOT_TIME
 			shots += 1
+			exposed = GameData.EXPOSE_TIME
 			var victim := attack_target
 			victim.take_damage(stats["damage"] * GameData.damage_mult(skill(GameData.SHOOTING)), self)
 			gain_xp(GameData.SHOOTING, GameData.XP_HIT)
@@ -446,6 +466,10 @@ func _draw() -> void:
 		col = Color.WHITE
 	if selected:
 		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 24, Color(0.45, 1.0, 0.45), 2.0)
+		# How far it can pick rival gangsters out of the crowd.
+		draw_arc(Vector2.ZERO, spot_range() * main.sight_factor(), 0.0, TAU, 64, Color(0.45, 1.0, 0.45, 0.18), 1.5)
+	elif family != GameData.POLICE and family != main.local_family and main.teams[family] != main.teams[main.local_family]:
+		draw_arc(Vector2.ZERO, radius + 4.0, 0.0, TAU, 24, Color(1.0, 0.35, 0.3, 0.8), 1.5)  # spotted rival
 	if type_id == "boss":
 		draw_arc(Vector2.ZERO, radius + 2.5, 0.0, TAU, 28, GameData.BOSS_COLOR, 2.5)
 	draw_circle(Vector2(2, 3), radius, Color(0, 0, 0, 0.35))
