@@ -1753,6 +1753,7 @@ func make_save() -> Dictionary:
 		"payday_in": payday_in,
 		"paydays": paydays,
 		"boss_dead": boss_dead.duplicate(),
+		"known_hqs": known_hqs.duplicate(),
 		"hq_burned": _hq_burned.duplicate(),
 		"lots": Array(backlots.map(func(l): return l.pack())),
 		"jail": jail.duplicate(true),
@@ -1777,6 +1778,9 @@ func _apply_save(s: Dictionary) -> void:
 	raids = int(s.get("raids", 0))
 	payday_in = float(s.get("payday_in", day_seconds))
 	paydays = int(s.get("paydays", 0))
+	var known: Array = s.get("known_hqs", known_hqs)
+	for f in GameData.MAX_FAMILIES:
+		known_hqs[f] = int(known[f])
 	for f in GameData.MAX_FAMILIES:
 		boss_dead[f] = bool(s.get("boss_dead", boss_dead)[f])
 		_hq_burned[f] = bool(s.get("hq_burned", _hq_burned)[f])

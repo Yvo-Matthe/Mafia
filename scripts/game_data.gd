@@ -328,6 +328,7 @@ const TYPE_TALENTS := {
 	"boss": [],
 	"enforcer": [EYES, SHOOTING],
 	"hitman": [SHOOTING, STEALTH],
+	"lookout": [EYES],
 }
 
 ## The hiring board: this many candidates wait at each family's HQ.

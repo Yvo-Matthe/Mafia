@@ -58,7 +58,7 @@ func _recruit(hq) -> void:
 		return
 	var early: bool = main.get_units(family).size() < 5
 	var crew: Array = main.get_units(family)
-	var lookouts := crew.filter(func(u): return u.type_id == "lookout").size() \
+	var lookouts: int = crew.filter(func(u): return u.type_id == "lookout").size() \
 		+ hq.queue.filter(func(q): return q[0] == "lookout").size()
 	var want_lookout: bool = crew.size() >= 3 and lookouts < (2 if _unknown_hqs() > 0 else 1)
 	var best := -1
