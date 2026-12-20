@@ -248,6 +248,11 @@ func is_enemy(a: int, b: int) -> bool:
 func _build_city() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1931  # same city on every player's machine
+	# Lots taken by police stations, the prison and City Hall.
+	var specials := {}
+	for s in GameData.special_lots():
+		var r := District.lot_rect(block_rect(s["block"].x, s["block"].y), s["lot"].x, s["lot"].y)
+		specials[Vector2i(r.get_center().round())] = s["kind"]
 	var span := GameData.DISTRICT_SPAN
 	for dr in GameData.DISTRICT_ROWS:
 		for dc in GameData.DISTRICT_COLS:
@@ -261,7 +266,7 @@ func _build_city() -> void:
 			d.controller_changed.connect(_on_district_controller_changed)
 			world.add_child(d)
 			districts.append(d)
-			var made: Dictionary = d.generate(rng, businesses.size(), backlots.size(), GameData.MIXES[GameData.DISTRICTS[i]["mix"]])
+			var made: Dictionary = d.generate(rng, businesses.size(), backlots.size(), GameData.MIXES[GameData.DISTRICTS[i]["mix"]], specials)
 			for b in made["businesses"]:
 				b.main = self
 				b.owner_changed.connect(_on_business_owner_changed)

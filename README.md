@@ -121,7 +121,10 @@ difficulty sets how many cops walk each foot patrol: 1 on Easy, 2 on Medium,
 4 on Hard.
 
 **Blocks.** Every block is 3 x 3 lots: eight businesses facing the streets
-around an empty lot in the middle. Businesses run from barbers ($40 an hour)
+around an empty lot in the middle. A few blocks give one of those spots
+to a public building instead: a police station in the middle of every
+precinct, the city prison, and City Hall. Nobody can take those over, so on
+such a block the seven businesses are enough to open the middle lot. Businesses run from barbers ($40 an hour)
 to casinos ($320+), and richer districts pay more.
 
 **Taking over a business.** Select crew and right-click a business. They walk
