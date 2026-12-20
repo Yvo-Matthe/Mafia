@@ -11,6 +11,7 @@ var _income: Label
 var _districts: Label
 var _army: Label
 var _rivals := {}  # family -> Label
+var _gift_btn: Button
 var _buttons: Array = []  # one per hiring board slot
 var _reputation: Label
 var _queue: Label
@@ -80,6 +81,13 @@ func _ready() -> void:
 	screens.offset_right = -12
 	screens.add_theme_constant_override("separation", 8)
 	root.add_child(screens)
+	_gift_btn = Button.new()
+	_gift_btn.text = "Give $%d to ally  [M]" % GameData.GIFT_AMOUNT
+	_gift_btn.tooltip_text = "Hand money to the ally who has the least. V drops a call for help at the mouse that your allies see."
+	_gift_btn.focus_mode = Control.FOCUS_NONE
+	_gift_btn.pressed.connect(func(): main.request_gift())
+	_gift_btn.visible = not main.allies_of(main.local_family).is_empty()
+	screens.add_child(_gift_btn)
 	var terr_btn := Button.new()
 	terr_btn.text = "Territory  [Tab]"
 	terr_btn.focus_mode = Control.FOCUS_NONE
@@ -131,6 +139,8 @@ func _ready() -> void:
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
 	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P: pause · F5/F9: quick save/load · F10: saves"
+	if not main.allies_of(main.local_family).is_empty():
+		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -611,7 +621,11 @@ func set_paused(p: bool) -> void:
 func show_eliminated() -> void:
 	_end_title.text = "Your family has fallen."
 	_end_title.add_theme_color_override("font_color", GameData.FAMILY_COLORS[main.local_family].lightened(0.3))
-	_end_reason.text = "Your headquarters burned. The war goes on without you."
+	var allies: Array = main.allies_of(main.local_family)
+	if allies.is_empty():
+		_end_reason.text = "Your boss is dead. The war goes on without you."
+	else:
+		_end_reason.text = "Your boss is dead, but the %ss fight on. If they win, so do you." % GameData.FAMILY_SHORT[allies[0]]
 	_end_panel.visible = true
 
 
@@ -651,6 +665,8 @@ func _process(delta: float) -> void:
 		_army.text += " · %d wanted" % wanted
 	if main.boss_of(p) == null and not main.eliminated[p]:
 		_army.text += " · boss in jail"
+	if _gift_btn.visible:
+		_gift_btn.disabled = main.eliminated[p] or main.money[p] <= 0 or main.allies_of(p).is_empty()
 	for f in _rivals:
 		var tag := ""
 		if main.eliminated[f]:
@@ -658,7 +674,7 @@ func _process(delta: float) -> void:
 		elif main.teams[f] == main.teams[p]:
 			tag = "  (ally)"
 		if main.teams[f] == main.teams[p]:
-			_rivals[f].text = "%s %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
+			_rivals[f].text = "%s $%d · %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.money[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
 		else:
 			var where := "HQ found" if main.knows_hq(p, f) else "HQ unknown"
 			_rivals[f].text = "%s · %s%s" % [GameData.FAMILY_SHORT[f], where, tag]
