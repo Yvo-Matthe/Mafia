@@ -3,7 +3,7 @@ extends Control
 ## the lobby, where each of the four family seats is set to a player, a
 ## computer family or empty, and given a team.
 ## Command-line shortcuts (after `--`): --autoplay, --host, --join=<address>,
-## --slots=you,ai,open,closed  --teams=0,1,2,3
+## --slots=you,ai,open,closed  --teams=0,1,2,3  --load=quick|1|2|3
 
 const SEAT_CHOICES_ONLINE := ["open", "ai", "closed"]
 const SEAT_CHOICES_OFFLINE := ["ai", "closed"]
@@ -19,6 +19,8 @@ var _port: LineEdit
 var _address: LineEdit
 var _buttons: Array[Button] = []
 var _cancel: Button
+var _load_box: VBoxContainer
+var _load_rows: VBoxContainer
 
 
 func _ready() -> void:
@@ -64,6 +66,7 @@ func _build() -> void:
 	_label(_main_box, "Mafia: City of Families", 36, Color(0.95, 0.85, 0.5))
 	_label(_main_box, "Take the city, one district at a time.", 16, Color(0.75, 0.75, 0.75))
 	_buttons.append(_button(_main_box, "Play against the computer", _on_single))
+	_buttons.append(_button(_main_box, "Load a saved game", _show_load.bind(true)))
 
 	_label(_main_box, "Online, up to 4 players", 20, Color(0.92, 0.92, 0.92))
 	var host_row := HBoxContainer.new()
@@ -93,6 +96,19 @@ func _build() -> void:
 	_label(_main_box, "Over the internet the host must forward UDP port %d on their router." % Net.DEFAULT_PORT,
 		13, Color(0.6, 0.6, 0.6)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_buttons.append(_button(_main_box, "Quit", func(): get_tree().quit()))
+
+	_load_box = VBoxContainer.new()
+	_load_box.add_theme_constant_override("separation", 12)
+	_load_box.custom_minimum_size = Vector2(640, 0)
+	_load_box.visible = false
+	stack.add_child(_load_box)
+	_label(_load_box, "Load a saved game", 30, Color(0.95, 0.85, 0.5))
+	_label(_load_box, "Pick up a match where you saved it. Saved online matches carry on here against the computer.",
+		14, Color(0.7, 0.7, 0.7)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_load_rows = VBoxContainer.new()
+	_load_rows.add_theme_constant_override("separation", 8)
+	_load_box.add_child(_load_rows)
+	_button(_load_box, "Back", _show_load.bind(false))
 
 	_lobby_box = VBoxContainer.new()
 	_lobby_box.add_theme_constant_override("separation", 12)
@@ -146,6 +162,26 @@ func _show_lobby(show: bool) -> void:
 	_main_box.visible = not show
 	if show:
 		_refresh_lobby()
+
+
+func _show_load(show: bool) -> void:
+	_load_box.visible = show
+	_main_box.visible = not show
+	if not show:
+		return
+	for c in _load_rows.get_children():
+		c.queue_free()
+	for slot in SaveGame.SLOTS:
+		var b := _button(_load_rows, SaveGame.describe(slot), _load_slot.bind(slot))
+		b.disabled = SaveGame.read(slot).is_empty()
+
+
+func _load_slot(slot: String) -> void:
+	var data := SaveGame.read(slot)
+	if data.is_empty():
+		_status.text = "%s is empty or can't be read." % SaveGame.slot_label(slot)
+		return
+	SaveGame.start(get_tree(), data)
 
 
 # --- Lobby ---------------------------------------------------------------------
@@ -278,6 +314,9 @@ func _handle_command_line() -> void:
 	var join_to := ""
 	var hosting := false
 	for a in args:
+		if a.begins_with("--load="):
+			_load_slot(a.trim_prefix("--load="))
+			return
 		if a == "--host":
 			hosting = true
 		elif a.begins_with("--join="):
