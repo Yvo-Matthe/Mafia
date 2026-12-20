@@ -18,7 +18,7 @@ var _lobby_status: Label
 var _start: Button
 var _difficulty: OptionButton
 var _clock_speed: OptionButton
-## One row per way to win: [CheckBox, OptionButton or null].
+## One row per way to win: [CheckButton, OptionButton or null].
 var _win_rows: Array = []
 var _port: LineEdit
 var _address: LineEdit
@@ -513,7 +513,7 @@ func _build_win_rows() -> void:
 	_lobby_box.add_child(center)
 	for i in GameData.WIN_CONDITIONS.size():
 		var c: Dictionary = GameData.WIN_CONDITIONS[i]
-		var check := CheckBox.new()
+		var check := CheckButton.new()
 		check.text = c["name"]
 		check.tooltip_text = c["hint"]
 		check.custom_minimum_size = Vector2(240, 0)
@@ -542,7 +542,7 @@ func _build_win_rows() -> void:
 
 func _refresh_win_rows() -> void:
 	for i in _win_rows.size():
-		var check: CheckBox = _win_rows[i][0]
+		var check: CheckButton = _win_rows[i][0]
 		check.set_pressed_no_signal(Net.win_on(i))
 		check.disabled = not _can_edit()
 		var pick = _win_rows[i][1]

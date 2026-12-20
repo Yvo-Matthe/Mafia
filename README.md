@@ -179,10 +179,21 @@ chief on a rival's payroll can be bought away for double. Shooting one of his
 cops ends the deal, and he won't take your money again for 90 seconds.
 Computer families pay off the chief when one of their gangsters is hunted.
 
-**Winning.** A family whose headquarters burns is out: its crew scatters and
-its businesses go free. A team wins when every rival team is out, or when
-its families run all 48 districts between them. If you are knocked out while
-allies fight on, you can keep watching.
+**Winning.** A family whose boss is killed is out: its crew scatters and
+its businesses go free. In the lobby, under **How to win**, each way to win
+has its own switch, and the first goal any side reaches ends the war:
+
+* **Last family standing**: kill every rival boss.
+* **City control**: your side runs 50, 60, 75 or 100% of the 48 districts.
+* **Fortune**: your side holds $50,000, $100,000 or $250,000 in cash.
+* **Godfather by date**: the highest score after 1, 2 or 4 weeks wins. The
+  score is cash plus $1,000 per reputation point. The Sunday newspaper prints
+  the race every week.
+
+Allies add up for every goal. The line under the top bar shows how close you
+are. By default Last family standing and 100% City control are on. Even with
+Last family standing off, a side with no rivals left wins. If you are knocked
+out while allies fight on, you can keep watching.
 
 **Computer families.** You are always the Corrados. Each computer family recruits continuously, defends its HQ, sends
 crews of 1 to 2 into the most valuable businesses near them
@@ -250,6 +261,10 @@ godot --headless --fixed-fps 60 --path . -- --autoplay
 # AUTOPLAY: The cops raided the Moretti Gambling Den in Harlem Heights: shut for 4 hours at 540s
 # AUTOPLAY RESULT: winner=The Moretti Family after 624s (...) districts: ..., Moretti 1 (47 businesses, 47 owned, 4 whole blocks, 4 operations, $6814/hour)
 ```
+
+`--win=last,control=60,fortune=100000,godfather=2` switches on only the named
+ways to win, with any target (for example `--win=fortune=30000
+--clock-speed=20` ends with `AUTOPLAY RESULT: ... made a fortune`).
 
 Add `--wanted-test` to make every gangster hunted two minutes in, which
 exercises the police and arrests (`AUTOPLAY: police arrested ...`).
