@@ -37,8 +37,10 @@ func setup(m: Node, p: Node, i: int, home: Vector2) -> void:
 	name = "Chief_%d" % i
 	z_index = 3
 	var door: Vector2 = police.precincts[i]["station"] + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0)
+	house = home
+	var front := home + Vector2(0, HOUSE_SIZE.y / 2.0 + 10.0)
 	route = [door]
-	for w in Nav.find_path(door, home):  # along the streets, round the corners
+	for w in Nav.find_path(door, front):  # along the streets, round the corners
 		route.append(w)
 	position = door
 	add_to_group("chiefs")
@@ -78,7 +80,11 @@ func where(hours: float) -> Array:
 	if hours >= on.y and hours < on.y + walk_hours:
 		var d := (hours - on.y) * per_hour * GameData.CHIEF_SPEED
 		return [_along(d), "walking home"]
-	return [route[route.size() - 1], "at home"]
+	return [house, "at home"]
+
+
+func house_rect() -> Rect2:
+	return Rect2(house - HOUSE_SIZE / 2.0, HOUSE_SIZE)
 
 
 func activity() -> String:
