@@ -538,6 +538,28 @@ func _on_panel_button() -> void:
 		main.takeover_selected()
 
 
+## A cop on the street: who he is and what he's up to. Cops take no orders.
+func _update_cop_panel() -> void:
+	var c = main.selected_cop
+	var pr: Dictionary = main.police.precincts[c.home]
+	_biz_title.text = c.display_name()
+	var task: int = c.current_task()
+	var lines := [
+		"%s, under %s" % [pr["name"], pr["chief"]],
+		"Right now: %s" % Cop.TASKS[task],
+		"Health %d / %d · Shooting %d · Eyes %d" % [ceili(c.hp), int(c.max_hp), GameData.COP_SKILLS[GameData.SHOOTING], GameData.COP_SKILLS[GameData.EYES]],
+	]
+	if task == 2:
+		lines.append("A raid squad: stop it before it searches the place, or the racket shuts.")
+		lines.append("Shooting a cop makes our gangster wanted at once.")
+	elif task == 1:
+		lines.append("Hunting a gangster the police want. Pay the chief to call it off.")
+	else:
+		lines.append("Cops only go after wanted gangsters and anyone who shoots at them.")
+	_biz_info.text = "\n".join(lines)
+	_biz_button.visible = false
+
+
 func _update_precinct_panel() -> void:
 	var i: int = main.selected_precinct
 	var pr: Dictionary = main.police.precincts[i]
@@ -639,6 +661,12 @@ func _update_prison_panel() -> void:
 func _update_business_panel() -> void:
 	_lot_row.visible = false
 	_renew_button.visible = false
+	if main.selected_cop != null and not (is_instance_valid(main.selected_cop) and main.selected_cop.hp > 0.0):
+		main.selected_cop = null
+	if main.selected_cop != null:
+		_biz_panel.visible = true
+		_update_cop_panel()
+		return
 	if main.selected_lot != null:
 		_biz_panel.visible = true
 		_update_lot_panel()

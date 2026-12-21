@@ -308,6 +308,14 @@ const ILLEGAL_TYPES := {
 		"color": Color(0.86, 0.26, 0.34), "blurb": "Dice, cards and roulette behind a locked door"},
 }
 const RAID_CLOSED_HOURS := 4  # a raided operation stays shut this long
+# A raid is a squad of cops that walks from the precinct station to the
+# racket. Once enough of them stand outside it long enough, the place is
+# shut. Kill or drive off the squad first and the racket keeps running (but
+# whoever shoots a cop is wanted at once).
+const RAID_SQUAD := 4
+const RAID_REACH := 200.0  # cops this close to the racket's block are searching it
+const RAID_SEARCH_TIME := 12.0  # seconds of searching with at least 2 cops there
+const RAID_GIVE_UP := 150.0  # seconds before a squad that can't get there gives up
 
 # --- Police --------------------------------------------------------------------
 # Every kill a gangster makes adds heat, and heat cools off over time. At

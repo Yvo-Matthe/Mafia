@@ -49,6 +49,8 @@ var selected_lot = null
 var selected_business = null
 ## The precinct whose station the local player clicked, or -1.
 var selected_precinct := -1
+## The cop the local player clicked to look at (cops can't be ordered).
+var selected_cop = null
 ## The local player clicked the prison.
 var prison_selected := false
 var _night: CanvasModulate
@@ -1286,13 +1288,36 @@ func _on_hour() -> void:
 	for l in backlots:
 		l.tick_hour()
 		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
-			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"]:
-				l.raid()
-				raids += 1
-				_announce_lot(l, "The cops raided the %s %s in %s: shut for %d hours" % [
+			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"] and police.start_raid(l):
+				_announce_lot(l, "A police raid is on its way to the %s %s in %s. Stop the squad or it shuts for %d hours" % [
 					GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
+				_ping_family(l.owner_family, l.center())
 	for f in active_families():
 		money[f] += income_of(f)
+
+
+## Host side: a raid squad got there, was beaten, or was called off.
+func on_raid_ended(l, how: String) -> void:
+	var who := "%s %s in %s" % [GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name]
+	match how:
+		"raided":
+			l.raid()
+			raids += 1
+			_announce_lot(l, "The cops raided the %s: shut for %d hours" % [who, GameData.RAID_CLOSED_HOURS])
+		"beaten":
+			_announce_lot(l, "The raid on the %s was fought off. It stays open" % who)
+		_:
+			if autoplay:
+				print("AUTOPLAY: raid on the %s called off at %.0fs" % [who, match_time])
+
+
+## Host side: a map ping that the family and its allies see.
+func _ping_family(f: int, p: Vector2) -> void:
+	if f < 0:
+		return
+	if online:
+		_net_ping.rpc(f, p)
+	_show_ping(f, p)
 
 
 ## Host side: tell everyone about something that happened at a back lot.
@@ -1622,7 +1647,8 @@ func _pack_units() -> PackedByteArray:
 		var shot: Vector2 = (u.shot_to - u.position) / 4.0
 		buf.put_8(clampi(int(shot.x), -127, 127))
 		buf.put_8(clampi(int(shot.y), -127, 127))
-		buf.put_u8(clampi(int(u.heat * 20.0), 0, 255))
+		# Cops have no heat; their byte says what they're doing instead.
+		buf.put_u8(u.current_task() if u.type_id == "cop" else clampi(int(u.heat * 20.0), 0, 255))
 		buf.put_u16(u.pack_skills())
 		buf.put_u16(u.name_id & 0xFFFF)
 	return buf.data_array
@@ -1666,6 +1692,9 @@ func _receive_units(data: PackedByteArray) -> void:
 			u = spawn_unit(kind / 16, type_id, pos, id)
 		if type_id != "cop":
 			u.unpack_skills(skill_bits, name_id)
+		else:
+			u.task_code = int(heat * 20.0 + 0.5)
+			heat = 0.0
 		u.apply_net(pos, hp_frac * u.max_hp, shots, shot_to, heat, is_in)
 	for id in _units_by_id.keys():
 		if not seen.has(id):
@@ -2430,6 +2459,8 @@ func set_selection(units: Array, select_hq := false) -> void:
 	for u in get_units(local_family):
 		u.reselect = false  # a new selection: crew still inside stay out of it
 	selected = units.duplicate()
+	if not selected.is_empty() or select_hq:
+		selected_cop = null
 	for u in selected:
 		u.selected = true
 	hq_selected = select_hq
@@ -2566,7 +2597,7 @@ func _handle_key(event: InputEventKey) -> void:
 				hud.close_newspaper()
 			elif hud.territory_visible():
 				hud.toggle_territory()
-			elif get_tree().paused or (selected.is_empty() and selected_business == null
+			elif get_tree().paused or (selected.is_empty() and selected_business == null and selected_cop == null
 					and selected_precinct < 0 and selected_lot == null and not prison_selected):
 				toggle_pause()  # Esc with nothing to close opens (or closes) the pause menu
 			else:
@@ -2574,6 +2605,7 @@ func _handle_key(event: InputEventKey) -> void:
 				select_business(null)
 				select_precinct(-1)
 				select_lot(null)
+				selected_cop = null
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
@@ -2637,6 +2669,14 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				if c.hp > 0.0 and wp.distance_to(c.position) < c.radius + 6.0:
 					set_selection([])
 					select_precinct(c.precinct)
+					return
+			for c in police.cops():
+				if wp.distance_to(c.position) < c.radius + 6.0:
+					set_selection([])
+					select_business(null)
+					select_precinct(-1)
+					select_lot(null)
+					selected_cop = c
 					return
 			if police.prison_at(wp):
 				set_selection([])
@@ -2707,6 +2747,7 @@ func select_business(b) -> void:
 		selected_business.highlighted = false
 	selected_business = b
 	if b != null:
+		selected_cop = null
 		b.highlighted = true
 		select_precinct(-1)
 		select_lot(null)
@@ -2731,6 +2772,7 @@ func select_lot(l) -> void:
 		selected_lot.highlighted = false
 	selected_lot = l
 	if l != null:
+		selected_cop = null
 		l.highlighted = true
 		select_business(null)
 		select_precinct(-1)
@@ -2750,6 +2792,8 @@ func build_selected(k: String) -> void:
 
 
 func select_precinct(i: int) -> void:
+	if i >= 0:
+		selected_cop = null
 	selected_precinct = i
 	prison_selected = false
 	police.queue_redraw()
