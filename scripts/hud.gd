@@ -918,6 +918,9 @@ func _update_business_panel() -> void:
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
 		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost()],
 	]
+	for ch in main.police.chiefs:
+		if ch.home_business == b and ch.hp > 0.0:
+			lines.append("%s of the %s lives upstairs (%s)" % [main.police.precincts[ch.precinct]["chief"], main.police.precincts[ch.precinct]["name"], ch.activity()])
 	if not b.meter_visible():
 		lines.append("None of our crew is close enough to see who leans on it")
 	elif b.contested:

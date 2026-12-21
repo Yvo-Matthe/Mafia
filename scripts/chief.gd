@@ -1,8 +1,10 @@
 class_name Chief
 extends Node2D
 ## A precinct's police chief. Works inside the station by day, walks home
-## along the streets at nightfall, spends the night inside his house and
-## walks back to the office in the morning. Indoors he can't be seen or shot,
+## along the streets at nightfall, spends the night at home and
+## walks back to the office in the morning. Home is a flat above one of
+## the shops in his precinct, an ordinary building that families can lean on
+## and take over like any other. Indoors he can't be seen or shot,
 ## but a gangster at the door can still hand him an envelope. Families
 ## send a gangster to meet him to pay him off. He can also be shot, which
 ## ends whatever deal he had and brings down the whole police force on the
@@ -12,7 +14,6 @@ extends Node2D
 ## works it out for itself and only his health travels over the network.
 
 const RADIUS := 11.0
-const HOUSE_SIZE := Vector2(50, 40)
 
 var main: Node
 var police: Node
@@ -22,7 +23,8 @@ var hp := GameData.CHIEF_HP
 var radius := RADIUS
 ## Station door, the street corners where he turns, and his front door.
 var route: Array[Vector2] = []
-## Where his house stands (its middle).
+## The building he lives in (a Business), and its middle.
+var home_business = null
 var house := Vector2.ZERO
 ## "station" or "home" while he's indoors, null while out on the street.
 ## Like a gangster inside a business, nobody can target him in there.
@@ -30,15 +32,16 @@ var inside = null
 var _flash := 0.0
 
 
-func setup(m: Node, p: Node, i: int, home: Vector2) -> void:
+func setup(m: Node, p: Node, i: int, home) -> void:
 	main = m
 	police = p
 	precinct = i
 	name = "Chief_%d" % i
 	z_index = 3
 	var door: Vector2 = police.precincts[i]["station"] + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0)
-	house = home
-	var front := home + Vector2(0, HOUSE_SIZE.y / 2.0 + 10.0)
+	home_business = home
+	house = home.center()
+	var front: Vector2 = home.door()
 	route = [door]
 	for w in Nav.find_path(door, front):  # along the streets, round the corners
 		route.append(w)
@@ -84,7 +87,7 @@ func where(hours: float) -> Array:
 
 
 func house_rect() -> Rect2:
-	return Rect2(house - HOUSE_SIZE / 2.0, HOUSE_SIZE)
+	return home_business.rect
 
 
 func activity() -> String:
@@ -121,7 +124,7 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	_draw_house()
+	_draw_home()
 	if hp <= 0.0 or inside != null:
 		return  # indoors: the station and the house show a lit window instead
 	var col := Color.WHITE if _flash > 0.0 else Color(0.16, 0.2, 0.42)
@@ -146,25 +149,17 @@ func _draw() -> void:
 		draw_rect(Rect2(bar.position, Vector2(w * hp / GameData.CHIEF_HP, 4.0)), Color(0.95, 0.4, 0.3))
 
 
-## His house on the street corner, drawn relative to wherever he stands.
-func _draw_house() -> void:
-	var r := house_rect()
+## A small police sign on the building he lives in, lit while he's home.
+func _draw_home() -> void:
+	var r: Rect2 = house_rect()
 	r.position -= position
-	draw_rect(r.grow(3.0), Color(0, 0, 0, 0.4))
-	draw_rect(r, Color(0.55, 0.46, 0.38))
-	# Roof, door and a window that is lit while he's home.
-	draw_colored_polygon(PackedVector2Array([r.position + Vector2(-4, 0), r.position + Vector2(r.size.x / 2.0, -14), r.position + Vector2(r.size.x + 4, 0)]), Color(0.32, 0.2, 0.18))
-	draw_rect(Rect2(r.position + Vector2(r.size.x / 2.0 - 5, r.size.y - 14), Vector2(10, 14)), Color(0.22, 0.16, 0.12))
 	var lit: bool = inside == "home" and hp > 0.0
-	for x in [7.0, r.size.x - 19.0]:
-		var win := Rect2(r.position + Vector2(x, 7), Vector2(12, 11))
-		if lit:
-			# Brighter than white so the window still glows under the night tint.
-			draw_circle(win.get_center(), 13.0, Color(2.0, 1.6, 0.6, 0.18))
-			draw_rect(win, Color(2.4, 2.0, 1.0))
-		else:
-			draw_rect(win, Color(0.15, 0.17, 0.22))
-	var font := ThemeDB.fallback_font
-	draw_string(font, r.position + Vector2(-30, r.size.y + 14), "Chief's house" + (" · home" if lit else ""), HORIZONTAL_ALIGNMENT_CENTER, r.size.x + 60, 11, Color(1.6, 1.4, 0.8) if lit else Color(0.8, 0.82, 0.9))
+	var sign := Rect2(r.position + Vector2(r.size.x - 30.0, 4.0), Vector2(26.0, 16.0))
+	if lit:
+		# Brighter than white so it still glows under the night tint.
+		draw_circle(sign.get_center(), 16.0, Color(1.6, 1.4, 0.6, 0.2))
+	draw_rect(sign, GameData.COP_COLOR if not lit else Color(0.5, 0.7, 2.0))
+	draw_rect(sign, Color(0.95, 0.8, 0.3), false, 1.5)
+	draw_circle(sign.get_center(), 3.0, Color(1.8, 1.5, 0.6) if lit else Color(0.95, 0.8, 0.3))
 	if main.selected_precinct == precinct:
-		draw_rect(r.grow(6.0), Color(0.45, 1.0, 0.45), false, 2.0)
+		draw_rect(r.grow(4.0), Color(0.45, 1.0, 0.45), false, 2.0)

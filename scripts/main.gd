@@ -3053,8 +3053,6 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				select_bank(bank)
 				return
 			var station := police.station_at(wp)
-			if station < 0:
-				station = police.house_at(wp)
 			if station >= 0:
 				set_selection([])
 				select_precinct(station)
