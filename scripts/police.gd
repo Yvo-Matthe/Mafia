@@ -15,6 +15,8 @@ var precincts: Array = []
 ## One Chief node per precinct.
 var chiefs: Array = []
 
+## Raids under way: {lot, squad: Array of Cop, spot: Vector2, progress, age}
+var raids: Array = []
 var _think := 0.0
 var _spawn := 0.0
 var _tip := 0.0
@@ -335,6 +337,7 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not main.is_authority or main.game_over:
 		return
+	_update_raids(delta)
 	for i in precincts.size():
 		var p: Dictionary = precincts[i]
 		if p["payroll"] >= 0:
@@ -360,8 +363,77 @@ func _physics_process(delta: float) -> void:
 	_run_manhunt()
 
 
+## Host side: send a squad from the precinct station to raid back lot `l`.
+## Returns false if one is already on its way there.
+func start_raid(l) -> bool:
+	for r in raids:
+		if r["lot"] == l:
+			return false
+	var i := precinct_at(l.center())
+	# They line up on the street just below the block, outside its door.
+	var spot: Vector2 = l.center() + Vector2(0, GameData.BLOCK.y / 2.0 + GameData.STREET / 2.0)
+	var squad := []
+	for k in GameData.RAID_SQUAD:
+		var c = main.spawn_unit(GameData.POLICE, "cop", precincts[i]["station"] + Vector2((k - 1.5) * 22.0, STATION_SIZE.y / 2.0 + 14.0))
+		c.home = i
+		c.raid = l
+		c.command_attack_move(spot + Vector2((k - 1.5) * 26.0, 0))
+		squad.append(c)
+	raids.append({"lot": l, "squad": squad, "spot": spot, "progress": 0.0, "age": 0.0})
+	return true
+
+
+func _update_raids(delta: float) -> void:
+	for r in raids:
+		var l = r["lot"]
+		var squad: Array = r["squad"].filter(func(c): return is_instance_valid(c) and c.hp > 0.0)
+		r["squad"] = squad
+		r["age"] += delta
+		var covered: bool = precincts[precinct_at(l.center())]["payroll"] == l.owner_family
+		if squad.is_empty():
+			r["done"] = true
+			main.on_raid_ended(l, "beaten")
+			continue
+		if not l.is_running() or covered or r["age"] > GameData.RAID_GIVE_UP:
+			r["done"] = true
+			_send_home(squad)
+			main.on_raid_ended(l, "called off")
+			continue
+		var near := squad.filter(func(c): return c.position.distance_to(r["spot"]) < GameData.RAID_REACH)
+		if near.size() >= mini(2, squad.size()):
+			r["progress"] += delta
+		l.set_raid_progress(r["progress"] / GameData.RAID_SEARCH_TIME)
+		for c in squad:
+			if c.is_idle() and not near.has(c):
+				c.command_attack_move(r["spot"])
+		if r["progress"] >= GameData.RAID_SEARCH_TIME:
+			r["done"] = true
+			_send_home(squad)
+			main.on_raid_ended(l, "raided")
+	for r in raids:
+		if r.get("done", false):
+			r["lot"].set_raid_progress(-1.0)
+	raids = raids.filter(func(r): return not r.get("done", false))
+	# Squads walk back and go off duty at their station.
+	for c in cops():
+		if c.returning:
+			var door: Vector2 = precincts[c.home]["station"] + Vector2(0, STATION_SIZE.y / 2.0 + 14.0)
+			if c.position.distance_to(door) < 40.0:
+				c.net_remove()
+			elif c.is_idle():
+				c.command_move(door)
+
+
+func _send_home(squad: Array) -> void:
+	for c in squad:
+		c.raid = null
+		c.returning = true
+		c.command_move(precincts[c.home]["station"] + Vector2(0, STATION_SIZE.y / 2.0 + 14.0))
+
+
 func _run_manhunt() -> void:
-	var force := cops()
+	# Raid squads and cops going off duty keep to their own job.
+	var force := cops().filter(func(c): return c.raid == null and not c.returning)
 	var wanted: Array = main.get_units().filter(func(u): return u.is_wanted() and not is_covered(u))
 	wanted.sort_custom(func(a, b): return a.heat > b.heat)
 

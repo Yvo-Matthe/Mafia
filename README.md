@@ -160,9 +160,16 @@ it and pick a racket:
 | Gambling Den | $2200 | $520 | 10% |
 
 (Pay is before the district's wealth multiplier.) A racket only pays while
-its family still holds the whole block. A raid shuts it for 4 hours, unless
-the precinct's chief is on your payroll, in which case his cops leave it
-alone. A family that takes over all eight buildings around a rival's racket
+its family still holds the whole block. Each hour the police may send a
+**raid squad**: four cops with red armbands walk from the precinct station
+to the racket (you get a warning and a map ping, and the racket flashes
+"RAID COMING"). Once they reach it they search the place for 12 seconds
+(a red bar on the racket); then it shuts for 4 hours. Shoot the squad down
+first and the racket stays open, but every gangster who shoots a cop is
+wanted at once. If the precinct's chief is on your payroll, no raid comes,
+and paying him while a squad is on its way calls it off. Click any cop on
+the street to see his name, precinct and what he's doing (cops can't be
+given orders). A family that takes over all eight buildings around a rival's racket
 takes the racket too. Each family's home district starts with four whole
 blocks, so the first rackets can open after the first payday.
 

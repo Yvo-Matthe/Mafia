@@ -54,6 +54,9 @@ func _draw() -> void:
 	var jail := _to_map(main.police.prison_pos())
 	draw_rect(Rect2(jail - Vector2(4, 3), Vector2(8, 6)), Color(0.6, 0.6, 0.62))
 	draw_rect(Rect2(jail - Vector2(4, 3), Vector2(8, 6)), Color(0.95, 0.95, 0.95), false, 1.0)
+	for l in main.backlots:
+		if l.raid_progress >= 0.0 and l.closed_hours == 0:
+			draw_rect(Rect2(_to_map(l.rect.position), _to_map(l.rect.size)).grow(2.0), Color(0.95, 0.25, 0.2), false, 2.0)
 	for c in main.police.cops():
 		draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
 	for u in main.get_units():

@@ -20,6 +20,9 @@ var kind := ""
 ## Hours the operation stays shut after a police raid.
 var closed_hours := 0
 var wealth := 1.0
+## How far a police raid squad has got searching the place, 0..1, or -1
+## when no raid is on its way (worked out on the host, streamed to others).
+var raid_progress := -1.0
 var highlighted := false:
 	set(v):
 		if v != highlighted:
@@ -109,6 +112,12 @@ func build(f: int, k: String) -> void:
 	queue_redraw()
 
 
+func set_raid_progress(p: float) -> void:
+	if absf(p - raid_progress) > 0.001:
+		raid_progress = p
+		queue_redraw()
+
+
 ## The police shut the operation down for a few hours.
 func raid() -> void:
 	closed_hours = GameData.RAID_CLOSED_HOURS
@@ -123,7 +132,8 @@ func tick_hour() -> void:
 
 
 func pack() -> int:
-	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9)
+	var raid_bits := 0 if raid_progress < 0.0 else 1 + clampi(int(raid_progress * 14.0), 0, 14)
+	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9) | (raid_bits << 12)
 
 
 func unpack(v: int) -> void:
@@ -132,6 +142,8 @@ func unpack(v: int) -> void:
 	var new_kind: String = GameData.ILLEGAL_ORDER[k] if k >= 0 else ""
 	var new_closed := (v >> 5) & 15
 	var new_holder := ((v >> 9) & 7) - 1
+	var raid_bits := (v >> 12) & 15
+	set_raid_progress(-1.0 if raid_bits == 0 else (raid_bits - 1) / 14.0)
 	if [new_owner, new_kind, new_closed, new_holder] != [owner_family, kind, closed_hours, _holder]:
 		owner_family = new_owner
 		kind = new_kind
@@ -168,7 +180,8 @@ func _draw() -> void:
 		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon.darkened(0.5))
 		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon, false, 2.0)
 		draw_string(font, Vector2(rect.position.x, rect.position.y + 25.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, neon.lightened(0.4))
-		draw_string(font, Vector2(rect.position.x, rect.get_center().y + 12.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 26, neon.lightened(0.2))
+		if raid_progress < 0.0 or closed_hours > 0:
+			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 12.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 26, neon.lightened(0.2))
 		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), "$%d/h" % income_per_hour(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, Color(0.95, 0.85, 0.4) if lit else Color(0.5, 0.5, 0.5))
 		draw_rect(rect, fc, false, 4.0)
 		if closed_hours > 0:
@@ -178,5 +191,13 @@ func _draw() -> void:
 			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 4.0), "RAIDED", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 14, Color(0.1, 0.1, 0.1))
 		elif _holder != owner_family:
 			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 30.0), "BLOCK LOST", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, Color(0.95, 0.4, 0.35))
+		if raid_progress >= 0.0 and closed_hours == 0:
+			# A raid squad is on its way, or already searching the place.
+			var blink := int(Time.get_ticks_msec() / 300) % 2 == 0
+			draw_rect(rect.grow(2.0), Color(0.95, 0.2, 0.2) if blink else Color(0.3, 0.5, 1.0), false, 4.0)
+			var bar := Rect2(rect.position + Vector2(10, rect.size.y - 34.0), Vector2(rect.size.x - 20.0, 8.0))
+			draw_rect(bar, Color(0, 0, 0, 0.7))
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * raid_progress, bar.size.y)), Color(0.95, 0.3, 0.25))
+			draw_string(font, Vector2(rect.position.x, bar.position.y - 4.0), "RAID COMING" if raid_progress <= 0.0 else "BEING RAIDED", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, Color(1.0, 0.5, 0.45))
 	if highlighted:
 		draw_rect(rect.grow(6.0), Color(0.45, 1.0, 0.45), false, 2.0)
