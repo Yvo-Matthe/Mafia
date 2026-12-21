@@ -1,7 +1,8 @@
 class_name BackLot
 extends Node2D
 ## The empty lot in the middle of a city block. It opens up to a family that
-## holds all eight buildings around it, which can then set up an illegal
+## holds every business around it (eight, or seven where a police station,
+## the prison or City Hall takes a spot), which can then set up an illegal
 ## operation there: a distillery, a numbers den or a gambling den. The
 ## operation pays every hour while its family still holds the whole block
 ## and the police haven't shut it down. Whoever takes the whole block takes
@@ -10,7 +11,7 @@ extends Node2D
 var index := 0
 var district := 0
 var rect := Rect2()
-## The eight buildings around the lot.
+## The businesses around the lot: eight, or seven next to a public building.
 var ring: Array = []
 ## The family running the operation, or NEUTRAL while the lot is vacant.
 var owner_family := GameData.NEUTRAL
@@ -45,7 +46,7 @@ func type_name() -> String:
 	return GameData.ILLEGAL_TYPES[kind]["name"] if kind != "" else "Vacant lot"
 
 
-## The family holding all eight buildings, or NEUTRAL.
+## The family holding every business around the lot, or NEUTRAL.
 func holder() -> int:
 	return _holder
 
@@ -92,7 +93,7 @@ func build_error(f: int, k: String, money: float) -> String:
 	if not GameData.ILLEGAL_TYPES.has(k):
 		return "No such operation"
 	if _holder != f:
-		return "Hold all eight buildings around this lot first (we hold %d)" % held_count(f)
+		return "Hold all %d businesses around this lot first (we hold %d)" % [ring.size(), held_count(f)]
 	if kind != "":
 		return "There's already a %s here" % type_name()
 	var cost: int = GameData.ILLEGAL_TYPES[k]["cost"]

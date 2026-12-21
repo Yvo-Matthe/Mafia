@@ -149,7 +149,31 @@ const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office
 # --- Prison -----------------------------------------------------------------------
 # Arrested gangsters sit in the city prison, then walk home from its gate.
 # A gangster of ours standing at the gate can bail them all out early.
-const PRISON_CROSSING := Vector2i(8, 6)  # the street crossing it stands on
+const PRISON_CROSSING := Vector2i(8, 6)  # the street crossing its gate faces
+## The block (column, row) and lot (0-2, 0-2) of City Hall, in the City Hall
+## district.
+const CITY_HALL_BLOCK := Vector2i(10, 4)
+const CITY_HALL_LOT := Vector2i(1, 0)
+
+
+## Public buildings that take one of the eight spots around a block's
+## middle lot: a police station by the crossing in the middle of every
+## precinct, the prison and City Hall. Nobody can take them over, so the
+## block's other buildings are enough to open its middle lot. Each entry is
+## {kind: "station" / "prison" / "city_hall", block: Vector2i, lot: Vector2i,
+## precinct (stations only)}. A station or the prison takes the bottom-left
+## lot of the block above and right of its crossing, so its door opens onto
+## that crossing.
+static func special_lots() -> Array:
+	var out := []
+	var span := Vector2i(COLS / PRECINCT_COLS, ROWS / PRECINCT_ROWS)
+	for r in PRECINCT_ROWS:
+		for c in PRECINCT_COLS:
+			var cross := Vector2i(c * span.x + span.x / 2, r * span.y + span.y / 2)
+			out.append({"kind": "station", "block": cross + Vector2i(0, -1), "lot": Vector2i(0, 2), "precinct": r * PRECINCT_COLS + c})
+	out.append({"kind": "prison", "block": PRISON_CROSSING + Vector2i(0, -1), "lot": Vector2i(0, 2)})
+	out.append({"kind": "city_hall", "block": CITY_HALL_BLOCK, "lot": CITY_HALL_LOT})
+	return out
 const BAIL_COST := 250  # per gangster
 const PRISON_REACH := 140.0
 

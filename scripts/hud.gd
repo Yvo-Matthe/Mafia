@@ -566,14 +566,16 @@ func _update_lot_panel() -> void:
 	if l.kind == "":
 		_biz_title.text = "Vacant lot in %s" % dname
 		if l.holder() == p:
-			lines.append("We hold all eight buildings around it. Start a racket here:")
+			lines.append("We hold all %d businesses around it. Start a racket here:" % l.ring.size())
 			for k in GameData.ILLEGAL_ORDER:
 				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
 				lines.append("%s: $%d per hour, %d%% raid risk each hour" % [info["name"], roundi(info["income"] * l.wealth), roundi(info["raid"] * 100.0)])
 			lines.append("Pay off the precinct chief and the cops won't raid it.")
 		else:
-			lines.append("Take over all eight buildings around this lot to open")
-			lines.append("an illegal racket here. We hold %d of 8." % l.held_count(p))
+			lines.append("Take over all %d businesses around this lot to open" % l.ring.size())
+			lines.append("an illegal racket here. We hold %d of %d." % [l.held_count(p), l.ring.size()])
+			if l.ring.size() < 8:
+				lines.append("The public building on this block can't be taken and doesn't count.")
 			if l.holder() >= 0:
 				lines.append("The %ss hold the whole block." % GameData.FAMILY_SHORT[l.holder()])
 	else:
@@ -584,7 +586,7 @@ func _update_lot_panel() -> void:
 		if l.holder() != l.owner_family:
 			lines.append("Earns nothing until its family holds the whole block again")
 		if l.owner_family != p:
-			lines.append("Take all eight buildings around it and it's ours")
+			lines.append("Take all %d businesses around it and it's ours" % l.ring.size())
 		lines.append("%d%% chance of a raid each hour unless the precinct chief is paid" % roundi(GameData.ILLEGAL_TYPES[l.kind]["raid"] * 100.0))
 	_biz_info.text = "\n".join(lines)
 	_lot_row.visible = l.kind == "" and l.holder() == p
@@ -652,7 +654,7 @@ func _update_business_panel() -> void:
 	if not ins.is_empty():
 		lines.append("Inside: " + ", ".join(ins))
 	var lot = main.backlots[b.block]
-	lines.append("Block: we hold %d of 8%s" % [lot.held_count(p), "  (the middle lot is open to us)" if lot.holder() == p else ""])
+	lines.append("Block: we hold %d of %d%s" % [lot.held_count(p), lot.ring.size(), "  (the middle lot is open to us)" if lot.holder() == p else ""])
 	if b.owner_family != p:
 		lines.append("Select crew and right-click it: they go inside and take it over")
 	_biz_info.text = "\n".join(lines)
