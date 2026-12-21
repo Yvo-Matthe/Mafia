@@ -473,7 +473,7 @@ func _physics_process(delta: float) -> void:
 		if not home.is_secured_by(family) or home.contested:
 			command_enter(home)
 	var step := Vector2.ZERO
-	var speed: float = stats["speed"]
+	var speed: float = stats["speed"] * GameData.MOVE_SPEED
 	if attack_target != null:
 		var to_target := attack_target.position - position
 		var reach: float = attack_range() + radius + attack_target.radius
@@ -617,7 +617,8 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(-radius, radius * 0.75), stats["letter"], HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, int(radius * 1.1), Color(0.05, 0.05, 0.05))
 
-	if selected or hp < max_hp:
+	# Cops always show how hurt they are, so you can pick off a raid squad.
+	if selected or hp < max_hp or family == GameData.POLICE:
 		var w := radius * 2.4
 		var frac: float = clampf(hp / max_hp, 0.0, 1.0)
 		var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))

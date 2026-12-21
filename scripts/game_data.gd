@@ -151,7 +151,11 @@ const NEWSPAPER := "The City Gazette"
 const START_HOUR := 8.0
 const NIGHT_SIGHT := 0.65  # spot ranges are this much shorter at night
 const CHIEF_OFFICE_HOURS := Vector2(7.0, 19.0)  # leaves home, leaves the office
-const CHIEF_SPEED := 70.0
+## Everyone on foot walks at this share of the speeds listed here (gangster
+## types, cops, chiefs, civilians), so fights are easier to catch. 1.0 = the
+## old pace.
+const MOVE_SPEED := 0.7
+const CHIEF_SPEED := 70.0 * MOVE_SPEED
 const BRIBE_REACH := 110.0  # one of our crew must be this close to the chief
 const CHIEF_HP := 120.0
 const HEAT_PER_CHIEF_KILL := 4.0  # on top of being wanted for shooting at him
