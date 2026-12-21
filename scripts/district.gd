@@ -9,7 +9,7 @@ signal controller_changed(district: District, previous: int)
 const LOT_COLS := 3
 const LOT_ROWS := 3
 const LOT_GAP := 8.0
-const SIDEWALK := 10.0
+const SIDEWALK := GameData.SIDEWALK
 
 var index := 0
 var district_name := ""
@@ -142,8 +142,12 @@ func _draw() -> void:
 	var tint := Color(0.2, 0.2, 0.21)
 	if who != GameData.NEUTRAL:
 		tint = tint.lerp(GameData.FAMILY_COLORS[who], 0.22)
+	var pavement := Color(0.36, 0.35, 0.33)
+	if who != GameData.NEUTRAL:
+		pavement = pavement.lerp(GameData.FAMILY_COLORS[who], 0.15)
 	for b in blocks:
-		draw_rect(b, tint)  # sidewalk
+		draw_rect(b, pavement)  # sidewalk
+		draw_rect(b, Color(0.55, 0.54, 0.5), false, 2.0)  # kerb
 		draw_rect(b.grow(-SIDEWALK + 2.0), tint.darkened(0.2))
 	if who != GameData.NEUTRAL:
 		draw_rect(rect.grow(GameData.STREET / 2.0 - 6.0), GameData.FAMILY_COLORS[who], false, 3.0)

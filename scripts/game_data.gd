@@ -5,7 +5,8 @@ extends RefCounted
 # The city is a grid of blocks; every 2 x 2 blocks form one named district.
 # A block is 3 x 3 lots: eight buildings around an empty lot in the middle.
 const BLOCK := Vector2(360, 360)
-const STREET := 80.0
+const STREET := 110.0  # road width, kept free for traffic; people use the sidewalks
+const SIDEWALK := 22.0  # walkway round the edge of every block
 const COLS := 16  # blocks across
 const ROWS := 12  # blocks down
 const DISTRICT_SPAN := 2  # blocks per district side

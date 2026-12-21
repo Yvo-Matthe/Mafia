@@ -1,17 +1,24 @@
 class_name Nav
 extends RefCounted
-## Where people can walk: the streets and the sidewalks around each block,
-## never through the buildings. The city is a regular grid, so this needs no
-## navmesh: a block's buildings are one rectangle, and the street crossings
-## between blocks make a lattice to route along.
+## Where people can walk: the sidewalks round each block, and across the
+## road only at the crossings at street corners. The road itself stays free
+## (for traffic later), and nobody walks through the buildings.
+##
+## The city is a regular grid, so this needs no navmesh. Everything that
+## can't be walked on is a rectangle: each block's buildings, and each
+## stretch of road between two crossings. Walkers route over a lattice of
+## sidewalk corners, where every neighbour can be reached in a straight line.
 ##
 ## Everything here is pure arithmetic on GameData constants, so every
 ## player's game gets the same answers (the chiefs' walks depend on it).
 
-## How far into a block a walker's centre may go: the outer part of the
-## sidewalk. Doors sit 2 px in, so they stay reachable.
-const INSET := 4.0
-## How far a path's waypoint must be from a moving goal before re-routing.
+## How far a walker's centre keeps from the road edge and from the
+## buildings: the usable part of the sidewalk lies between the two.
+const ROAD_EDGE := 6.0
+const WALL_EDGE := 4.0
+## Distance in from the block edge of the sidewalk lattice's lines.
+const LANE := (ROAD_EDGE + GameData.SIDEWALK - WALL_EDGE) / 2.0
+## How far a path's last waypoint must be from a moving goal before re-routing.
 const REPATH := 40.0
 
 
@@ -19,64 +26,130 @@ static func step() -> Vector2:
 	return GameData.BLOCK + Vector2(GameData.STREET, GameData.STREET)
 
 
-## The solid part of block (col, row): its buildings and back lot.
-static func obstacle(col: int, row: int) -> Rect2:
-	var r := Rect2(Vector2(GameData.STREET, GameData.STREET) + Vector2(col, row) * step(), GameData.BLOCK)
-	return r.grow(-INSET)
+static func block_rect(col: int, row: int) -> Rect2:
+	return Rect2(Vector2(GameData.STREET, GameData.STREET) + Vector2(col, row) * step(), GameData.BLOCK)
 
 
-## The block whose solid part holds `p`, or (-1, -1) on a street or sidewalk.
-static func block_at(p: Vector2) -> Vector2i:
+static func crossing(c: Vector2i) -> Vector2:
+	return Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(c) * step()
+
+
+## The walk-over area of crossing c: the junction plus a sidewalk's width of
+## road on each side of it, where the zebra stripes are painted.
+static func crosswalk_rect(c: Vector2i) -> Rect2:
+	var half := GameData.STREET / 2.0 + GameData.SIDEWALK
+	return Rect2(crossing(c) - Vector2(half, half), Vector2(half, half) * 2.0)
+
+
+## Every solid rectangle in the grid cells from c0 to c1 (inclusive): block
+## buildings, and the stretches of road between crosswalks.
+static func _solids(c0: Vector2i, c1: Vector2i) -> Array:
+	var out := []
 	var s := step()
-	var local := p - Vector2(GameData.STREET, GameData.STREET)
-	var c := int(floor(local.x / s.x))
-	var r := int(floor(local.y / s.y))
-	if c < 0 or r < 0 or c >= GameData.COLS or r >= GameData.ROWS:
-		return Vector2i(-1, -1)
-	var o := obstacle(c, r)
-	if p.x > o.position.x and p.x < o.end.x and p.y > o.position.y and p.y < o.end.y:
-		return Vector2i(c, r)
-	return Vector2i(-1, -1)
+	var sw := GameData.SIDEWALK
+	for r in range(maxi(c0.y, 0), mini(c1.y, GameData.ROWS) + 1):
+		for c in range(maxi(c0.x, 0), mini(c1.x, GameData.COLS) + 1):
+			var cross := crossing(Vector2i(c, r))
+			if c < GameData.COLS and r < GameData.ROWS:
+				out.append(block_rect(c, r).grow(-(sw - WALL_EDGE)))
+			if c < GameData.COLS:  # road east of this crossing
+				out.append(Rect2(cross.x + GameData.STREET / 2.0 + sw, cross.y - GameData.STREET / 2.0 - ROAD_EDGE,
+					GameData.BLOCK.x - 2.0 * sw, GameData.STREET + 2.0 * ROAD_EDGE))
+			if r < GameData.ROWS:  # road south of this crossing
+				out.append(Rect2(cross.x - GameData.STREET / 2.0 - ROAD_EDGE, cross.y + GameData.STREET / 2.0 + sw,
+					GameData.STREET + 2.0 * ROAD_EDGE, GameData.BLOCK.y - 2.0 * sw))
+	return out
+
+
+## The grid cell (crossing index) whose block or roads hold `p`.
+static func _cell(p: Vector2) -> Vector2i:
+	var s := step()
+	return Vector2i(int(floor((p.x - GameData.STREET / 2.0) / s.x)), int(floor((p.y - GameData.STREET / 2.0) / s.y)))
+
+
+static func _solids_near(p: Vector2) -> Array:
+	var c := _cell(p)
+	return _solids(c - Vector2i(1, 1), c + Vector2i(1, 1))
+
+
+static func _inside(p: Vector2, r: Rect2) -> bool:
+	return p.x > r.position.x and p.x < r.end.x and p.y > r.position.y and p.y < r.end.y
 
 
 static func walkable(p: Vector2) -> bool:
-	return block_at(p).x < 0
+	if p.x < 0.0 or p.y < 0.0 or p.x > GameData.WORLD_SIZE.x or p.y > GameData.WORLD_SIZE.y:
+		return false
+	# Arithmetic version of "inside none of _solids()", as this runs for
+	# every walker every frame.
+	var ox := _along(p.x, GameData.BLOCK.x)
+	var oy := _along(p.y, GameData.BLOCK.y)
+	if ox < 0.0 and oy < 0.0:
+		return true  # the junction itself
+	var sw := GameData.SIDEWALK
+	if ox < 0.0:
+		return oy <= sw or oy >= GameData.BLOCK.y - sw  # on a crosswalk
+	if oy < 0.0:
+		return ox <= sw or ox >= GameData.BLOCK.x - sw
+	var wall := sw - WALL_EDGE
+	if ox > wall and ox < GameData.BLOCK.x - wall and oy > wall and oy < GameData.BLOCK.y - wall:
+		return false  # in the buildings
+	if (oy < ROAD_EDGE or oy > GameData.BLOCK.y - ROAD_EDGE) and ox > sw and ox < GameData.BLOCK.x - sw:
+		return false  # right at the kerb
+	if (ox < ROAD_EDGE or ox > GameData.BLOCK.x - ROAD_EDGE) and oy > sw and oy < GameData.BLOCK.y - sw:
+		return false
+	return true
 
 
-## `p` if it is walkable, otherwise the nearest point on the sidewalk.
+## How far into its block `v` lies along one axis, or -1 on the road.
+static func _along(v: float, block: float) -> float:
+	var s := block + GameData.STREET
+	var d := fposmod(v - GameData.STREET / 2.0, s)
+	var o := d - GameData.STREET / 2.0
+	return o if o >= 0.0 and o <= block else -1.0
+
+
+## `p` if it is walkable, otherwise the nearest sidewalk or crosswalk spot.
 static func nearest_walkable(p: Vector2) -> Vector2:
 	p = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
-	var b := block_at(p)
-	if b.x < 0:
+	if walkable(p):
 		return p
-	var o := obstacle(b.x, b.y)
-	var left := p.x - o.position.x
-	var right := o.end.x - p.x
-	var top := p.y - o.position.y
-	var bottom := o.end.y - p.y
-	var m := minf(minf(left, right), minf(top, bottom))
-	if m == left:
-		return Vector2(o.position.x - 0.5, p.y)
-	if m == right:
-		return Vector2(o.end.x + 0.5, p.y)
-	if m == top:
-		return Vector2(p.x, o.position.y - 0.5)
-	return Vector2(p.x, o.end.y + 0.5)
+	var solids := _solids_near(p)
+	var holding := solids.filter(func(r): return _inside(p, r))
+	if holding.is_empty():
+		return p
+	# Step out of each wall that holds us; if that lands in another one, step
+	# out of that too. The nearest spot that is clear wins.
+	var best := p
+	var best_d := INF
+	var frontier := [p]
+	for depth in 3:
+		var next := []
+		for q in frontier:
+			for r in solids:
+				if not _inside(q, r):
+					continue
+				for c in [Vector2(r.position.x - 0.5, q.y), Vector2(r.end.x + 0.5, q.y), Vector2(q.x, r.position.y - 0.5), Vector2(q.x, r.end.y + 0.5)]:
+					var d: float = p.distance_to(c)
+					if d >= best_d:
+						continue
+					if walkable(c):
+						best = c
+						best_d = d
+					else:
+						next.append(c)
+		if best_d < INF:
+			return best
+		frontier = next
+	return best
 
 
-## Whether a straight walk from a to b stays out of every building.
+## Whether a straight walk from a to b stays on sidewalks and crosswalks.
 static func segment_clear(a: Vector2, b: Vector2) -> bool:
-	var s := step()
-	var lo := Vector2(minf(a.x, b.x), minf(a.y, b.y)) - Vector2(GameData.STREET, GameData.STREET)
-	var hi := Vector2(maxf(a.x, b.x), maxf(a.y, b.y)) - Vector2(GameData.STREET, GameData.STREET)
-	var c0 := maxi(int(floor(lo.x / s.x)), 0)
-	var c1 := mini(int(floor(hi.x / s.x)), GameData.COLS - 1)
-	var r0 := maxi(int(floor(lo.y / s.y)), 0)
-	var r1 := mini(int(floor(hi.y / s.y)), GameData.ROWS - 1)
-	for r in range(r0, r1 + 1):
-		for c in range(c0, c1 + 1):
-			if _segment_hits(a, b, obstacle(c, r)):
-				return false
+	var lo := _cell(Vector2(minf(a.x, b.x), minf(a.y, b.y)))
+	var hi := _cell(Vector2(maxf(a.x, b.x), maxf(a.y, b.y)))
+	for r in _solids(lo - Vector2i(1, 1), hi + Vector2i(1, 1)):
+		if _segment_hits(a, b, r):
+			return false
 	return true
 
 
@@ -102,42 +175,61 @@ static func _segment_hits(a: Vector2, b: Vector2, rect: Rect2) -> bool:
 	return true
 
 
-static func crossing(c: Vector2i) -> Vector2:
-	return Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(c) * step()
+## Lattice line k across (0 .. 2*COLS-1): the sidewalk just inside the left
+## or right edge of a block column. Lines down work the same way.
+static func _line_x(k: int) -> float:
+	return GameData.STREET + (k / 2) * step().x + (LANE if k % 2 == 0 else GameData.BLOCK.x - LANE)
 
 
-## The street crossings at the corners of the grid cell around `p` that a
-## straight walk from `p` reaches.
-static func _corners(p: Vector2) -> Array:
-	var s := step()
-	var i := clampi(int(floor((p.x - GameData.STREET / 2.0) / s.x)), 0, GameData.COLS - 1)
-	var j := clampi(int(floor((p.y - GameData.STREET / 2.0) / s.y)), 0, GameData.ROWS - 1)
-	var all := [Vector2i(i, j), Vector2i(i + 1, j), Vector2i(i, j + 1), Vector2i(i + 1, j + 1)]
-	var out := all.filter(func(c): return segment_clear(p, crossing(c)))
+static func _line_y(k: int) -> float:
+	return GameData.STREET + (k / 2) * step().y + (LANE if k % 2 == 0 else GameData.BLOCK.y - LANE)
+
+
+## The two lattice lines closest to v.
+static func _near_lines(v: float, count: int, line: Callable) -> Array:
+	var best := []
+	for k in count:
+		best.append([absf(line.call(k) - v), k])
+	best.sort()
+	return [best[0][1], best[1][1]]
+
+
+static func _node(i: int, j: int) -> Vector2:
+	return Vector2(_line_x(i), _line_y(j))
+
+
+## Lattice corners next to `p` that a straight walk from `p` reaches.
+static func _entries(p: Vector2) -> Array:
+	var all := []
+	for i in _near_lines(p.x, 2 * GameData.COLS, _line_x):
+		for j in _near_lines(p.y, 2 * GameData.ROWS, _line_y):
+			all.append(Vector2i(i, j))
+	var out := all.filter(func(n): return segment_clear(p, _node(n.x, n.y)))
 	return out if not out.is_empty() else all
 
 
-## Waypoints from `a` to `b` along streets and sidewalks, ending with `b`
-## (moved out of any building). Goes straight when nothing is in the way,
-## otherwise to a nearby crossing, along one street, round one corner, along
-## the other and on to `b`; corners that can be cut are cut.
+## Waypoints from `a` to `b` over sidewalks and crosswalks, ending with `b`
+## (moved onto the sidewalk if it was in a building or on the road). Goes
+## straight when nothing is in the way, otherwise to a nearby sidewalk
+## corner, along one line of sidewalks, round one corner, along the other
+## and on to `b`; corners that can be cut are cut.
 static func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	b = nearest_walkable(b)
 	if segment_clear(a, b):
 		return PackedVector2Array([b])
 	var best := []
 	var best_len := INF
-	for cs in _corners(a):
-		for cg in _corners(b):
-			var ps := crossing(cs)
-			var pg := crossing(cg)
+	for ns in _entries(a):
+		for ng in _entries(b):
+			var ps := _node(ns.x, ns.y)
+			var pg := _node(ng.x, ng.y)
 			var length := a.distance_to(ps) + absf(ps.x - pg.x) + absf(ps.y - pg.y) + pg.distance_to(b)
 			if length < best_len:
 				best_len = length
-				best = [cs, cg]
-	var ps := crossing(best[0])
-	var pg := crossing(best[1])
-	# Turn the corner where the first leg runs along the street we're on.
+				best = [ps, pg]
+	var ps: Vector2 = best[0]
+	var pg: Vector2 = best[1]
+	# Turn the corner so the first leg runs along the sidewalk we're on.
 	var turn := Vector2(pg.x, ps.y)
 	if absf(a.x - ps.x) < absf(a.y - ps.y):
 		turn = Vector2(ps.x, pg.y)
@@ -157,13 +249,3 @@ static func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
 		here = raw[far]
 		k = far + 1
 	return out
-
-
-## Total length of a walk through `points`, starting at `from`.
-static func path_length(from: Vector2, points: PackedVector2Array) -> float:
-	var total := 0.0
-	var here := from
-	for p in points:
-		total += here.distance_to(p)
-		here = p
-	return total

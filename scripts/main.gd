@@ -2770,5 +2770,21 @@ func _draw() -> void:
 				draw_line(Vector2(x, y + 3), Vector2(x + 24, y + 3), dash, 2.0)
 			else:
 				draw_line(Vector2(x, y), Vector2(x + 16, y), Color(0.6, 0.6, 0.6, 0.25), 2.0)
+	# Zebra crossings at every corner: the only place people cross the road.
+	var zebra := Color(0.85, 0.85, 0.8, 0.55)
+	var sw := GameData.SIDEWALK
+	var half := GameData.STREET / 2.0
+	for r in GameData.ROWS + 1:
+		for c in GameData.COLS + 1:
+			var at := Nav.crossing(Vector2i(c, r))
+			for k in range(int(-half) + 6, int(half) - 4, 12):
+				if c < GameData.COLS:
+					draw_rect(Rect2(at.x + half + 3.0, at.y + k, sw - 6.0, 6.0), zebra)
+				if c > 0:
+					draw_rect(Rect2(at.x - half - sw + 3.0, at.y + k, sw - 6.0, 6.0), zebra)
+				if r < GameData.ROWS:
+					draw_rect(Rect2(at.x + k, at.y + half + 3.0, 6.0, sw - 6.0), zebra)
+				if r > 0:
+					draw_rect(Rect2(at.x + k, at.y - half - sw + 3.0, 6.0, sw - 6.0), zebra)
 	draw_rect(Rect2(Vector2.ZERO, GameData.WORLD_SIZE), Color(0.3, 0.3, 0.32), false, 6.0)
 
