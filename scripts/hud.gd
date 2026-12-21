@@ -57,6 +57,10 @@ var _lot_row: HBoxContainer
 var _lot_buttons := {}  # operation kind -> Button
 var _bank_row: HBoxContainer
 var _bank_buttons := {}  # "deposit" / "withdraw" -> Button
+## Shown whenever one of our crew stands at a bank door.
+var _bank_bar: PanelContainer
+var _bank_bar_label: Label
+var _bank_bar_buttons := {}  # "deal" / "deposit" / "withdraw" -> Button
 var _territory: PanelContainer
 var _territory_grid: GridContainer
 var _territory_totals: Label
@@ -128,6 +132,12 @@ func _ready() -> void:
 	_gift_btn.pressed.connect(func(): main.request_gift())
 	_gift_btn.visible = not main.allies_of(main.local_family).is_empty()
 	screens.add_child(_gift_btn)
+	var bank_btn := Button.new()
+	_key_button(bank_btn, "Banks", "find_bank")
+	bank_btn.tooltip_text = "Show the next bank on the map. Send one of our crew to its door to deposit, withdraw or buy the manager to launder dirty money."
+	bank_btn.focus_mode = Control.FOCUS_NONE
+	bank_btn.pressed.connect(func(): main.find_next_bank())
+	screens.add_child(bank_btn)
 	var pause_btn := Button.new()
 	_key_button(pause_btn, "Pause", "pause")
 	pause_btn.tooltip_text = "Freeze the match. Online it pauses for every player."
@@ -306,11 +316,13 @@ func _refresh_key_hints() -> void:
 		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: home · %s: hide this menu\n" +
 		"Click a business: details, %s: buy it out · Click a middle lot: start a racket\n" +
 		"Click a station or chief, %s: bribe · Click the prison, %s: bail out our crew\n" +
+		"Banks (%s finds one): send crew to the door, then %s deposit, %s withdraw, %s buy the manager to launder\n" +
 		"Rivals look like civilians until spotted · %s: territory · %s / Esc: pause · %s/%s: quick save/load · %s: saves") % [
 		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_hitman"),
 		_range_hint("group_save_1", "group_save_9"), _range_hint("group_1", "group_9"),
 		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("home"), h.call("hire_menu"),
 		h.call("takeover"), h.call("bribe"), h.call("bribe"),
+		h.call("find_bank"), h.call("bank_deposit"), h.call("bank_withdraw"), h.call("bribe"),
 		h.call("territory"), h.call("pause"), h.call("quick_save"), h.call("quick_load"), h.call("saves")]
 	if not main.allies_of(main.local_family).is_empty():
 		_help.text += "\nAllies: %s calls them to the mouse · %s gives the poorest ally $%d" % [h.call("ping"), h.call("gift"), GameData.GIFT_AMOUNT]
@@ -423,15 +435,59 @@ func _build_business_panel(root: Control) -> void:
 	_bank_row = HBoxContainer.new()
 	_bank_row.visible = false
 	col.add_child(_bank_row)
-	for a in [["deposit", "Deposit $%d  [D]" % GameData.BANK_MOVE], ["withdraw", "Withdraw $%d  [W]" % GameData.BANK_MOVE]]:
+	for a in [["deposit", "Deposit $%d" % GameData.BANK_MOVE, "bank_deposit"], ["withdraw", "Withdraw $%d" % GameData.BANK_MOVE, "bank_withdraw"]]:
 		var b := Button.new()
-		b.text = a[1]
+		_key_button(b, a[1], a[2])
 		b.custom_minimum_size = Vector2(170, 34)
 		b.focus_mode = Control.FOCUS_NONE
 		var action: String = a[0]
 		b.pressed.connect(func(): main.bank_selected(action))
 		_bank_row.add_child(b)
 		_bank_buttons[action] = b
+	_build_bank_bar(root)
+
+
+## A bar under the top bar that pops up while our crew is at a bank door.
+func _build_bank_bar(root: Control) -> void:
+	_bank_bar = PanelContainer.new()
+	_bank_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_bank_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_bank_bar.offset_top = 96
+	var style := _panel_style()
+	style.border_color = Color(0.4, 0.75, 0.4)
+	style.set_border_width_all(2)
+	_bank_bar.add_theme_stylebox_override("panel", style)
+	_bank_bar.visible = false
+	root.add_child(_bank_bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	_bank_bar.add_child(row)
+	_bank_bar_label = _label(row, 16, Color(0.75, 0.95, 0.7))
+	for a in [["deposit", "Deposit $%d" % GameData.BANK_MOVE, "bank_deposit"], ["withdraw", "Withdraw $%d" % GameData.BANK_MOVE, "bank_withdraw"], ["deal", "Buy the manager", "bribe"]]:
+		var b := Button.new()
+		_key_button(b, a[1], a[2])
+		b.focus_mode = Control.FOCUS_NONE
+		var action: String = a[0]
+		b.pressed.connect(func(): main.bank_action(main.bank_with_crew(main.local_family), action))
+		row.add_child(b)
+		_bank_bar_buttons[action] = b
+
+
+func _update_bank_bar() -> void:
+	var p: int = main.local_family
+	var k = main.bank_with_crew(p)
+	_bank_bar.visible = k != null and main.selected_bank != k and not main.eliminated[p]
+	if not _bank_bar.visible:
+		return
+	_bank_bar_label.text = "Our crew is at %s · account $%s" % [k.bank_name, GameData.money_text(main.savings[p])]
+	for a in _bank_bar_buttons:
+		var e: String = main.bank_error(p, k.index, a)
+		var b: Button = _bank_bar_buttons[a]
+		b.disabled = e != ""
+		b.tooltip_text = e
+	var deal: Button = _bank_bar_buttons["deal"]
+	deal.visible = k.launderer != p
+	deal.text = "%s $%d  [%s]" % ["Buy the manager away" if k.launderer >= 0 else "Buy the manager to launder", k.deal_cost(p), Keys.hint("bribe")]
 
 
 func _build_territory(root: Control) -> void:
@@ -812,12 +868,12 @@ func _update_bank_panel() -> void:
 	else:
 		lines.append("Buy the manager and he washes up to $%d of our dirty money an hour" % GameData.BANK_LAUNDER)
 		lines.append("into our account, keeping %d%%." % roundi(GameData.BANK_LAUNDER_CUT * 100.0))
-	lines.append("One of our crew has to be at the door.")
+	lines.append("One of our crew has to be at the door: right-click near it to send them.")
 	_biz_info.text = "\n".join(lines)
 	var err: String = main.bank_error(p, k.index, "deal")
 	_biz_button.visible = k.launderer != p
 	_biz_button.disabled = err != ""
-	_biz_button.text = "%s: $%d  [B]" % ["Buy the manager away" if k.launderer >= 0 else "Buy the manager", k.deal_cost(p)]
+	_biz_button.text = "%s: $%d  [%s]" % ["Buy the manager away" if k.launderer >= 0 else "Buy the manager", k.deal_cost(p), Keys.hint("bribe")]
 	_biz_button.tooltip_text = err
 	_bank_row.visible = true
 	for a in _bank_buttons:
@@ -832,6 +888,10 @@ func _update_business_panel() -> void:
 	_renew_button.visible = false
 	if main.selected_cop != null and not (is_instance_valid(main.selected_cop) and main.selected_cop.hp > 0.0):
 		main.selected_cop = null
+	if main.selected_bank != null:
+		_biz_panel.visible = true
+		_update_bank_panel()
+		return
 	if main.selected_cop != null:
 		_biz_panel.visible = true
 		_update_cop_panel()
@@ -1099,6 +1159,7 @@ func _process(delta: float) -> void:
 			_selection.text += "  ·  %d wanted by the police" % wanted_sel
 
 	_update_business_panel()
+	_update_bank_bar()
 	if _territory.visible:
 		_territory_timer -= delta
 		if _territory_timer <= 0.0:

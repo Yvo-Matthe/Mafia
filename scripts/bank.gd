@@ -23,7 +23,7 @@ func setup(i: int, r: Rect2) -> void:
 	bank_name = GameData.BANKS[i]["name"]
 	rect = r
 	name = "Bank_%d" % i
-	z_index = 1
+	z_index = 2
 
 
 ## The front door, on the street side (banks take the top-right lot).
@@ -62,10 +62,17 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2(r.position.x + 14 + k * (r.size.x - 34) / 4.0, top + 14), Vector2(6, 18)), Color(0.88, 0.86, 0.8))
 	draw_rect(Rect2(Vector2(r.get_center().x - 7, r.position.y), Vector2(14, 5)), Color(0.25, 0.2, 0.14))
 	# A big dollar sign, in the launderer's colour once a family runs it.
-	var col := Color(0.2, 0.36, 0.22)
+	var col := Color(0.15, 0.5, 0.2)
 	if launderer >= 0:
 		col = GameData.FAMILY_COLORS[launderer]
 	draw_string(font, Vector2(r.position.x, r.get_center().y + 18), "$", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 34, col)
 	draw_string(font, Vector2(r.position.x, r.end.y - 6.0), "BANK", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(0.12, 0.12, 0.1))
+	# A green sign over the door with the bank's name, readable from afar.
+	var label := "$ " + bank_name
+	var w := maxf(r.size.x + 20.0, font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16.0)
+	var sign := Rect2(Vector2(r.get_center().x - w / 2.0, r.position.y - 30), Vector2(w, 20))
+	draw_rect(sign, Color(0.12, 0.38, 0.18))
+	draw_rect(sign, Color(1.0, 0.85, 0.35), false, 2.0)
+	draw_string(font, Vector2(sign.position.x, sign.end.y - 5), label, HORIZONTAL_ALIGNMENT_CENTER, sign.size.x, 12, Color(1.0, 0.92, 0.55))
 	if highlighted:
 		draw_rect(r.grow(6.0), Color(1, 0.95, 0.5), false, 3.0)
