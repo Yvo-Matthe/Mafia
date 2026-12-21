@@ -68,9 +68,11 @@ func _draw() -> void:
 	draw_string(font, Vector2(r.position.x, r.get_center().y + 18), "$", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 34, col)
 	draw_string(font, Vector2(r.position.x, r.end.y - 6.0), "BANK", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(0.12, 0.12, 0.1))
 	# A green sign over the door with the bank's name, readable from afar.
-	var sign := Rect2(Vector2(r.position.x - 10, r.position.y - 30), Vector2(r.size.x + 20, 20))
+	var label := "$ " + bank_name
+	var w := maxf(r.size.x + 20.0, font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16.0)
+	var sign := Rect2(Vector2(r.get_center().x - w / 2.0, r.position.y - 30), Vector2(w, 20))
 	draw_rect(sign, Color(0.12, 0.38, 0.18))
 	draw_rect(sign, Color(1.0, 0.85, 0.35), false, 2.0)
-	draw_string(font, Vector2(sign.position.x, sign.end.y - 5), "$ " + bank_name, HORIZONTAL_ALIGNMENT_CENTER, sign.size.x, 12, Color(1.0, 0.92, 0.55))
+	draw_string(font, Vector2(sign.position.x, sign.end.y - 5), label, HORIZONTAL_ALIGNMENT_CENTER, sign.size.x, 12, Color(1.0, 0.92, 0.55))
 	if highlighted:
 		draw_rect(r.grow(6.0), Color(1, 0.95, 0.5), false, 3.0)
