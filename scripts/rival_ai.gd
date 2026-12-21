@@ -61,6 +61,7 @@ func _physics_process(delta: float) -> void:
 	_expand(hq)
 	_pay_off_police()
 	_open_operation()
+	_use_bank()
 	_buy_out()
 
 
@@ -94,12 +95,12 @@ func _recruit(hq) -> void:
 ## Keep the daily wage bill well under what a day brings in.
 func _can_afford_wages(extra: int) -> bool:
 	var per_day: float = main.income_of(family) * main.day_seconds / main.seconds_per_hour()
-	return main.wages_of(family) + extra <= per_day * 0.5 + main.money[family] * 0.5
+	return main.wages_of(family) + extra <= per_day * 0.5 + main.cash(family) * 0.5
 
 
 ## A veteran becomes a specialist in what he's best at.
 func _promote() -> void:
-	if main.money[family] < GameData.PROMOTE_COST + CASH_RESERVE:
+	if main.cash(family) < GameData.PROMOTE_COST + CASH_RESERVE:
 		return
 	for u in main.get_units(family):
 		if not u.is_veteran():
@@ -187,10 +188,10 @@ func _on_ally_ping(f: int, p: Vector2) -> void:
 
 ## Bail out an ally who has run out of money, if we are flush.
 func _help_allies_with_money() -> void:
-	if _gift_timer > 0.0 or main.money[family] < GameData.AI_GIFT_RICH:
+	if _gift_timer > 0.0 or main.cash(family) < GameData.AI_GIFT_RICH:
 		return
 	for g in main.allies_of(family):
-		if main.money[g] <= GameData.AI_GIFT_POOR:
+		if main.cash(g) <= GameData.AI_GIFT_POOR:
 			_gift_timer = GameData.AI_GIFT_EVERY
 			main.do_gift(family, g)
 			return
@@ -290,10 +291,10 @@ func _pay_off_police() -> void:
 		if u.is_hunted() and not main.police.is_covered(u):
 			var i: int = main.police.precinct_at(u.position)
 			var chief = main.police.chiefs[i]
-			if chief.hp <= 0.0 or main.money[family] - CASH_RESERVE < main.police.bribe_cost(i, family):
+			if chief.hp <= 0.0 or main.cash(family) - CASH_RESERVE < main.police.bribe_cost(i, family):
 				return
 			if main.police.courier(i, family) != null:
-				if main.police.bribe_error(i, family, main.money[family] - CASH_RESERVE) == "":
+				if main.police.bribe_error(i, family, main.cash(family) - CASH_RESERVE) == "":
 					main._do_bribe(family, i)
 					main.police.set_renew(i, family, true)
 				return
@@ -309,7 +310,7 @@ func _pay_off_police() -> void:
 ## A whole block of ours with an empty middle lot gets the best operation we
 ## can afford.
 func _open_operation() -> void:
-	var cash: float = main.money[family] - CASH_RESERVE
+	var cash: float = main.cash(family) - CASH_RESERVE
 	for l in main.backlots:
 		if l.holder() != family or l.kind != "":
 			continue
@@ -320,11 +321,37 @@ func _open_operation() -> void:
 		return  # save up for this one first
 
 
+## With dirty money piling up and no bank of our own, buy a manager: send
+## the nearest gangster to the door of the closest bank no ally runs.
+func _use_bank() -> void:
+	if not main.banks_of(family).is_empty() or main.dirty[family] < GameData.AI_BANK_DIRTY:
+		return
+	var hq = main.hqs[family]
+	var best = null
+	for k in main.banks:
+		if k.launderer >= 0 and not main.is_enemy(family, k.launderer):
+			continue
+		if main.cash(family) - CASH_RESERVE < k.deal_cost(family):
+			continue
+		if best == null or (k.launderer < 0 and best.launderer >= 0) or (
+				(k.launderer < 0) == (best.launderer < 0) and k.door().distance_to(hq.position) < best.door().distance_to(hq.position)):
+			best = k
+	if best == null:
+		return
+	if main.bank_error(family, best.index, "deal") == "":
+		main._do_bank(family, best.index, "deal")
+		return
+	var runners: Array = main.get_units(family).filter(func(r): return not r.is_wanted() and r.type_id != "boss" and not r.is_inside())
+	var runner = _nearest(best.door(), runners)
+	if runner != null:
+		runner.command_move(best.door())
+
+
 ## Spare cash goes into taking over the best racket we already run.
 func _buy_out() -> void:
 	var best = null
 	for b in main.businesses:
-		if b.takeover_error(family, main.money[family] - CASH_RESERVE) == "" and (best == null or b.takings > best.takings):
+		if b.takeover_error(family, main.legal_cash(family) - CASH_RESERVE) == "" and (best == null or b.takings > best.takings):
 			best = b
 	if best != null:
 		main._do_takeover(family, best.index)

@@ -158,10 +158,10 @@ const CITY_HALL_LOT := Vector2i(1, 0)
 
 ## Public buildings that take one of the eight spots around a block's
 ## middle lot: a police station by the crossing in the middle of every
-## precinct, the prison and City Hall. Nobody can take them over, so the
+## precinct, the prison, City Hall and the banks. Nobody can take them over, so the
 ## block's other buildings are enough to open its middle lot. Each entry is
-## {kind: "station" / "prison" / "city_hall", block: Vector2i, lot: Vector2i,
-## precinct (stations only)}. A station or the prison takes the bottom-left
+## {kind: "station" / "prison" / "city_hall" / "bank", block: Vector2i, lot: Vector2i,
+## precinct (stations only), bank (banks only)}. A station or the prison takes the bottom-left
 ## lot of the block above and right of its crossing, so its door opens onto
 ## that crossing.
 static func special_lots() -> Array:
@@ -173,8 +173,48 @@ static func special_lots() -> Array:
 			out.append({"kind": "station", "block": cross + Vector2i(0, -1), "lot": Vector2i(0, 2), "precinct": r * PRECINCT_COLS + c})
 	out.append({"kind": "prison", "block": PRISON_CROSSING + Vector2i(0, -1), "lot": Vector2i(0, 2)})
 	out.append({"kind": "city_hall", "block": CITY_HALL_BLOCK, "lot": CITY_HALL_LOT})
+	for i in BANKS.size():
+		out.append({"kind": "bank", "block": BANKS[i]["block"], "lot": BANK_LOT, "bank": i})
 	return out
 const BAIL_COST := 250  # per gangster
+
+# --- Money and banks -------------------------------------------------------------
+# Cash comes in two kinds. Clean money is legal: takings of businesses we
+# own outright. Dirty money is everything from the street: protection,
+# rackets, district bonuses, the HQ's own business and contract killings.
+# Street costs (hiring, wages, bribes, bail, rackets, promotions, gifts) are
+# paid dirty first, then clean. Buying a business needs clean money, paid
+# from cash first, then the bank by cheque. Only clean money and the bank
+# count for Fortune and Godfather.
+# Every hour the family's fronts launder some dirty money: the HQ and each
+# owned business run a little through their books, keeping a cut. A bank
+# whose manager we have bought launders much more, straight into our
+# account there. Too much dirty cash at home draws the Treasury men, who
+# may seize part of it unless the HQ's precinct chief is on our payroll.
+const BANK_LOT := Vector2i(2, 0)  # top-right lot of the block
+const BANKS := [
+	{"name": "First National Bank", "block": Vector2i(9, 4)},
+	{"name": "Harbor Savings & Loan", "block": Vector2i(4, 1)},
+	{"name": "Uptown Trust Company", "block": Vector2i(12, 2)},
+	{"name": "Westside Savings Bank", "block": Vector2i(1, 6)},
+	{"name": "Bayview Bank", "block": Vector2i(13, 7)},
+	{"name": "Farmers & Merchants Bank", "block": Vector2i(5, 10)},
+	{"name": "Union Bank", "block": Vector2i(10, 9)},
+]
+const BANK_REACH := 110.0  # one of our crew must be this close to the bank door
+const BANK_DEAL_COST := 2500  # buy the manager; a rival pays BANK_STEAL_FACTOR times that
+const BANK_STEAL_FACTOR := 2.0
+const BANK_LAUNDER := 800  # dirty dollars a bought bank washes per hour
+const BANK_LAUNDER_CUT := 0.2  # the manager keeps this share
+const HQ_LAUNDER := 120  # dirty dollars the HQ's front washes per hour
+const FRONT_LAUNDER := 40  # per business we own outright, per hour
+const FRONT_LAUNDER_CUT := 0.1
+const BANK_INTEREST := 0.02  # paid on deposits every payday
+const BANK_MOVE := 1000  # deposit / withdraw step in the bank panel
+const DIRTY_SAFE := 4000  # dirty cash on hand above this draws the Treasury
+const SEIZE_CHANCE := 0.12  # per hour while over DIRTY_SAFE
+const SEIZE_SHARE := 0.4  # of the dirty cash on hand
+const AI_BANK_DIRTY := 2500  # computer families buy a bank manager past this
 const PRISON_REACH := 140.0
 
 # --- Rackets -----------------------------------------------------------------

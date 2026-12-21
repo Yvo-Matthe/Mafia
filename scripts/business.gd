@@ -173,7 +173,7 @@ func take_over(f: int) -> String:
 	return ""
 
 
-## "" if `f` with `money` could take this business over now.
+## "" if `f` with `money` (clean cash plus the bank) could buy this business out now.
 func takeover_error(f: int, money: float) -> String:
 	if owner_family != f:
 		return "Take %s over first: send crew inside" % business_name
@@ -182,7 +182,7 @@ func takeover_error(f: int, money: float) -> String:
 	if contested or control < 99.9:
 		return "%s isn't safely ours yet" % business_name
 	if money < takeover_cost():
-		return "Buying out %s costs $%d" % [business_name, takeover_cost()]
+		return "Buying out %s costs $%d of clean money (cash or bank)" % [business_name, takeover_cost()]
 	return ""
 
 

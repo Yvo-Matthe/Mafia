@@ -53,6 +53,10 @@ var selected_precinct := -1
 var selected_cop = null
 ## The local player clicked the prison.
 var prison_selected := false
+## The banks on their corner lots (see GameData.BANKS).
+var banks: Array = []
+## The bank shown in the info panel, or null.
+var selected_bank = null
 var _night: CanvasModulate
 ## In-game minutes per real second (see GameData.CLOCK_SPEEDS).
 var clock_speed := 1.0
@@ -68,17 +72,25 @@ var jail_counts := [0, 0, 0, 0]
 var arrests := 0
 var bribes := 0
 var raids := 0
+## Times the Treasury seized dirty money (host side).
+var seizures := 0
 var _snapshots_sent := 0
 var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
 var _save_test := "--save-test" in OS.get_cmdline_user_args()
 var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
+var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _save_test_at := 90.0
 ## True when this match was restored from a save.
 var loaded := false
 ## Per family; null for an empty seat.
 var hqs: Array = []
+## Per family: clean (legal) cash on hand. See GameData "Money and banks".
 var money: Array = []
+## Per family: dirty cash on hand, from the street.
+var dirty: Array = []
+## Per family: clean money in the bank, safe and earning interest.
+var savings: Array = []
 ## Per family: its team, or -1 for an empty seat.
 var teams: Array = []
 var eliminated: Array = []
@@ -172,6 +184,8 @@ func _ready() -> void:
 		teams.append(slot["team"] if active else -1)
 		hqs.append(null)
 		money.append(GameData.START_MONEY)
+		dirty.append(0)
+		savings.append(0)
 		eliminated.append(not active)
 
 	world = Node2D.new()
@@ -305,6 +319,12 @@ func _build_city() -> void:
 			for l in made["lots"]:
 				world.add_child(l)
 				backlots.append(l)
+	for s in GameData.special_lots():
+		if s["kind"] == "bank":
+			var k := Bank.new()
+			k.setup(s["bank"], District.lot_rect(block_rect(s["block"].x, s["block"].y), s["lot"].x, s["lot"].y))
+			world.add_child(k)
+			banks.append(k)
 
 
 func block_rect(col: int, row: int) -> Rect2:
@@ -691,6 +711,105 @@ func income_of(family: int) -> int:
 	return parts["hq"] + parts["protection"] + parts["owned"] + parts["bonus"] + parts["illegal"]
 
 
+## The legal part of the hourly income: takings of businesses owned outright.
+## The rest comes in dirty.
+func clean_income_of(family: int) -> int:
+	return income_breakdown(family)["owned"]
+
+
+## Cash on hand for street costs: dirty and clean together.
+func cash(f: int) -> int:
+	return money[f] + dirty[f]
+
+
+## Clean money we can spend on legal purchases: cash, then the bank by cheque.
+func legal_cash(f: int) -> int:
+	return money[f] + savings[f]
+
+
+## Host side: pay a street cost, dirty money first.
+func pay(f: int, amount: int) -> void:
+	var from_dirty := mini(amount, dirty[f])
+	dirty[f] -= from_dirty
+	money[f] -= amount - from_dirty
+
+
+## Host side: pay a legal purchase with clean cash, then from the bank.
+func pay_legal(f: int, amount: int) -> void:
+	var from_cash := mini(amount, maxi(money[f], 0))
+	money[f] -= from_cash
+	savings[f] -= amount - from_cash
+
+
+## Host side: hand money to an ally, dirty and clean in the same mix.
+func _give(f: int, to: int, amount: int) -> void:
+	var from_dirty := mini(amount, dirty[f])
+	dirty[f] -= from_dirty
+	dirty[to] += from_dirty
+	money[f] -= amount - from_dirty
+	money[to] += amount - from_dirty
+
+
+## Dirty dollars the family's fronts (HQ and owned businesses) wash per hour.
+func front_launder_of(f: int) -> int:
+	var n := businesses_held(f, true) * GameData.FRONT_LAUNDER
+	if hqs[f] != null and hqs[f].hp > 0.0:
+		n += GameData.HQ_LAUNDER
+	return n
+
+
+## Banks whose manager launders for family f.
+func banks_of(f: int) -> Array:
+	return banks.filter(func(k): return k.launderer == f)
+
+
+## Dirty dollars the family can wash per hour, fronts and banks together.
+func launder_capacity(f: int) -> int:
+	return front_launder_of(f) + banks_of(f).size() * GameData.BANK_LAUNDER
+
+
+## Host side, on the hour: fronts wash dirty money into clean cash, bought
+## banks into the family's account there; each keeps its cut.
+func _launder(f: int) -> void:
+	var n := mini(dirty[f], front_launder_of(f))
+	dirty[f] -= n
+	money[f] += int(n * (1.0 - GameData.FRONT_LAUNDER_CUT))
+	for k in banks_of(f):
+		n = mini(dirty[f], GameData.BANK_LAUNDER)
+		dirty[f] -= n
+		savings[f] += int(n * (1.0 - GameData.BANK_LAUNDER_CUT))
+
+
+## Host side, on the hour: a family sitting on a pile of dirty cash may lose
+## part of it to the Treasury, unless the chief of its HQ's precinct is paid.
+func _treasury_check(f: int) -> void:
+	if dirty[f] <= GameData.DIRTY_SAFE or hqs[f] == null:
+		return
+	if police.precincts[police.precinct_at(hqs[f].position)]["payroll"] == f:
+		return
+	if randf() >= GameData.SEIZE_CHANCE:
+		return
+	var n := int(dirty[f] * GameData.SEIZE_SHARE)
+	dirty[f] -= n
+	seizures += 1
+	if autoplay:
+		print("AUTOPLAY: Treasury seized $%d of %s dirty money at %.0fs" % [n, GameData.FAMILY_SHORT[f], match_time])
+	_money_note(f, "Treasury agents raided our books and seized $%s of dirty money. Launder it or keep less at home." % GameData.money_text(n))
+
+
+## Tell a family's player something about its money (host and clients).
+func _money_note(f: int, text: String) -> void:
+	if f == local_family and not autoplay:
+		hud.notify(text)
+	elif online and Net.slots[f]["kind"] == "human" and int(Net.slots[f]["peer"]) > 1:
+		_net_money_note.rpc_id(int(Net.slots[f]["peer"]), text)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_money_note(text: String) -> void:
+	hud.notify(text)
+
+
 ## Where a family's money comes from each hour.
 func income_breakdown(family: int) -> Dictionary:
 	var out := {"hq": 0, "protection": 0, "owned": 0, "bonus": 0, "illegal": 0}
@@ -745,13 +864,17 @@ func _payday() -> void:
 	for f in active_families():
 		if eliminated[f]:
 			continue
+		var interest := int(savings[f] * GameData.BANK_INTEREST)
+		savings[f] += interest
+		if interest > 0 and f == local_family and not autoplay:
+			hud.notify("The bank paid us $%d interest" % interest)
 		var crew := get_units(f).filter(func(u): return u.wage() > 0)
 		crew.sort_custom(func(a, b): return a.wage() < b.wage())
 		var paid := 0
 		var unpaid := []
 		for u in crew:
-			if money[f] >= u.wage():
-				money[f] -= u.wage()
+			if cash(f) >= u.wage():
+				pay(f, u.wage())
 				paid += u.wage()
 			else:
 				unpaid.append(u)
@@ -983,6 +1106,27 @@ func on_unit_died(u) -> void:
 		boss_dead[u.family] = true
 
 
+## Test switch (--bank-test): 10 s in, every family gets $6000 of dirty
+## money, walks a gangster to the nearest bank, buys its manager and
+## deposits $1000 of clean cash. Hourly lines then show the laundering.
+func _start_bank_test() -> void:
+	_bank_test = false
+	for f in active_families():
+		dirty[f] += 6000
+		var u = boss_of(f)
+		var k = banks[0]
+		for b in banks:
+			if b.door().distance_to(u.position) < k.door().distance_to(u.position):
+				k = b
+		for g in get_units(f):
+			if g.type_id != "boss":
+				u = g
+				break
+		u.position = k.door()
+		var errs := [_do_bank(f, k.index, "deal"), _do_bank(f, k.index, "deposit")]
+		print("AUTOPLAY: bank test: %s at %s: deal '%s', deposit '%s'; %s" % [GameData.FAMILY_SHORT[f], k.bank_name, errs[0], errs[1], save_summary()])
+
+
 ## Test switch (--hitman-test): 20 s in, the first family hires its hitman
 ## off the HQ and sends him after the nearest police chief; the second
 ## family's hitman goes after the first family's boss.
@@ -992,7 +1136,7 @@ func _start_hitman_test() -> void:
 	for i in mini(fams.size(), 2):
 		var f: int = fams[i]
 		var hq = hqs[f]
-		money[f] += hq.hitman[3]
+		dirty[f] += hq.hitman[3]
 		var err: String = hq.enqueue_error(GameData.HITMAN_SLOT)
 		print("AUTOPLAY: %s hires hitman %s for $%d: %s" % [GameData.FAMILY_SHORT[f], GameData.gangster_name(hq.hitman[1]), hq.hitman[3], err if err != "" else "ok"])
 		if err != "":
@@ -1091,7 +1235,7 @@ func _do_bail(family: int) -> String:
 	var err := bail_error(family)
 	if err == "":
 		var n := jailed(family)
-		money[family] -= n * GameData.BAIL_COST
+		pay(family, n * GameData.BAIL_COST)
 		for j in jail:
 			if j["family"] == family:
 				j["time"] = 0.0
@@ -1103,7 +1247,7 @@ func bail_error(family: int) -> String:
 	var n := jailed(family)
 	if n == 0:
 		return "None of our crew is inside"
-	if money[family] < n * GameData.BAIL_COST:
+	if cash(family) < n * GameData.BAIL_COST:
 		return "Bail for %d costs $%d" % [n, n * GameData.BAIL_COST]
 	var gate: Vector2 = police.prison_pos()
 	if get_units(family).filter(func(u): return u.position.distance_to(gate) <= GameData.PRISON_REACH).is_empty():
@@ -1281,6 +1425,8 @@ func _physics_process(delta: float) -> void:
 	_update_jail(delta)
 	if autoplay and _hitman_test and match_time >= 20.0:
 		_start_hitman_test()
+	if autoplay and _bank_test and match_time >= 10.0:
+		_start_bank_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
 		# Test switch: put every gangster on the run once to exercise the police.
 		_wanted_test = false
@@ -1316,7 +1462,15 @@ func _on_hour() -> void:
 					GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
 				_ping_family(l.owner_family, l.center())
 	for f in active_families():
-		money[f] += income_of(f)
+		if eliminated[f]:
+			continue
+		var clean := clean_income_of(f)
+		money[f] += clean
+		dirty[f] += income_of(f) - clean
+		_launder(f)
+		_treasury_check(f)
+	if autoplay:
+		print("AUTOPLAY: %02d:00 %s" % [int(clock_hours()), save_summary()])
 
 
 ## Host side: a raid squad got there, was beaten, or was called off.
@@ -1423,9 +1577,9 @@ func _check_victory() -> void:
 				return
 	if Net.win_on(GameData.WIN_FORTUNE):
 		for team in alive:
-			var cash := team_cash(team)
-			if cash >= Net.win_target(GameData.WIN_FORTUNE):
-				_end_match(team, "%s made a fortune: $%s in cash." % [team_name(team), GameData.money_text(cash)])
+			var worth := team_cash(team)
+			if worth >= Net.win_target(GameData.WIN_FORTUNE):
+				_end_match(team, "%s made a fortune: $%s in clean money." % [team_name(team), GameData.money_text(worth)])
 				return
 
 
@@ -1444,21 +1598,21 @@ func team_districts(team: int) -> int:
 	return n
 
 
-## Fortune: the cash of a side's living families together.
+## Fortune: the clean money (cash and bank) of a side's living families.
 func team_cash(team: int) -> int:
 	var n := 0
 	for f in active_families():
 		if teams[f] == team and not eliminated[f]:
-			n += money[f]
+			n += money[f] + savings[f]
 	return n
 
 
-## Godfather by date: a side's cash plus the worth of its families' reputation.
+## Godfather by date: a side's clean money plus the worth of its families' reputation.
 func godfather_score(team: int) -> int:
 	var n := 0
 	for f in active_families():
 		if teams[f] == team and not eliminated[f]:
-			n += money[f] + reputation(f) * GameData.SCORE_PER_REPUTATION
+			n += money[f] + savings[f] + reputation(f) * GameData.SCORE_PER_REPUTATION
 	return n
 
 
@@ -1494,6 +1648,8 @@ func _eliminate(f: int) -> void:
 			l.queue_redraw()
 	jail = jail.filter(func(j): return j["family"] != f)
 	jail_counts[f] = 0
+	for k in banks_of(f):
+		k.set_launderer(GameData.NEUTRAL)
 	for i in police.precincts.size():
 		if police.precincts[i]["payroll"] == f:
 			police.precincts[i]["time_left"] = 0.0
@@ -1687,7 +1843,10 @@ func _make_state() -> Array:
 	var ls := PackedInt32Array()
 	for l in backlots:
 		ls.append(l.pack())
-	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), payday_in, ls, known_hqs.duplicate()]
+	var ks := PackedInt32Array()
+	for k in banks:
+		ks.append(k.launderer)
+	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), payday_in, ls, known_hqs.duplicate(), dirty.duplicate(), savings.duplicate(), ks]
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
@@ -1746,6 +1905,10 @@ func _receive_state(s: Array) -> void:
 		for h in GameData.MAX_FAMILIES:
 			if (s[8][f] >> h) & 1 == 1 and (known_hqs[f] >> h) & 1 == 0:
 				discover_hq(f, h)
+	dirty = s[9]
+	savings = s[10]
+	for i in banks.size():
+		banks[i].set_launderer(s[11][i])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1858,7 +2021,7 @@ func request_gift() -> void:
 	if allies_of(local_family).is_empty():
 		hud.notify("You have no allies to send money to.")
 		return
-	if money[local_family] <= 0:
+	if cash(local_family) <= 0:
 		hud.notify("We have no money to give.")
 		return
 	if is_authority:
@@ -1883,13 +2046,12 @@ func do_gift(f: int, to := -1, amount := GameData.GIFT_AMOUNT) -> int:
 	if to < 0 or not allies.has(to):
 		to = allies[0]
 		for g in allies:
-			if money[g] < money[to]:
+			if cash(g) < cash(to):
 				to = g
-	amount = mini(amount, money[f])
+	amount = mini(amount, cash(f))
 	if amount <= 0:
 		return 0
-	money[f] -= amount
-	money[to] += amount
+	_give(f, to, amount)
 	_gift_note(f, to, amount)
 	if online:
 		_net_gift_note.rpc(f, to, amount)
@@ -1940,7 +2102,7 @@ func promote_error(family: int, u, spec: String) -> String:
 		return "Needs skills adding up to %d (now %d)" % [GameData.VETERAN_TOTAL, GameData.skill_total(u.skills)]
 	if specialists(family) >= GameData.MAX_SPECIALISTS:
 		return "We already have %d specialists" % GameData.MAX_SPECIALISTS
-	if money[family] < GameData.PROMOTE_COST:
+	if cash(family) < GameData.PROMOTE_COST:
 		return "Promotion costs $%d" % GameData.PROMOTE_COST
 	return ""
 
@@ -1949,7 +2111,7 @@ func _do_promote(family: int, id: int, spec: String) -> String:
 	var u = _units_by_id.get(id)
 	var err := promote_error(family, u, spec)
 	if err == "":
-		money[family] -= GameData.PROMOTE_COST
+		pay(family, GameData.PROMOTE_COST)
 		u.promote(spec)
 		if autoplay:
 			print("AUTOPLAY: %s promoted %s at %.0fs" % [GameData.FAMILY_SHORT[family], u.display_name(), match_time])
@@ -2001,7 +2163,7 @@ func request_bribe(i: int) -> void:
 
 
 func _do_bribe(family: int, i: int) -> String:
-	var err: String = police.bribe_error(i, family, money[family])
+	var err: String = police.bribe_error(i, family, cash(family))
 	if err == "":
 		bribes += 1
 		week["bribes"] += 1
@@ -2014,6 +2176,112 @@ func _net_bribe(i: int) -> void:
 	var f := _sender_family()
 	if f >= 0:
 		_do_bribe(f, i)
+
+
+# --- Banks ---------------------------------------------------------------------
+
+## "" if family f can do `action` ("deal", "deposit" or "withdraw") at bank
+## i now. Every action needs one of our crew at the bank door.
+func bank_error(f: int, i: int, action: String) -> String:
+	if i < 0 or i >= banks.size() or f < 0 or eliminated[f]:
+		return "No such bank"
+	var k = banks[i]
+	match action:
+		"deal":
+			if k.launderer == f:
+				return "The manager already washes our money"
+			if k.launderer >= 0 and not is_enemy(f, k.launderer):
+				return "The manager washes money for our allies"
+			if cash(f) < k.deal_cost(f):
+				return "Buying the manager costs $%d" % k.deal_cost(f)
+		"deposit":
+			if money[f] <= 0:
+				return "No clean cash to deposit. The bank won't take dirty money"
+		"withdraw":
+			if savings[f] <= 0:
+				return "Nothing in our account here"
+		_:
+			return "Unknown"
+	var at: Vector2 = k.door()
+	if get_units(f).filter(func(u): return not u.is_inside() and u.position.distance_to(at) <= GameData.BANK_REACH).is_empty():
+		return "Send one of our crew to the bank door first"
+	return ""
+
+
+## Host side: carry out a bank action for family f.
+func _do_bank(f: int, i: int, action: String) -> String:
+	var err := bank_error(f, i, action)
+	if err != "":
+		return err
+	var k = banks[i]
+	match action:
+		"deal":
+			var was: int = k.launderer
+			pay(f, k.deal_cost(f))
+			k.set_launderer(f)
+			if was >= 0:
+				_money_note(was, "The %ss bought away the manager of %s. He no longer washes our money." % [GameData.FAMILY_SHORT[f], k.bank_name])
+			if autoplay:
+				print("AUTOPLAY: %s bought the manager of %s at %.0fs" % [GameData.FAMILY_SHORT[f], k.bank_name, match_time])
+		"deposit":
+			var n := mini(money[f], GameData.BANK_MOVE)
+			money[f] -= n
+			savings[f] += n
+		"withdraw":
+			var n := mini(savings[f], GameData.BANK_MOVE)
+			savings[f] -= n
+			money[f] += n
+	return ""
+
+
+func request_bank(i: int, action: String) -> void:
+	if is_authority:
+		_do_bank(local_family, i, action)
+	else:
+		_net_bank.rpc_id(1, i, action)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_bank(i: int, action: String) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_bank(f, i, action)
+
+
+## The local player pressed a bank button (or its key) for the selected bank.
+func bank_selected(action: String) -> void:
+	if selected_bank == null or game_over:
+		return
+	var err := bank_error(local_family, selected_bank.index, action)
+	if err != "":
+		hud.notify(err)
+		return
+	request_bank(selected_bank.index, action)
+	match action:
+		"deal":
+			hud.notify("The manager of %s now washes our dirty money" % selected_bank.bank_name)
+		"deposit":
+			hud.notify("We put $%d in %s" % [mini(money[local_family], GameData.BANK_MOVE), selected_bank.bank_name])
+		"withdraw":
+			hud.notify("We took $%d out of %s" % [mini(savings[local_family], GameData.BANK_MOVE), selected_bank.bank_name])
+
+
+func bank_at(p: Vector2):
+	for k in banks:
+		if k.rect.grow(6.0).has_point(p):
+			return k
+	return null
+
+
+func select_bank(k) -> void:
+	if selected_bank != null and is_instance_valid(selected_bank):
+		selected_bank.highlighted = false
+	selected_bank = k
+	if k != null:
+		k.highlighted = true
+		select_business(null)
+		select_precinct(-1)
+		select_lot(null)
 
 
 func request_renew(i: int, on: bool) -> void:
@@ -2066,9 +2334,9 @@ func _do_build(family: int, i: int, k: String) -> String:
 	if i < 0 or i >= backlots.size():
 		return "No such lot"
 	var l = backlots[i]
-	var err: String = l.build_error(family, k, money[family])
+	var err: String = l.build_error(family, k, cash(family))
 	if err == "":
-		money[family] -= GameData.ILLEGAL_TYPES[k]["cost"]
+		pay(family, GameData.ILLEGAL_TYPES[k]["cost"])
 		l.build(family, k)
 		if autoplay:
 			print("AUTOPLAY: %s opened a %s in %s at %.0fs" % [GameData.FAMILY_SHORT[family], l.type_name(), districts[l.district].district_name, match_time])
@@ -2093,9 +2361,9 @@ func _do_takeover(family: int, index: int) -> String:
 	if index < 0 or index >= businesses.size():
 		return "No such business"
 	var b = businesses[index]
-	var err: String = b.takeover_error(family, money[family])
+	var err: String = b.takeover_error(family, legal_cash(family))
 	if err == "":
-		money[family] -= b.takeover_cost()
+		pay_legal(family, b.takeover_cost())
 		b.take_over(family)
 	return err
 
@@ -2171,17 +2439,17 @@ func _client_bot(delta: float) -> void:
 	request_recruit(randi() % GameData.BOARD_SIZE)
 	if not allies_of(local_family).is_empty() and randi() % 4 == 0:
 		request_ping(hqs[local_family].position if hqs[local_family] != null else GameData.WORLD_SIZE / 2.0)
-		if money[local_family] > 1500:
+		if cash(local_family) > 1500:
 			request_gift()
 	for u in get_units(local_family):
 		for spec in GameData.SPECIALTY_ORDER:
-			if promote_error(local_family, u, spec) == "" and money[local_family] > 1500:
+			if promote_error(local_family, u, spec) == "" and cash(local_family) > 1500:
 				request_promote(u, spec)
 				break
-	if money[local_family] > 1500 and randf() < 0.1:
+	if cash(local_family) > 1500 and randf() < 0.1:
 		request_bribe(police.precinct_at(hqs[local_family].position))
 	for b in businesses:
-		if b.takeover_error(local_family, money[local_family]) == "" and money[local_family] > 300:
+		if b.takeover_error(local_family, legal_cash(local_family)) == "" and legal_cash(local_family) > 300:
 			request_takeover(b)
 			break
 	var mine := get_units(local_family).filter(func(u): return u.type_id != "boss")
@@ -2189,7 +2457,7 @@ func _client_bot(delta: float) -> void:
 		return
 	var hq_pos: Vector2 = hqs[local_family].position
 	for l in backlots:
-		if l.build_error(local_family, "distillery", money[local_family]) == "":
+		if l.build_error(local_family, "distillery", cash(local_family)) == "":
 			request_build(l, "distillery")
 			break
 	var targets := businesses.filter(func(b):
@@ -2283,6 +2551,10 @@ func make_save() -> Dictionary:
 		"business_count": businesses.size(),
 		"match_time": match_time,
 		"money": money.duplicate(),
+		"dirty": dirty.duplicate(),
+		"savings": savings.duplicate(),
+		"banks": banks.map(func(k): return k.launderer),
+		"seizures": seizures,
 		"arrests": arrests,
 		"bribes": bribes,
 		"raids": raids,
@@ -2309,10 +2581,17 @@ func _apply_save(s: Dictionary) -> void:
 	Net.win_rules = Net.clean_win_rules(s.get("win_rules"))
 	for f in GameData.MAX_FAMILIES:
 		money[f] = int(s["money"][f])
+		dirty[f] = int(s.get("dirty", [0, 0, 0, 0])[f])
+		savings[f] = int(s.get("savings", [0, 0, 0, 0])[f])
 		eliminated[f] = bool(s["eliminated"][f])
 	arrests = int(s["arrests"])
 	bribes = int(s["bribes"])
 	raids = int(s.get("raids", 0))
+	seizures = int(s.get("seizures", 0))
+	var bank_owners: Array = s.get("banks", [])
+	if bank_owners.size() == banks.size():
+		for i in banks.size():
+			banks[i].set_launderer(int(bank_owners[i]))
 	payday_in = float(s.get("payday_in", day_seconds))
 	paydays = int(s.get("paydays", 0))
 	var known: Array = s.get("known_hqs", known_hqs)
@@ -2411,7 +2690,7 @@ static func _candidate_from_save(c) -> Array:
 func save_summary() -> String:
 	var parts := []
 	for f in active_families():
-		parts.append("%s $%d %d crew %d biz %d dist" % [GameData.FAMILY_SHORT[f], money[f], get_units(f).size(), businesses_held(f), districts_owned(f)])
+		parts.append("%s $%d clean $%d dirty $%d bank %d crew %d biz %d dist" % [GameData.FAMILY_SHORT[f], money[f], dirty[f], savings[f], get_units(f).size(), businesses_held(f), districts_owned(f)])
 	return "t=%.0fs %s, %d cops, %d jailed" % [match_time, ", ".join(parts), police.cops().size(), jail.size()]
 
 
@@ -2606,6 +2885,8 @@ func _handle_key(event: InputEventKey) -> void:
 		"bribe":
 			if prison_selected:
 				bail_selected()
+			elif selected_bank != null:
+				bank_selected("deal")
 			else:
 				bribe_selected()
 		"ping":
@@ -2712,7 +2993,13 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				set_selection([])
 				select_precinct(-1)
 				select_business(null)
+				select_bank(null)
 				prison_selected = true
+				return
+			var bank = bank_at(wp)
+			if bank != null:
+				set_selection([])
+				select_bank(bank)
 				return
 			var station := police.station_at(wp)
 			if station < 0:
@@ -2773,6 +3060,8 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 
 func select_business(b) -> void:
 	prison_selected = false
+	if b != null:
+		select_bank(null)
 	if selected_business != null and is_instance_valid(selected_business):
 		selected_business.highlighted = false
 	selected_business = b
@@ -2813,7 +3102,7 @@ func build_selected(k: String) -> void:
 	var l = selected_lot
 	if l == null or game_over:
 		return
-	var err: String = l.build_error(local_family, k, money[local_family])
+	var err: String = l.build_error(local_family, k, cash(local_family))
 	if err != "":
 		hud.notify(err)
 		return
@@ -2828,6 +3117,7 @@ func select_precinct(i: int) -> void:
 	prison_selected = false
 	police.queue_redraw()
 	if i >= 0:
+		select_bank(null)
 		select_business(null)
 		select_lot(null)
 
@@ -2836,7 +3126,7 @@ func bribe_selected() -> void:
 	var i := selected_precinct
 	if i < 0 or game_over:
 		return
-	var err: String = police.bribe_error(i, local_family, money[local_family])
+	var err: String = police.bribe_error(i, local_family, cash(local_family))
 	if err != "":
 		hud.notify(err)
 		return
@@ -2861,7 +3151,7 @@ func takeover_selected() -> void:
 	var b = selected_business
 	if b == null or game_over:
 		return
-	var err: String = b.takeover_error(local_family, money[local_family])
+	var err: String = b.takeover_error(local_family, legal_cash(local_family))
 	if err != "":
 		hud.notify(err)
 		return
