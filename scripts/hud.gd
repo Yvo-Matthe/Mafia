@@ -19,6 +19,9 @@ var _out_btn: Button
 var _buttons: Array = []  # one per hiring board slot
 var _hitman_button: Button
 var _reputation: Label
+## The recruit panel's fixed size; it never grows or shrinks.
+const RECRUIT_PANEL_SIZE := Vector2(850, 340)
+
 var _queue: Label
 var _selection: Label
 var _skills: Label
@@ -133,12 +136,16 @@ func _ready() -> void:
 	_goals.add_theme_color_override("font_outline_color", Color.BLACK)
 	_goals.add_theme_constant_override("outline_size", 4)
 
-	# Recruit panel (bottom-left)
+	# Recruit panel (bottom-left). It has a fixed place and size so the hire
+	# buttons never move: the queue, selection and help text below them
+	# change all the time, so they sit in a scroll area of their own.
 	var cmd := PanelContainer.new()
-	cmd.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	cmd.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	cmd.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	cmd.offset_left = 12
+	cmd.offset_right = 12 + RECRUIT_PANEL_SIZE.x
+	cmd.offset_top = -12 - RECRUIT_PANEL_SIZE.y
 	cmd.offset_bottom = -12
+	cmd.clip_contents = true
 	cmd.add_theme_stylebox_override("panel", _panel_style())
 	root.add_child(cmd)
 	var col := VBoxContainer.new()
@@ -165,9 +172,21 @@ func _ready() -> void:
 	_hitman_button.pressed.connect(main.recruit.bind(GameData.HITMAN_SLOT))
 	row.add_child(VSeparator.new())
 	row.add_child(_hitman_button)
+	col.add_child(HSeparator.new())
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	col.add_child(scroll)
+	var scroll_box := VBoxContainer.new()
+	scroll_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(scroll_box)
+	col = scroll_box  # everything below scrolls
 	_queue = _label(col, 14)
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
 	_skills = _label(col, 13, Color(0.85, 0.9, 0.85))
+	for l in [_queue, _selection, _skills]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_promote_row = HBoxContainer.new()
 	_promote_row.visible = false
 	col.add_child(_promote_row)
@@ -277,10 +296,14 @@ func _build_pause_menu(root: Control) -> void:
 
 func _build_business_panel(root: Control) -> void:
 	_biz_panel = PanelContainer.new()
-	_biz_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_biz_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	# Above the minimap, so it never covers the recruit panel.
+	_biz_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_biz_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_biz_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_biz_panel.offset_bottom = -12
+	_biz_panel.offset_left = -12
+	_biz_panel.offset_right = -12
+	_biz_panel.offset_top = -260
+	_biz_panel.offset_bottom = -260
 	_biz_panel.custom_minimum_size = Vector2(360, 0)
 	_biz_panel.add_theme_stylebox_override("panel", _panel_style())
 	_biz_panel.visible = false
