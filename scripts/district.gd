@@ -9,7 +9,7 @@ signal controller_changed(district: District, previous: int)
 const LOT_COLS := 3
 const LOT_ROWS := 3
 const LOT_GAP := 8.0
-const SIDEWALK := 10.0
+const SIDEWALK := GameData.SIDEWALK
 ## The size of one building lot.
 const LOT_SIZE := (GameData.BLOCK - Vector2(SIDEWALK, SIDEWALK) * 2.0) / 3.0 - Vector2(LOT_GAP, LOT_GAP)
 
