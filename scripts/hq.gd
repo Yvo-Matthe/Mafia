@@ -131,7 +131,7 @@ func enqueue_error(slot: int) -> String:
 		return "Recruitment queue full"
 	if main.get_units(family).size() + queue.size() + main.jailed(family) >= GameData.POP_CAP:
 		return "Family is at full strength (%d)" % GameData.POP_CAP
-	if main.money[family] < c[3]:
+	if main.cash(family) < c[3]:
 		return "Not enough money"
 	return ""
 
@@ -141,7 +141,7 @@ func enqueue(slot: int) -> bool:
 	if enqueue_error(slot) != "":
 		return false
 	var c := candidate(slot)
-	main.money[family] -= c[3]
+	main.pay(family, c[3])
 	queue.append(c)
 	if slot == GameData.HITMAN_SLOT:
 		hitman = roll_hitman()

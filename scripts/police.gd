@@ -242,7 +242,7 @@ func bribe_hours(i: int, family: int) -> float:
 
 
 func bribe(i: int, family: int) -> void:
-	main.money[family] -= bribe_cost(i, family)
+	main.pay(family, bribe_cost(i, family))
 	precincts[i]["time_left"] = bribe_hours(i, family)
 	if precincts[i]["payroll"] != family:
 		precincts[i]["renew"] = false
@@ -262,8 +262,8 @@ func _deal_ran_out(i: int) -> void:
 	var f: int = p["payroll"]
 	if p["renew"] and chiefs[i].hp > 0.0 and p["grudge"] != f:
 		var cost := int(bribe_cost(i, f) * GameData.RENEW_PRICE_FACTOR)
-		if main.money[f] >= cost:
-			main.money[f] -= cost
+		if main.cash(f) >= cost:
+			main.pay(f, cost)
 			p["time_left"] = bribe_hours(i, f)
 			main.on_bribe_renewed(i, f, cost)
 			return

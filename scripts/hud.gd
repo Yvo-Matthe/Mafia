@@ -45,6 +45,8 @@ var _biz_button: Button
 var _renew_button: CheckButton
 var _lot_row: HBoxContainer
 var _lot_buttons := {}  # operation kind -> Button
+var _bank_row: HBoxContainer
+var _bank_buttons := {}  # "deposit" / "withdraw" -> Button
 var _territory: PanelContainer
 var _territory_grid: GridContainer
 var _territory_totals: Label
@@ -77,6 +79,7 @@ func _ready() -> void:
 	top.add_child(bar)
 	_clock = _label(bar, 20, Color(0.8, 0.85, 1.0))
 	_money = _label(bar, 22, Color(0.95, 0.85, 0.4))
+	_money.mouse_filter = Control.MOUSE_FILTER_PASS
 	_income = _label(bar, 18)
 	_districts = _label(bar, 18)
 	_rackets = _label(bar, 18)
@@ -200,7 +203,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\nA + click: attack-move · S: stop · F: select all · Shift+1-5: hire · Ctrl+1-9: save group, 1-9: pick it · G: boss · J: boss hides in HQ · K: all out of HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\nA + click: attack-move · S: stop · F: select all · Shift+1-5: hire · Ctrl+1-9: save group, 1-9: pick it · G: boss · J: boss hides in HQ · K: all out of HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew · Click a bank: B buy the manager to launder, D deposit, W withdraw\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
 	if not main.allies_of(main.local_family).is_empty():
 		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
 
@@ -333,6 +336,18 @@ func _build_business_panel(root: Control) -> void:
 		b.pressed.connect(func(): main.build_selected(k))
 		_lot_row.add_child(b)
 		_lot_buttons[k] = b
+	_bank_row = HBoxContainer.new()
+	_bank_row.visible = false
+	col.add_child(_bank_row)
+	for a in [["deposit", "Deposit $%d  [D]" % GameData.BANK_MOVE], ["withdraw", "Withdraw $%d  [W]" % GameData.BANK_MOVE]]:
+		var b := Button.new()
+		b.text = a[1]
+		b.custom_minimum_size = Vector2(170, 34)
+		b.focus_mode = Control.FOCUS_NONE
+		var action: String = a[0]
+		b.pressed.connect(func(): main.bank_selected(action))
+		_bank_row.add_child(b)
+		_bank_buttons[action] = b
 
 
 func _build_territory(root: Control) -> void:
@@ -547,14 +562,16 @@ func _refresh_territory() -> void:
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
 		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [d.bonus, "  (ours)" if d.controller == p else ""]
 	var parts: Dictionary = main.income_breakdown(p)
-	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  Back-room rackets $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per hour\nBusinesses: %d of %d (%d owned)  ·  Whole blocks: %d (%d rackets)  ·  Districts run: %d of %d" % [
-		parts["protection"], parts["owned"], parts["illegal"], parts["bonus"], parts["hq"], main.income_of(p),
+	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  Back-room rackets $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per hour\nOnly owned businesses pay clean money ($%d). The rest is dirty: our fronts and %d bought bank(s) launder up to $%d of it an hour.\nBusinesses: %d of %d (%d owned)  ·  Whole blocks: %d (%d rackets)  ·  Districts run: %d of %d" % [
+		parts["protection"], parts["owned"], parts["illegal"], parts["bonus"], parts["hq"], main.income_of(p), main.clean_income_of(p), main.banks_of(p).size(), main.launder_capacity(p),
 		total_ours, main.businesses.size(), main.businesses_held(p, true), main.blocks_held(p), main.operations_of(p), main.districts_owned(p), main.districts.size()]
 
 
 func _on_panel_button() -> void:
 	if main.prison_selected:
 		main.bail_selected()
+	elif main.selected_bank != null:
+		main.bank_selected("deal")
 	elif main.selected_precinct >= 0:
 		main.bribe_selected()
 	else:
@@ -588,7 +605,7 @@ func _update_precinct_panel() -> void:
 	lines.append("ends the deal. Shoot a rival's chief to end theirs, but expect a manhunt.")
 	_biz_info.text = "\n".join(lines)
 	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else GameData.BRIBE_COST
-	var err: String = main.police.bribe_error(i, p, main.money[p])
+	var err: String = main.police.bribe_error(i, p, main.cash(p))
 	_biz_button.visible = true
 	_biz_button.disabled = err != ""
 	var verb := "Keep him paid" if pr["payroll"] == p else ("Buy him away" if pr["payroll"] >= 0 else "Bribe the chief")
@@ -633,7 +650,7 @@ func _update_lot_panel() -> void:
 	_biz_info.text = "\n".join(lines)
 	_lot_row.visible = l.kind == "" and l.holder() == p
 	for k in _lot_buttons:
-		var err: String = l.build_error(p, k, main.money[p])
+		var err: String = l.build_error(p, k, main.cash(p))
 		_lot_buttons[k].disabled = err != ""
 		_lot_buttons[k].tooltip_text = err if err != "" else GameData.ILLEGAL_TYPES[k]["blurb"]
 
@@ -659,9 +676,43 @@ func _update_prison_panel() -> void:
 	_biz_button.tooltip_text = err
 
 
+func _update_bank_panel() -> void:
+	var k = main.selected_bank
+	var p: int = main.local_family
+	_biz_title.text = k.bank_name
+	var lines := []
+	lines.append("Our account: $%s clean, safe from everything, %d%% interest each payday" % [GameData.money_text(main.savings[p]), roundi(GameData.BANK_INTEREST * 100.0)])
+	lines.append("We buy businesses from it by cheque. The bank only takes clean money.")
+	if k.launderer == p:
+		lines.append("The manager is ours: he washes up to $%d of dirty money an hour" % GameData.BANK_LAUNDER)
+		lines.append("into our account, keeping %d%%." % roundi(GameData.BANK_LAUNDER_CUT * 100.0))
+	elif k.launderer >= 0:
+		lines.append("The manager washes money for the %ss. We can buy him away." % GameData.FAMILY_SHORT[k.launderer])
+	else:
+		lines.append("Buy the manager and he washes up to $%d of our dirty money an hour" % GameData.BANK_LAUNDER)
+		lines.append("into our account, keeping %d%%." % roundi(GameData.BANK_LAUNDER_CUT * 100.0))
+	lines.append("One of our crew has to be at the door.")
+	_biz_info.text = "\n".join(lines)
+	var err: String = main.bank_error(p, k.index, "deal")
+	_biz_button.visible = k.launderer != p
+	_biz_button.disabled = err != ""
+	_biz_button.text = "%s: $%d  [B]" % ["Buy the manager away" if k.launderer >= 0 else "Buy the manager", k.deal_cost(p)]
+	_biz_button.tooltip_text = err
+	_bank_row.visible = true
+	for a in _bank_buttons:
+		var e: String = main.bank_error(p, k.index, a)
+		_bank_buttons[a].disabled = e != ""
+		_bank_buttons[a].tooltip_text = e
+
+
 func _update_business_panel() -> void:
 	_lot_row.visible = false
+	_bank_row.visible = false
 	_renew_button.visible = false
+	if main.selected_bank != null:
+		_biz_panel.visible = true
+		_update_bank_panel()
+		return
 	if main.selected_lot != null:
 		_biz_panel.visible = true
 		_update_lot_panel()
@@ -701,7 +752,7 @@ func _update_business_panel() -> void:
 	if b.owner_family != p:
 		lines.append("Select crew and right-click it: they go inside and take it over")
 	_biz_info.text = "\n".join(lines)
-	var err: String = b.takeover_error(p, main.money[p])
+	var err: String = b.takeover_error(p, main.legal_cash(p))
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
 	_biz_button.text = "Buy it out for $%d  [T]" % b.takeover_cost()
@@ -799,13 +850,16 @@ func _process(delta: float) -> void:
 	var p: int = main.local_family
 	_goals.text = goals_text()
 	var units: Array = main.get_units(p)
-	_money.text = "%s  $%d" % [GameData.FAMILY_SHORT[p], main.money[p]]
+	_money.text = "%s  $%d · dirty $%d · bank $%d" % [GameData.FAMILY_SHORT[p], main.money[p], main.dirty[p], main.savings[p]]
+	_money.tooltip_text = "Clean money is legal: it buys businesses and counts toward a fortune.\nDirty money from the street pays crew, bribes, bail and rackets.\nOur fronts and bought banks launder $%d of it an hour.%s" % [
+		main.launder_capacity(p), "\nOver $%d dirty at home draws the Treasury!" % GameData.DIRTY_SAFE if main.dirty[p] > GameData.DIRTY_SAFE else ""]
+	_money.add_theme_color_override("font_color", Color(1.0, 0.55, 0.4) if main.dirty[p] > GameData.DIRTY_SAFE else Color(0.95, 0.85, 0.4))
 	var h: float = main.clock_hours()
 	var day: int = main.day_number()
 	var part := "night" if main.darkness() > 0.5 else ("evening" if h >= 17.0 else ("morning" if h < 12.0 else "afternoon"))
 	_clock.text = "%s, day %d  %02d:%02d  %s" % [GameData.WEEKDAYS[(day - 1) % 7].substr(0, 3), day, int(h), int(fmod(h, 1.0) * 60.0), part]
-	_income.text = "+$%d per hour  ·  Wages $%d/day, payday in %dh" % [
-		main.income_of(p), main.wages_of(p), int(ceil(main.payday_in / main.day_seconds * 24.0))]
+	_income.text = "+$%d/h ($%d clean)  ·  Washes $%d/h  ·  Wages $%d/day, payday in %dh" % [
+		main.income_of(p), main.clean_income_of(p), main.launder_capacity(p), main.wages_of(p), int(ceil(main.payday_in / main.day_seconds * 24.0))]
 	_districts.text = "Districts %d / %d" % [main.districts_owned(p), main.districts.size()]
 	_rackets.text = "Businesses %d (%d owned)" % [main.businesses_held(p), main.businesses_held(p, true)]
 	_army.text = "Crew %d / %d" % [units.size(), GameData.POP_CAP]
@@ -828,7 +882,7 @@ func _process(delta: float) -> void:
 	if in_hq > 0:
 		_army.text += " · %d safe in HQ%s" % [in_hq, " (boss too)" if hiding else ""]
 	if _gift_btn.visible:
-		_gift_btn.disabled = main.eliminated[p] or main.money[p] <= 0 or main.allies_of(p).is_empty()
+		_gift_btn.disabled = main.eliminated[p] or main.cash(p) <= 0 or main.allies_of(p).is_empty()
 	for f in _rivals:
 		var tag := ""
 		if main.eliminated[f]:
@@ -836,7 +890,7 @@ func _process(delta: float) -> void:
 		elif main.teams[f] == main.teams[p]:
 			tag = "  (ally)"
 		if main.teams[f] == main.teams[p]:
-			_rivals[f].text = "%s $%d · %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.money[f], main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
+			_rivals[f].text = "%s $%d · %d dist · %d biz · %d crew%s" % [GameData.FAMILY_SHORT[f], main.cash(f), main.districts_owned(f), main.businesses_held(f), main.get_units(f).size(), tag]
 		else:
 			var where := "HQ found" if main.knows_hq(p, f) else "HQ unknown"
 			_rivals[f].text = "%s · %s%s" % [GameData.FAMILY_SHORT[f], where, tag]

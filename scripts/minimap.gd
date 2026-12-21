@@ -54,6 +54,10 @@ func _draw() -> void:
 	var jail := _to_map(main.police.prison_pos())
 	draw_rect(Rect2(jail - Vector2(4, 3), Vector2(8, 6)), Color(0.6, 0.6, 0.62))
 	draw_rect(Rect2(jail - Vector2(4, 3), Vector2(8, 6)), Color(0.95, 0.95, 0.95), false, 1.0)
+	for k in main.banks:
+		var bc := _to_map(k.center())
+		draw_rect(Rect2(bc - Vector2(3, 3), Vector2(6, 6)), GameData.FAMILY_COLORS[k.launderer] if k.launderer >= 0 else Color(0.35, 0.6, 0.35))
+		draw_string(font, bc + Vector2(-3, 4), "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1, 0.95, 0.6))
 	for c in main.police.cops():
 		draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
 	for u in main.get_units():
