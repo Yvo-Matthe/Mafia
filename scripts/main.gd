@@ -95,6 +95,8 @@ var groups := {}
 var _last_group := -1
 var _last_group_time := 0
 var hq_selected := false
+## Home district -> [lot Rect2, street side] of the building its HQ took.
+var hq_lots := {}
 var game_over := false
 var winning_team := -1
 var match_time := 0.0
@@ -159,6 +161,8 @@ func _ready() -> void:
 	var save: Dictionary = Net.pending_load
 	Net.pending_load = {}
 	loaded = not save.is_empty()
+	if loaded and save.has("seed"):
+		Net.match_seed = int(save["seed"])  # same HQ buildings, same business list
 	GameData.apply_styles(Net.slots)
 	for i in GameData.MAX_FAMILIES:
 		var slot: Dictionary = Net.slots[i]
@@ -259,6 +263,24 @@ func _build_city() -> void:
 		var r := District.lot_rect(block_rect(s["block"].x, s["block"].y), s["lot"].x, s["lot"].y)
 		specials[Vector2i(r.get_center().round())] = s["kind"]
 	var span := GameData.DISTRICT_SPAN
+	# Each family's HQ takes a building's lot on the side of one of its home
+	# district's blocks, picked from the match seed so every player (and a
+	# reloaded save) gets the same city.
+	var homes := pick_home_districts(Net.match_seed, active_families().size())
+	var spot_rng := RandomNumberGenerator.new()
+	spot_rng.seed = Net.match_seed + 77
+	for h in homes:
+		for attempt in 50:
+			var side: Vector2i = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(2, 1), Vector2i(1, 2)][spot_rng.randi() % 4]
+			var k := spot_rng.randi() % (span * span)
+			var block := block_rect((h % GameData.DISTRICT_COLS) * span + k % span, (h / GameData.DISTRICT_COLS) * span + k / span)
+			var r := District.lot_rect(block, side.x, side.y)
+			var key := Vector2i(r.get_center().round())
+			if not specials.has(key):
+				specials[key] = "hq"
+				var face := Vector2.UP if side.y == 0 else (Vector2.DOWN if side.y == 2 else (Vector2.LEFT if side.x == 0 else Vector2.RIGHT))
+				hq_lots[h] = [r, face]
+				break
 	for dr in GameData.DISTRICT_ROWS:
 		for dc in GameData.DISTRICT_COLS:
 			var i := dr * GameData.DISTRICT_COLS + dc
@@ -317,7 +339,8 @@ func _spawn_families(from_save := false) -> void:
 		var home: District = districts[homes[k]]
 		k += 1
 		var hq := HQ.new()
-		hq.setup(self, f, home.center())
+		var spot: Array = hq_lots[homes[k - 1]]
+		hq.setup(self, f, spot[0], spot[1])
 		world.add_child(hq)
 		hqs[f] = hq
 		for g in active_families():
@@ -2221,6 +2244,7 @@ func make_save() -> Dictionary:
 		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"], p["renew"]])
 	return {
 		"local_family": local_family,
+		"seed": Net.match_seed,
 		"kinds": Net.slots.map(func(s): return s["kind"]),
 		"slot_teams": Net.slots.map(func(s): return s["team"]),
 		"styles": Net.slots.map(func(s): return {"name": s.get("name", ""), "color": s.get("color", 0), "boss": s.get("boss", "")}),
@@ -2627,7 +2651,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				best_d = dist
 		if best != null:
 			picked.append(best)
-		elif not additive and wp.distance_to(hqs[local_family].position) < hqs[local_family].radius:
+		elif not additive and hqs[local_family].covers(wp):
 			set_selection([], true)
 			select_business(null)
 			select_precinct(-1)
@@ -2683,10 +2707,10 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		markers.append({"pos": target.position, "age": 0.0, "attack": true})
 		return
 	var own_hq = hqs[local_family]
-	if own_hq != null and own_hq.hp > 0.0 and wp.distance_to(own_hq.position) < own_hq.radius:
+	if own_hq != null and own_hq.hp > 0.0 and own_hq.covers(wp):
 		# Into our own headquarters, out of harm's way.
 		request_enter_hq(selected)
-		markers.append({"pos": own_hq.position, "age": 0.0, "attack": false})
+		markers.append({"pos": own_hq.door(), "age": 0.0, "attack": false})
 		return
 	var b = business_at(wp, 0.0)
 	if b != null:

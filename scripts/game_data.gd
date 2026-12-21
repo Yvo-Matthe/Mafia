@@ -186,6 +186,7 @@ const EXTORT_RATE := 12.0  # meter points per second per gangster inside
 const MAX_EXTORTERS := 3  # more crew than this doesn't lean any harder
 const OWNED_DRAIN_FACTOR := 0.5  # a taken-over business resists twice as long
 const EXTORT_ZONE := 34.0  # how close to the walls a click still picks a building
+const GUARD_RANGE := 110.0  # crew inside step out to fight rivals this close to the door
 const DOOR_REACH := 26.0  # how close to the door a gangster has to get to go in
 const PROTECTION_SHARE := 0.4  # cut of the takings a protected business pays
 const TAKEOVER_PRICE := 2  # buying out costs this many hours of takings
