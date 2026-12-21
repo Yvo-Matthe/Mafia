@@ -4,7 +4,8 @@ extends Node2D
 ## and the manhunt for wanted gangsters. Thinks only where the match is
 ## simulated; everywhere it draws the stations and keeps the payroll.
 
-const STATION_SIZE := Vector2(92, 64)
+## Stations and the prison each fill one building lot of a block.
+const STATION_SIZE := District.LOT_SIZE
 const THINK_INTERVAL := 0.5
 
 var main: Node
@@ -30,12 +31,10 @@ func setup(m: Node) -> void:
 	for r in GameData.PRECINCT_ROWS:
 		for c in GameData.PRECINCT_COLS:
 			var i := r * GameData.PRECINCT_COLS + c
-			# The station stands on the crossing in the middle of the precinct.
-			var cross := Vector2(c * span.x + span.x / 2, r * span.y + span.y / 2)
 			precincts.append({
 				"name": _ordinal(i + 1) + " Precinct",
 				"chief": GameData.CHIEFS[i % GameData.CHIEFS.size()],
-				"station": Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + cross * step,
+				"station": Vector2.ZERO,  # set below from its lot
 				"payroll": GameData.NEUTRAL,
 				"time_left": 0.0,
 				"grudge": GameData.NEUTRAL,  # family whose money he refuses
@@ -43,6 +42,14 @@ func setup(m: Node) -> void:
 				"generation": 0,
 				"vacant_left": 0.0,  # seconds until a dead chief is replaced
 			})
+	# Each station takes a building lot by the crossing in the middle of its
+	# precinct, with its door on that crossing.
+	for s in GameData.special_lots():
+		var lot := District.lot_rect(m.block_rect(s["block"].x, s["block"].y), s["lot"].x, s["lot"].y)
+		if s["kind"] == "station":
+			precincts[s["precinct"]]["station"] = lot.get_center()
+		elif s["kind"] == "prison":
+			_prison = lot.get_center()
 	# Each chief lives at a street corner of his own precinct.
 	var homes := RandomNumberGenerator.new()
 	homes.seed = 1932
@@ -55,13 +62,15 @@ func setup(m: Node) -> void:
 		chiefs.append(chief)
 
 
-## The city prison's gate, on its street crossing.
+var _prison := Vector2.ZERO
+
+
+## The middle of the city prison, on its lot by PRISON_CROSSING.
 func prison_pos() -> Vector2:
-	var step := GameData.BLOCK + Vector2(GameData.STREET, GameData.STREET)
-	return Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(GameData.PRISON_CROSSING) * step
+	return _prison
 
 
-const PRISON_SIZE := Vector2(140, 100)
+const PRISON_SIZE := District.LOT_SIZE
 
 
 func prison_at(p: Vector2) -> bool:
@@ -404,8 +413,8 @@ func _draw() -> void:
 	draw_rect(prison.grow(5.0), Color(0, 0, 0, 0.45))
 	draw_rect(prison, Color(0.5, 0.5, 0.52))
 	draw_rect(prison.grow(-8.0), Color(0.32, 0.32, 0.34))
-	for k in 6:
-		var w := Rect2(prison.position + Vector2(16 + k * 19, 18), Vector2(10, 16))
+	for k in 4:
+		var w := Rect2(prison.position + Vector2((prison.size.x - 67.0) / 2.0 + k * 19, 18), Vector2(10, 16))
 		draw_rect(w, Color(0.12, 0.12, 0.14))
 		for b in 3:
 			draw_line(w.position + Vector2(2 + b * 3, 0), w.position + Vector2(2 + b * 3, 16), Color(0.6, 0.6, 0.62), 1.0)

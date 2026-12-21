@@ -268,8 +268,9 @@ func _score(b, origin: Vector2) -> float:
 	var lot = main.backlots[b.block]
 	if lot.holder() != family:
 		var have: int = lot.held_count(family)
-		if have >= 5:
-			s += 15.0 * (have - 4)  # close to a whole block: worth an operation
+		var short: int = lot.ring.size() - have
+		if short <= 3:
+			s += 15.0 * (4 - short)  # close to a whole block: worth an operation
 	var d = main.districts[b.district]
 	if d.controller != family and d.held_by(family) >= d.businesses.size() * GameData.DISTRICT_MAJORITY - 1:
 		s += 20.0  # one more and the district is ours
