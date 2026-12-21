@@ -2250,20 +2250,60 @@ func _net_bank(i: int, action: String) -> void:
 
 ## The local player pressed a bank button (or its key) for the selected bank.
 func bank_selected(action: String) -> void:
-	if selected_bank == null or game_over:
+	bank_action(selected_bank, action)
+
+
+## The local player asked for `action` at bank k.
+func bank_action(k, action: String) -> void:
+	if game_over:
 		return
-	var err := bank_error(local_family, selected_bank.index, action)
+	if k == null:
+		hud.notify("Send one of our crew to a bank door first (%s finds the next bank)" % Keys.hint("find_bank"))
+		return
+	var err := bank_error(local_family, k.index, action)
 	if err != "":
 		hud.notify(err)
 		return
-	request_bank(selected_bank.index, action)
 	match action:
 		"deal":
-			hud.notify("The manager of %s now washes our dirty money" % selected_bank.bank_name)
+			hud.notify("The manager of %s now washes our dirty money" % k.bank_name)
 		"deposit":
-			hud.notify("We put $%d in %s" % [mini(money[local_family], GameData.BANK_MOVE), selected_bank.bank_name])
+			hud.notify("We put $%d in %s" % [mini(money[local_family], GameData.BANK_MOVE), k.bank_name])
 		"withdraw":
-			hud.notify("We took $%d out of %s" % [mini(savings[local_family], GameData.BANK_MOVE), selected_bank.bank_name])
+			hud.notify("We took $%d out of %s" % [mini(savings[local_family], GameData.BANK_MOVE), k.bank_name])
+	request_bank(k.index, action)
+
+
+## The bank where one of family f's crew stands at the door, or null.
+func bank_with_crew(f: int):
+	for k in banks:
+		var at: Vector2 = k.door()
+		for u in get_units(f):
+			if not u.is_inside() and u.position.distance_to(at) <= GameData.BANK_REACH:
+				return k
+	return null
+
+
+## The bank a bank key acts on: the selected one, else one our crew is at.
+func _action_bank():
+	return selected_bank if selected_bank != null else bank_with_crew(local_family)
+
+
+var _bank_cycle := -1
+
+
+## Camera to the next bank (nearest to our HQ first) and show its panel.
+func find_next_bank() -> void:
+	if banks.is_empty():
+		return
+	var home: Vector2 = hqs[local_family].position if hqs[local_family] != null else camera.position
+	var order := banks.duplicate()
+	order.sort_custom(func(a, b): return a.center().distance_to(home) < b.center().distance_to(home))
+	_bank_cycle = (_bank_cycle + 1) % order.size()
+	var k = order[_bank_cycle]
+	set_selection([])
+	select_bank(k)
+	center_camera(k.center())
 
 
 func bank_at(p: Vector2):
@@ -2278,6 +2318,7 @@ func select_bank(k) -> void:
 		selected_bank.highlighted = false
 	selected_bank = k
 	if k != null:
+		selected_cop = null
 		k.highlighted = true
 		select_business(null)
 		select_precinct(-1)
@@ -2886,9 +2927,15 @@ func _handle_key(event: InputEventKey) -> void:
 			if prison_selected:
 				bail_selected()
 			elif selected_bank != null:
-				bank_selected("deal")
+				bank_action(selected_bank, "deal")
 			else:
 				bribe_selected()
+		"bank_deposit":
+			bank_action(_action_bank(), "deposit")
+		"bank_withdraw":
+			bank_action(_action_bank(), "withdraw")
+		"find_bank":
+			find_next_bank()
 		"ping":
 			request_ping(get_global_mouse_position())
 		"gift":
@@ -2911,13 +2958,14 @@ func _handle_key(event: InputEventKey) -> void:
 			elif hud.territory_visible():
 				hud.toggle_territory()
 			elif get_tree().paused or (selected.is_empty() and selected_business == null and selected_cop == null
-					and selected_precinct < 0 and selected_lot == null and not prison_selected):
+					and selected_precinct < 0 and selected_lot == null and not prison_selected and selected_bank == null):
 				toggle_pause()  # Esc with nothing to close opens (or closes) the pause menu
 			else:
 				set_selection([])
 				select_business(null)
 				select_precinct(-1)
 				select_lot(null)
+				select_bank(null)
 				selected_cop = null
 
 
@@ -2989,6 +3037,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 					select_business(null)
 					select_precinct(-1)
 					select_lot(null)
+					select_bank(null)
 					selected_cop = c
 					return
 			if police.prison_at(wp):
@@ -3094,6 +3143,7 @@ func select_lot(l) -> void:
 	selected_lot = l
 	if l != null:
 		selected_cop = null
+		select_bank(null)
 		l.highlighted = true
 		select_business(null)
 		select_precinct(-1)

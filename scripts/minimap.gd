@@ -57,6 +57,14 @@ func _draw() -> void:
 	for l in main.backlots:
 		if l.raid_progress >= 0.0 and l.closed_hours == 0:
 			draw_rect(Rect2(_to_map(l.rect.position), _to_map(l.rect.size)).grow(2.0), Color(0.95, 0.25, 0.2), false, 2.0)
+	# Banks: green squares with a dollar sign, in the colour of the family
+	# whose money the manager washes.
+	for k in main.banks:
+		var bc := _to_map(k.center())
+		var box := Rect2(bc - Vector2(5, 5), Vector2(10, 10))
+		draw_rect(box, GameData.FAMILY_COLORS[k.launderer] if k.launderer >= 0 else Color(0.2, 0.55, 0.25))
+		draw_rect(box, Color(1.0, 0.9, 0.4), false, 1.0)
+		draw_string(font, bc + Vector2(-3, 4), "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 0.95, 0.6))
 	for c in main.police.cops():
 		draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
 	for u in main.get_units():
