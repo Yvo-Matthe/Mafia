@@ -23,6 +23,7 @@ const ACTIONS := [
 	["stop", "Stop", ["S"]],
 	["boss_hq", "Boss hides in HQ / steps out", ["J"]],
 	["all_out", "All crew out of HQ", ["K"]],
+	["repair_hq", "Repair the HQ on / off", ["U"]],
 	["hire_menu", "Show / hide the hire menu", ["C"]],
 	["hire_1", "Hire recruit 1", ["Shift+1"]],
 	["hire_2", "Hire recruit 2", ["Shift+2"]],

@@ -442,6 +442,8 @@ func _physics_process(delta: float) -> void:
 			leave_building()  # the place is burning: run for it
 		else:
 			position = home.position
+			# Wounded crew patch up while they rest at home.
+			hp = minf(hp + max_hp / GameData.HQ_HEAL_TIME * delta, max_hp)
 			return
 	if hq_bound:
 		var hq = _own_hq()

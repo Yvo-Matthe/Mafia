@@ -16,6 +16,7 @@ var _rivals := {}  # family -> Label
 var _gift_btn: Button
 var _boss_btn: Button
 var _out_btn: Button
+var _repair_btn: Button
 var _buttons: Array = []  # one per hiring board slot
 var _hitman_button: Button
 var _reputation: Label
@@ -33,6 +34,8 @@ var _hire_toggle: Button
 var hire_menu_open := true
 
 var _queue: Label
+## Who is sitting in our HQ right now and how healthy they are.
+var _in_hq_list: Label
 var _selection: Label
 var _skills: Label
 var _promote_row: HBoxContainer
@@ -115,16 +118,23 @@ func _ready() -> void:
 	screens.add_theme_constant_override("separation", 8)
 	root.add_child(screens)
 	_boss_btn = Button.new()
-	_boss_btn.tooltip_text = "Send the boss home to wait inside the headquarters, where nobody can shoot him. Press again to bring him out. If the HQ burns down he has to run."
+	_boss_btn.tooltip_text = "Send the boss home to wait inside the headquarters, where nobody can shoot him and his wounds heal. Press again to bring him out. If the HQ burns down he has to run."
 	_boss_btn.focus_mode = Control.FOCUS_NONE
 	_boss_btn.pressed.connect(func(): main.request_boss_hq())
 	screens.add_child(_boss_btn)
 	_out_btn = Button.new()
-	_out_btn.tooltip_text = "Everyone hiding in the headquarters steps out and is selected. Send crew in by right-clicking our HQ."
+	_out_btn.tooltip_text = "Everyone hiding in the headquarters steps out and is selected. Send crew in by right-clicking our HQ; wounded crew heal while they wait inside."
 	_out_btn.focus_mode = Control.FOCUS_NONE
 	_out_btn.pressed.connect(func(): main.request_leave_hq())
 	_out_btn.visible = false
 	screens.add_child(_out_btn)
+	_repair_btn = Button.new()
+	_key_button(_repair_btn, "Repair HQ", "repair_hq")
+	_repair_btn.tooltip_text = "Builders patch up the headquarters for $%d per point of damage, %d points a second, paid from dirty money first. They down tools while the HQ is under fire and stop when it is whole or the money runs out. A burned-down HQ can't be repaired." % [int(GameData.HQ_REPAIR_COST), int(GameData.HQ_REPAIR_RATE)]
+	_repair_btn.focus_mode = Control.FOCUS_NONE
+	_repair_btn.pressed.connect(func(): main.request_repair_hq())
+	_repair_btn.visible = false
+	screens.add_child(_repair_btn)
 	_gift_btn = Button.new()
 	_key_button(_gift_btn, "Give $%d to ally" % GameData.GIFT_AMOUNT, "gift")
 	_gift_btn.tooltip_text = "Hand money to the ally who has the least. V drops a call for help at the mouse that your allies see."
@@ -223,6 +233,8 @@ func _ready() -> void:
 	scroll.add_child(scroll_box)
 	col = scroll_box  # everything below scrolls
 	_queue = _label(col, 14)
+	_in_hq_list = _label(col, 13, Color(0.98, 0.9, 0.55))
+	_in_hq_list.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
 	_skills = _label(col, 13, Color(0.85, 0.9, 0.85))
 	for l in [_queue, _selection, _skills]:
@@ -313,14 +325,14 @@ func _refresh_key_hints() -> void:
 	var h := func(a): return Keys.hint(a)
 	_help.text = ("Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\n" +
 		"%s + click: attack-move · %s: stop · %s: select all · %s: hire · %s: save group, %s: pick it\n" +
-		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: home · %s: hide this menu\n" +
+		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: repair HQ · %s: home · %s: hide this menu\n" +
 		"Click a business: details, %s: buy it out · Click a middle lot: start a racket\n" +
 		"Click a station or chief, %s: bribe · Click the prison, %s: bail out our crew\n" +
 		"Banks (%s finds one): send crew to the door, then %s deposit, %s withdraw, %s buy the manager to launder\n" +
 		"Rivals look like civilians until spotted · %s: territory · %s / Esc: pause · %s/%s: quick save/load · %s: saves") % [
 		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_hitman"),
 		_range_hint("group_save_1", "group_save_9"), _range_hint("group_1", "group_9"),
-		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("home"), h.call("hire_menu"),
+		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("repair_hq"), h.call("home"), h.call("hire_menu"),
 		h.call("takeover"), h.call("bribe"), h.call("bribe"),
 		h.call("find_bank"), h.call("bank_deposit"), h.call("bank_withdraw"), h.call("bribe"),
 		h.call("territory"), h.call("pause"), h.call("quick_save"), h.call("quick_load"), h.call("saves")]
@@ -1068,7 +1080,19 @@ func _process(delta: float) -> void:
 	_out_btn.visible = in_hq > 0
 	_out_btn.text = "All out of HQ (%d)  [%s]" % [in_hq, Keys.hint("all_out")]
 	if in_hq > 0:
-		_army.text += " · %d safe in HQ%s" % [in_hq, " (boss too)" if hiding else ""]
+		var healing := 0
+		for u in main.units_in_hq(p):
+			if u.hp < u.max_hp:
+				healing += 1
+		_army.text += " · %d safe in HQ%s%s" % [in_hq, " (boss too)" if hiding else "", (", %d healing" % healing) if healing > 0 else ""]
+	if home_hq != null and home_hq.hp > 0.0 and (home_hq.repairing or home_hq.hp < HQ.MAX_HP):
+		_repair_btn.visible = true
+		var state := "Stop repairs" if home_hq.repairing else "Repair HQ"
+		if home_hq.repairing and home_hq.repair_paused():
+			state = "Repairs paused (under fire)"
+		_repair_btn.text = "%s %d%%  [%s]" % [state, int(home_hq.hp / HQ.MAX_HP * 100.0), Keys.hint("repair_hq")]
+	else:
+		_repair_btn.visible = false
 	if _gift_btn.visible:
 		_gift_btn.disabled = main.eliminated[p] or main.cash(p) <= 0 or main.allies_of(p).is_empty()
 	for f in _rivals:
@@ -1116,6 +1140,7 @@ func _process(delta: float) -> void:
 	else:
 		var names: Array = hq.queue.map(func(c): return GameData.gangster_name(c[1]))
 		_queue.text = "Queue: %s  (%d%%)" % [", ".join(names), int(hq.current_build_fraction() * 100.0)]
+	_update_in_hq_list()
 
 	_skills.text = ""
 	_promote_row.visible = false
@@ -1195,3 +1220,20 @@ func goals_text() -> String:
 			"this week" if left == 0 else "in %d weeks" % (left + 1),
 			"out" if rank == 0 else "#%d" % rank, GameData.money_text(main.godfather_score(main.teams[p]))])
 	return "To win: " + "  ·  or  ".join(parts) if not parts.is_empty() else ""
+
+
+## List the crew sitting in our HQ under the hire buttons, with their health,
+## so you can see who is healing. It lives in the scroll area, so the hire
+## buttons above never move.
+func _update_in_hq_list() -> void:
+	var inside: Array = main.units_in_hq(main.local_family)
+	if inside.is_empty():
+		_in_hq_list.text = ""
+		_in_hq_list.visible = false
+		return
+	_in_hq_list.visible = true
+	var parts := []
+	for u in inside:
+		var pct := int(round(u.hp / u.max_hp * 100.0)) if u.max_hp > 0.0 else 100
+		parts.append("%s (%s) %d%%%s" % [u.display_name(), u.stats["name"], pct, " healing" if pct < 100 else ""])
+	_in_hq_list.text = "In HQ: " + " · ".join(parts)
