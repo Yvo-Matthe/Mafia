@@ -37,7 +37,8 @@ func setup(m: Node) -> void:
 				"chief": GameData.CHIEFS[i % GameData.CHIEFS.size()],
 				"station": Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + cross * step,
 				"payroll": GameData.NEUTRAL,
-				"time_left": 0.0,
+				"time_left": 0.0,  # game hours left on the deal
+				"renew": false,  # the payer keeps paying when the deal runs out
 				"grudge": GameData.NEUTRAL,  # family whose money he refuses
 				"grudge_left": 0.0,
 				"generation": 0,
@@ -224,10 +225,41 @@ func bribe_error(i: int, family: int, cash: int) -> String:
 
 
 ## Host side: the family pays the chief (renewing restarts the clock).
+## Game hours a deal with this chief lasts when the family pays now: a day,
+## longer for a smooth talker (a Fixer buys him for over two days).
+func bribe_hours(i: int, family: int) -> float:
+	var talk: int = main.best_talk_in_precinct(family, i)
+	return minf(GameData.BRIBE_HOURS + GameData.BRIBE_HOURS_PER_TALK * talk, GameData.BRIBE_HOURS_MAX)
+
+
 func bribe(i: int, family: int) -> void:
 	main.money[family] -= bribe_cost(i, family)
-	precincts[i]["time_left"] = GameData.BRIBE_TIME
+	precincts[i]["time_left"] = bribe_hours(i, family)
+	if precincts[i]["payroll"] != family:
+		precincts[i]["renew"] = false
 	_set_payroll(i, family)
+
+
+## The payer asks for (or cancels) a standing arrangement with the chief.
+func set_renew(i: int, family: int, on: bool) -> void:
+	if precincts[i]["payroll"] == family:
+		precincts[i]["renew"] = on
+
+
+## Host side: a deal ran out. With a standing arrangement and the money, the
+## family pays again on its own; otherwise the chief is free.
+func _deal_ran_out(i: int) -> void:
+	var p: Dictionary = precincts[i]
+	var f: int = p["payroll"]
+	if p["renew"] and chiefs[i].hp > 0.0 and p["grudge"] != f:
+		var cost := int(bribe_cost(i, f) * GameData.RENEW_PRICE_FACTOR)
+		if main.money[f] >= cost:
+			main.money[f] -= cost
+			p["time_left"] = bribe_hours(i, f)
+			main.on_bribe_renewed(i, f, cost)
+			return
+	p["renew"] = false
+	_set_payroll(i, GameData.NEUTRAL)
 
 
 func _set_payroll(i: int, family: int) -> void:
@@ -247,13 +279,14 @@ func on_cop_attacked(u, i := -1) -> void:
 	precincts[i]["grudge_left"] = GameData.GRUDGE_TIME
 	if precincts[i]["payroll"] == u.family:
 		precincts[i]["time_left"] = 0.0
+		precincts[i]["renew"] = false
 		_set_payroll(i, GameData.NEUTRAL)
 
 
 func pack() -> Array:
 	var out := []
 	for p in precincts:
-		out.append([p["payroll"], p["time_left"], p["grudge"], p["generation"], chiefs[out.size()].hp])
+		out.append([p["payroll"], p["time_left"], p["grudge"], p["generation"], chiefs[out.size()].hp, p["renew"]])
 	return out
 
 
@@ -261,6 +294,7 @@ func unpack(data: Array) -> void:
 	for i in mini(data.size(), precincts.size()):
 		precincts[i]["time_left"] = data[i][1]
 		precincts[i]["grudge"] = data[i][2]
+		precincts[i]["renew"] = data[i][5]
 		if data[i][3] != precincts[i]["generation"]:
 			_set_generation(i, data[i][3])
 		if data[i][4] < chiefs[i].hp:
@@ -295,9 +329,9 @@ func _physics_process(delta: float) -> void:
 	for i in precincts.size():
 		var p: Dictionary = precincts[i]
 		if p["payroll"] >= 0:
-			p["time_left"] -= delta
+			p["time_left"] -= delta / main.seconds_per_hour()
 			if p["time_left"] <= 0.0:
-				_set_payroll(i, GameData.NEUTRAL)
+				_deal_ran_out(i)
 		if p["grudge"] >= 0:
 			p["grudge_left"] -= delta
 			if p["grudge_left"] <= 0.0:

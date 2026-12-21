@@ -1843,6 +1843,31 @@ func _net_bribe(i: int) -> void:
 		_do_bribe(f, i)
 
 
+func request_renew(i: int, on: bool) -> void:
+	if is_authority:
+		police.set_renew(i, local_family, on)
+	else:
+		police.precincts[i]["renew"] = on  # shown at once; the host confirms
+		_net_renew.rpc_id(1, i, on)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_renew(i: int, on: bool) -> void:
+	var f := _sender_family()
+	if f >= 0 and i >= 0 and i < police.precincts.size():
+		police.set_renew(i, f, on)
+
+
+## Host side: a standing arrangement paid the chief again on its own.
+func on_bribe_renewed(i: int, family: int, cost: int) -> void:
+	bribes += 1
+	var p: Dictionary = police.precincts[i]
+	if autoplay:
+		print("AUTOPLAY: %s renewed %s for $%d at %.0fs" % [GameData.FAMILY_SHORT[family], p["name"], cost, match_time])
+	elif family == local_family:
+		hud.notify("Our envelope reached %s again: $%d for another %d hours" % [p["chief"], cost, int(p["time_left"])])
+
+
 func request_enter(units: Array, b) -> void:
 	if is_authority:
 		issue_enter(units, b)
@@ -2071,7 +2096,7 @@ func make_save() -> Dictionary:
 			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "hitman": Array(h.hitman), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point)})
 	var precincts := []
 	for p in police.precincts:
-		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"]])
+		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"], p["renew"]])
 	return {
 		"local_family": local_family,
 		"kinds": Net.slots.map(func(s): return s["kind"]),
@@ -2162,7 +2187,8 @@ func _apply_save(s: Dictionary) -> void:
 		var e: Array = s["precincts"][i]
 		var p: Dictionary = police.precincts[i]
 		p["payroll"] = int(e[0])
-		p["time_left"] = float(e[1])
+		p["time_left"] = minf(float(e[1]), GameData.BRIBE_HOURS_MAX)
+		p["renew"] = bool(e[4]) if e.size() > 4 else false
 		p["grudge"] = int(e[2])
 		p["grudge_left"] = float(e[3])
 	police._spawn = float(s["police_timers"][0])
@@ -2352,6 +2378,8 @@ func _handle_key(event: InputEventKey) -> void:
 			center_camera(hqs[local_family].position)
 		KEY_T:
 			takeover_selected()
+		KEY_N:
+			toggle_renew_selected()
 		KEY_B:
 			if prison_selected:
 				bail_selected()
@@ -2568,6 +2596,19 @@ func bribe_selected() -> void:
 		return
 	request_bribe(i)
 	hud.notify("We slipped %s an envelope" % police.precincts[i]["chief"])
+
+
+## Turn the standing arrangement with the selected chief on or off.
+func toggle_renew_selected() -> void:
+	var i := selected_precinct
+	if i < 0 or game_over:
+		return
+	var p: Dictionary = police.precincts[i]
+	if p["payroll"] != local_family:
+		hud.notify("Pay %s first, then we can keep him on the payroll" % p["chief"])
+		return
+	request_renew(i, not p["renew"])
+	hud.notify(("%s gets an envelope every time the deal runs out" if not p["renew"] else "No more standing envelopes for %s") % p["chief"])
 
 
 func takeover_selected() -> void:

@@ -328,7 +328,12 @@ const PRECINCT_COLS := 4  # DISTRICT_COLS / PRECINCT_SPAN
 const PRECINCT_ROWS := 3  # DISTRICT_ROWS / PRECINCT_SPAN
 const BRIBE_COST := 600
 const OUTBID_FACTOR := 2  # buying a rival's chief costs this many times more
-const BRIBE_TIME := 180.0  # seconds the chief stays bought
+const BRIBE_HOURS := 24.0  # game hours the chief stays bought...
+const BRIBE_HOURS_PER_TALK := 8.0  # ...plus this per Talk point of our best talker there
+const BRIBE_HOURS_MAX := 96.0
+## Standing arrangement: when a deal runs out, the family's envelope keeps
+## coming without anyone having to visit, at this share of the usual price.
+const RENEW_PRICE_FACTOR := 1.0
 const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this long
 const CHIEFS := [
 	"Chief O'Malley", "Captain Brennan", "Chief Kowalski", "Captain Doyle",
