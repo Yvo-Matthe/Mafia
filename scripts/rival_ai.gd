@@ -295,6 +295,7 @@ func _pay_off_police() -> void:
 			if main.police.courier(i, family) != null:
 				if main.police.bribe_error(i, family, main.money[family] - CASH_RESERVE) == "":
 					main._do_bribe(family, i)
+					main.police.set_renew(i, family, true)
 				return
 			var runners: Array = main.get_units(family).filter(func(r): return not r.is_wanted())
 			if runners.is_empty():

@@ -33,11 +33,13 @@ var _end_panel: PanelContainer
 var _end_title: Label
 var _end_reason: Label
 var _minimap: Control
+var _zone: Label
 var _rackets: Label
 var _biz_panel: PanelContainer
 var _biz_title: Label
 var _biz_info: Label
 var _biz_button: Button
+var _renew_button: CheckButton
 var _lot_row: HBoxContainer
 var _lot_buttons := {}  # operation kind -> Button
 var _territory: PanelContainer
@@ -192,6 +194,14 @@ func _ready() -> void:
 	_minimap.offset_right = -12
 	_minimap.offset_bottom = -12
 	root.add_child(_minimap)
+	# Which police precinct the mouse (or, failing that, the camera) is over.
+	_zone = _label(root, 15, Color(0.75, 0.85, 1.0))
+	_zone.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_zone.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_zone.offset_left = -700
+	_zone.offset_right = -12
+	_zone.offset_top = -276
+	_zone.offset_bottom = -252
 
 	_build_business_panel(root)
 	_build_territory(root)
@@ -283,6 +293,12 @@ func _build_business_panel(root: Control) -> void:
 	_biz_button.focus_mode = Control.FOCUS_NONE
 	_biz_button.pressed.connect(_on_panel_button)
 	col.add_child(_biz_button)
+	_renew_button = CheckButton.new()
+	_renew_button.focus_mode = Control.FOCUS_NONE
+	_renew_button.text = "Keep him on the payroll: pay again when the deal runs out  [N]"
+	_renew_button.toggled.connect(func(_on): main.toggle_renew_selected())
+	_renew_button.visible = false
+	col.add_child(_renew_button)
 	_lot_row = HBoxContainer.new()
 	col.add_child(_lot_row)
 	for k in GameData.ILLEGAL_ORDER:
@@ -535,9 +551,9 @@ func _update_precinct_panel() -> void:
 		lines.append("Run by %s, who is %s (in by 7:00, home after 19:00)" % [pr["chief"], chief.activity()])
 	var shown: int = main.police.shown_payroll(i)
 	if pr["payroll"] == p:
-		lines.append("On our payroll for %d more seconds: his cops leave our crew alone here" % int(pr["time_left"]))
+		lines.append("On our payroll for %d more hours%s: his cops leave our crew alone here" % [ceili(pr["time_left"]), ", then we pay again" if pr["renew"] else ""])
 	elif shown >= 0:
-		lines.append("On the %s payroll for %d more seconds" % [GameData.FAMILY_SHORT[shown], int(pr["time_left"])])
+		lines.append("On the %s payroll for %d more hours" % [GameData.FAMILY_SHORT[shown], ceili(pr["time_left"])])
 	elif pr["payroll"] >= 0 or chief.hp > 0.0 and main.police.courier(i, p) == null:
 		lines.append("Get one of our crew close to him to see who pays him")
 	else:
@@ -553,8 +569,11 @@ func _update_precinct_panel() -> void:
 	_biz_button.visible = true
 	_biz_button.disabled = err != ""
 	var verb := "Keep him paid" if pr["payroll"] == p else ("Buy him away" if pr["payroll"] >= 0 else "Bribe the chief")
-	_biz_button.text = "%s: $%d for %ds  [B]" % [verb, cost, GameData.BRIBE_TIME]
-	_biz_button.tooltip_text = err
+	var hours: float = main.police.bribe_hours(i, p)
+	_biz_button.text = "%s: $%d for %d hours  [B]" % [verb, cost, int(hours)]
+	_biz_button.tooltip_text = err if err != "" else "A day, plus %d hours per Talk point of our best talker in this precinct (most %d hours)" % [GameData.BRIBE_HOURS_PER_TALK, GameData.BRIBE_HOURS_MAX]
+	_renew_button.visible = pr["payroll"] == p
+	_renew_button.set_pressed_no_signal(pr["renew"])
 
 
 func _update_lot_panel() -> void:
@@ -619,6 +638,7 @@ func _update_prison_panel() -> void:
 
 func _update_business_panel() -> void:
 	_lot_row.visible = false
+	_renew_button.visible = false
 	if main.selected_lot != null:
 		_biz_panel.visible = true
 		_update_lot_panel()
@@ -883,6 +903,8 @@ func _process(delta: float) -> void:
 	_notice_time -= delta
 	_notice.visible = _notice_time > 0.0
 	_minimap.queue_redraw()
+	var zi: int = main.police.hovered if main.police.hovered >= 0 else main.police.precinct_at(main.camera.position)
+	_zone.text = "%s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi)]
 
 
 ## "To win: ..." with our progress on every goal that is on.
