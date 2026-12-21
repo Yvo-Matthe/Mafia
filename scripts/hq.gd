@@ -4,8 +4,10 @@ extends Node2D
 ## itself. Every new face walks out of here, so a family whose HQ burns can't
 ## hire any more, but it is only finished once its boss is dead.
 ##
-## Hiring works from a board of candidates, each with a name, a type and
-## random skills; better skills cost more, and a family with a bigger
+## Hiring works from a board with one fixed slot per gangster type (see
+## GameData.UNIT_ORDER) plus the hitman. Each slot holds a candidate of its
+## type with a name and random skills; hire him and another of the same type
+## takes his place; better skills cost more, and a family with a bigger
 ## reputation draws better candidates. A candidate is an Array:
 ## [type_id, name_id, skills, price], plain values that save and sync as is.
 
@@ -30,7 +32,6 @@ var board: Array = []
 ## hired as slot GameData.HITMAN_SLOT. Empty until rolled.
 var hitman: Array = []
 var _hitman_timer := GameData.HITMAN_REFRESH
-var _board_timer := GameData.BOARD_REFRESH
 var _board_tier := -1
 var _best_tier := 0
 var _rng := RandomNumberGenerator.new()
@@ -67,7 +68,6 @@ func setup(m: Node, f: int, spot: Rect2, face: Vector2) -> void:
 	_rng.randomize()
 
 
-## Host side: a fresh candidate for the board, as good as our name allows.
 ## The front door on the sidewalk, where crew walk in and out.
 func door() -> Vector2:
 	return position + facing * ((absf(facing.x) * size.x + absf(facing.y) * size.y) / 2.0 + 12.0)
@@ -78,10 +78,9 @@ func covers(p: Vector2) -> bool:
 	return Rect2(position - size / 2.0, size).has_point(p)
 
 
-func roll_candidate() -> Array:
-	var t: String = GameData.UNIT_ORDER[_rng.randi() % GameData.UNIT_ORDER.size()]
-	if _rng.randf() < 0.4:
-		t = "thug"  # most who come asking are street muscle
+## Host side: a fresh candidate of type `t` for its slot on the board, as
+## good as our name allows.
+func roll_candidate(t: String) -> Array:
 	var cap := GameData.skill_cap_for_reputation(main.reputation(family))
 	var skills := GameData.roll_skills(t, cap, _rng)
 	return [t, GameData.random_name_id(_rng), skills, GameData.hire_price(t, skills)]
@@ -92,9 +91,13 @@ func roll_hitman() -> Array:
 	return ["hitman", GameData.random_name_id(_rng), skills, GameData.hire_price("hitman", skills)]
 
 
+## Every slot always holds one candidate of its own type, in UNIT_ORDER.
 func _refill_board() -> void:
-	while board.size() < GameData.BOARD_SIZE:
-		board.append(roll_candidate())
+	board.resize(GameData.BOARD_SIZE)
+	for i in GameData.BOARD_SIZE:
+		var c = board[i]
+		if not (c is Array and c.size() == 4 and c[0] == GameData.UNIT_ORDER[i]):
+			board[i] = roll_candidate(GameData.UNIT_ORDER[i])
 	if hitman.is_empty():
 		hitman = roll_hitman()
 
@@ -124,11 +127,7 @@ func _update_board(delta: float) -> void:
 			main.on_reputation_tier(family, tier)
 		_board_tier = tier
 		_best_tier = maxi(_best_tier, tier)
-		board.clear()
-	_board_timer -= delta
-	if _board_timer <= 0.0 and not board.is_empty():
-		_board_timer = GameData.BOARD_REFRESH
-		board.pop_front()  # the one who waited longest found other work
+		board.clear()  # every slot keeps its type, with a new face in it
 	_hitman_timer -= delta
 	if _hitman_timer <= 0.0:
 		_hitman_timer = GameData.HITMAN_REFRESH
@@ -165,7 +164,7 @@ func enqueue(slot: int) -> bool:
 		hitman = roll_hitman()
 		_hitman_timer = GameData.HITMAN_REFRESH
 	else:
-		board[slot] = roll_candidate()
+		board[slot] = roll_candidate(GameData.UNIT_ORDER[slot])
 	return true
 
 

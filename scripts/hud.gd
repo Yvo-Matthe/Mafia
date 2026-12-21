@@ -20,7 +20,10 @@ var _buttons: Array = []  # one per hiring board slot
 var _hitman_button: Button
 var _reputation: Label
 ## The recruit panel's fixed size; it never grows or shrinks.
-const RECRUIT_PANEL_SIZE := Vector2(850, 340)
+const RECRUIT_PANEL_SIZE := Vector2(870, 380)
+## Every hire button has the same fixed size, so nothing shifts when the
+## names, skills or prices on them change.
+const HIRE_BUTTON_SIZE := Vector2(160, 128)
 
 var _queue: Label
 var _selection: Label
@@ -162,18 +165,20 @@ func _ready() -> void:
 	col.add_child(row)
 	for i in GameData.BOARD_SIZE:
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(150, 90)
+		b.custom_minimum_size = HIRE_BUTTON_SIZE
+		b.clip_text = true
 		b.focus_mode = Control.FOCUS_NONE
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.add_theme_font_size_override("font_size", 13)
+		b.add_theme_font_size_override("font_size", 12)
 		b.pressed.connect(main.recruit.bind(i))
 		row.add_child(b)
 		_buttons.append(b)
 	_hitman_button = Button.new()
-	_hitman_button.custom_minimum_size = Vector2(170, 90)
+	_hitman_button.custom_minimum_size = HIRE_BUTTON_SIZE + Vector2(16, 0)
+	_hitman_button.clip_text = true
 	_hitman_button.focus_mode = Control.FOCUS_NONE
 	_hitman_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_hitman_button.add_theme_font_size_override("font_size", 13)
+	_hitman_button.add_theme_font_size_override("font_size", 12)
 	_hitman_button.add_theme_color_override("font_color", Color(1.0, 0.78, 0.72))
 	_hitman_button.pressed.connect(main.recruit.bind(GameData.HITMAN_SLOT))
 	row.add_child(VSeparator.new())
@@ -917,8 +922,8 @@ func _update_hitman_button(hq) -> void:
 		return
 	var sk: Array = c[2]
 	var st: Dictionary = GameData.UNIT_TYPES["hitman"]
-	b.text = "HITMAN  $%d  [%s]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
-		c[3], Keys.hint("hire_hitman"), GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of("hitman", sk)]
+	b.text = "HITMAN  $%d  [%s]\n%s\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+		c[3], Keys.hint("hire_hitman"), GameData.UNIT_TYPES["hitman"]["role"], GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of("hitman", sk)]
 	b.tooltip_text = ("%s, contract killer\nShoots from %d away (others: 35 to 170) for %d damage, but not every shot lands:\n%d%% up close, %d%% at full range. Hits police chiefs and bosses half as hard again.\n" +
 		"Right-click a chief or a rival boss to send him after them. One hitman per family.\nHP %d · Speed %d") % [
 		GameData.gangster_name(c[1]), st["range"], st["damage"],
@@ -988,17 +993,20 @@ func _process(delta: float) -> void:
 	_reputation.text = "Reputation %d: %s (recruits up to skill %d)%s" % [rep, GameData.REP_TIER_NAMES[tier], GameData.skill_cap_for_reputation(rep), next]
 	for i in _buttons.size():
 		var b: Button = _buttons[i]
-		if i >= hq.board.size():
-			b.text = "Nobody waiting"
+		var t: String = GameData.UNIT_ORDER[i]
+		var st: Dictionary = GameData.UNIT_TYPES[t]
+		if i >= hq.board.size() or hq.board[i] == null or hq.board[i].is_empty():
+			# The slot keeps its type even before the first candidate arrives.
+			b.text = "%s  [%s]\n%s\n\nNobody waiting yet" % [st["name"].to_upper(), Keys.hint("hire_%d" % (i + 1)), st["role"]]
+			b.tooltip_text = st["blurb"]
 			b.disabled = true
 			continue
 		var c: Array = hq.board[i]
 		var sk: Array = c[2]
-		b.text = "%s  $%d  [%s]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
-			GameData.UNIT_TYPES[c[0]]["name"], c[3], Keys.hint("hire_%d" % (i + 1)), GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(c[0], sk)]
-		var st: Dictionary = GameData.UNIT_TYPES[c[0]]
-		b.tooltip_text = "%s, %s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [
-			GameData.gangster_name(c[1]), st["name"], sk[0], sk[1], sk[2], sk[3], st["hp"], st["damage"], st["range"], st["speed"]]
+		b.text = "%s  $%d  [%s]\n%s\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+			st["name"].to_upper(), c[3], Keys.hint("hire_%d" % (i + 1)), st["role"], GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(t, sk)]
+		b.tooltip_text = "%s, %s\n%s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [
+			GameData.gangster_name(c[1]), st["name"], st["blurb"], sk[0], sk[1], sk[2], sk[3], st["hp"], st["damage"], st["range"], st["speed"]]
 		var err: String = hq.enqueue_error(i)
 		b.disabled = err != ""
 		if err != "":
