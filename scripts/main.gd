@@ -49,6 +49,8 @@ var selected_lot = null
 var selected_business = null
 ## The precinct whose station the local player clicked, or -1.
 var selected_precinct := -1
+## The cop the local player clicked to look at (cops can't be ordered).
+var selected_cop = null
 ## The local player clicked the prison.
 var prison_selected := false
 ## The banks on their corner lots (see GameData.BANKS).
@@ -107,6 +109,8 @@ var groups := {}
 var _last_group := -1
 var _last_group_time := 0
 var hq_selected := false
+## Home district -> [lot Rect2, street side] of the building its HQ took.
+var hq_lots := {}
 var game_over := false
 var winning_team := -1
 var match_time := 0.0
@@ -171,6 +175,8 @@ func _ready() -> void:
 	var save: Dictionary = Net.pending_load
 	Net.pending_load = {}
 	loaded = not save.is_empty()
+	if loaded and save.has("seed"):
+		Net.match_seed = int(save["seed"])  # same HQ buildings, same business list
 	GameData.apply_styles(Net.slots)
 	for i in GameData.MAX_FAMILIES:
 		var slot: Dictionary = Net.slots[i]
@@ -273,6 +279,24 @@ func _build_city() -> void:
 		var r := District.lot_rect(block_rect(s["block"].x, s["block"].y), s["lot"].x, s["lot"].y)
 		specials[Vector2i(r.get_center().round())] = s["kind"]
 	var span := GameData.DISTRICT_SPAN
+	# Each family's HQ takes a building's lot on the side of one of its home
+	# district's blocks, picked from the match seed so every player (and a
+	# reloaded save) gets the same city.
+	var homes := pick_home_districts(Net.match_seed, active_families().size())
+	var spot_rng := RandomNumberGenerator.new()
+	spot_rng.seed = Net.match_seed + 77
+	for h in homes:
+		for attempt in 50:
+			var side: Vector2i = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(2, 1), Vector2i(1, 2)][spot_rng.randi() % 4]
+			var k := spot_rng.randi() % (span * span)
+			var block := block_rect((h % GameData.DISTRICT_COLS) * span + k % span, (h / GameData.DISTRICT_COLS) * span + k / span)
+			var r := District.lot_rect(block, side.x, side.y)
+			var key := Vector2i(r.get_center().round())
+			if not specials.has(key):
+				specials[key] = "hq"
+				var face := Vector2.UP if side.y == 0 else (Vector2.DOWN if side.y == 2 else (Vector2.LEFT if side.x == 0 else Vector2.RIGHT))
+				hq_lots[h] = [r, face]
+				break
 	for dr in GameData.DISTRICT_ROWS:
 		for dc in GameData.DISTRICT_COLS:
 			var i := dr * GameData.DISTRICT_COLS + dc
@@ -337,7 +361,8 @@ func _spawn_families(from_save := false) -> void:
 		var home: District = districts[homes[k]]
 		k += 1
 		var hq := HQ.new()
-		hq.setup(self, f, home.center())
+		var spot: Array = hq_lots[homes[k - 1]]
+		hq.setup(self, f, spot[0], spot[1])
 		world.add_child(hq)
 		hqs[f] = hq
 		for g in active_families():
@@ -972,7 +997,7 @@ func on_unit_left(u) -> void:
 func on_hid_in_hq(u) -> void:
 	on_unit_entered(u)
 	if hud != null and u.family == local_family and u.type_id == "boss":
-		hud.notify("The boss is inside the headquarters, out of harm's way. [J] brings him out.")
+		hud.notify("The boss is inside the headquarters, out of harm's way. [%s] brings him out." % Keys.hint("boss_hq"))
 
 
 ## Whether family f's boss is hiding in the HQ. Clients only see that he is
@@ -1432,11 +1457,10 @@ func _on_hour() -> void:
 	for l in backlots:
 		l.tick_hour()
 		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
-			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"]:
-				l.raid()
-				raids += 1
-				_announce_lot(l, "The cops raided the %s %s in %s: shut for %d hours" % [
+			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"] and police.start_raid(l):
+				_announce_lot(l, "A police raid is on its way to the %s %s in %s. Stop the squad or it shuts for %d hours" % [
 					GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
+				_ping_family(l.owner_family, l.center())
 	for f in active_families():
 		if eliminated[f]:
 			continue
@@ -1447,6 +1471,30 @@ func _on_hour() -> void:
 		_treasury_check(f)
 	if autoplay:
 		print("AUTOPLAY: %02d:00 %s" % [int(clock_hours()), save_summary()])
+
+
+## Host side: a raid squad got there, was beaten, or was called off.
+func on_raid_ended(l, how: String) -> void:
+	var who := "%s %s in %s" % [GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name]
+	match how:
+		"raided":
+			l.raid()
+			raids += 1
+			_announce_lot(l, "The cops raided the %s: shut for %d hours" % [who, GameData.RAID_CLOSED_HOURS])
+		"beaten":
+			_announce_lot(l, "The raid on the %s was fought off. It stays open" % who)
+		_:
+			if autoplay:
+				print("AUTOPLAY: raid on the %s called off at %.0fs" % [who, match_time])
+
+
+## Host side: a map ping that the family and its allies see.
+func _ping_family(f: int, p: Vector2) -> void:
+	if f < 0:
+		return
+	if online:
+		_net_ping.rpc(f, p)
+	_show_ping(f, p)
 
 
 ## Host side: tell everyone about something that happened at a back lot.
@@ -1778,7 +1826,8 @@ func _pack_units() -> PackedByteArray:
 		var shot: Vector2 = (u.shot_to - u.position) / 4.0
 		buf.put_8(clampi(int(shot.x), -127, 127))
 		buf.put_8(clampi(int(shot.y), -127, 127))
-		buf.put_u8(clampi(int(u.heat * 20.0), 0, 255))
+		# Cops have no heat; their byte says what they're doing instead.
+		buf.put_u8(u.current_task() if u.type_id == "cop" else clampi(int(u.heat * 20.0), 0, 255))
 		buf.put_u16(u.pack_skills())
 		buf.put_u16(u.name_id & 0xFFFF)
 	return buf.data_array
@@ -1825,6 +1874,9 @@ func _receive_units(data: PackedByteArray) -> void:
 			u = spawn_unit(kind / 16, type_id, pos, id)
 		if type_id != "cop":
 			u.unpack_skills(skill_bits, name_id)
+		else:
+			u.task_code = int(heat * 20.0 + 0.5)
+			heat = 0.0
 		u.apply_net(pos, hp_frac * u.max_hp, shots, shot_to, heat, is_in)
 	for id in _units_by_id.keys():
 		if not seen.has(id):
@@ -2489,6 +2541,7 @@ func make_save() -> Dictionary:
 		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"], p["renew"]])
 	return {
 		"local_family": local_family,
+		"seed": Net.match_seed,
 		"kinds": Net.slots.map(func(s): return s["kind"]),
 		"slot_teams": Net.slots.map(func(s): return s["team"]),
 		"styles": Net.slots.map(func(s): return {"name": s.get("name", ""), "color": s.get("color", 0), "boss": s.get("boss", "")}),
@@ -2685,7 +2738,7 @@ func select_group(n: int) -> void:
 	var units: Array = groups.get(n, []).filter(func(u): return is_instance_valid(u) and u.hp > 0.0 and u.family == local_family)
 	groups[n] = units
 	if units.is_empty():
-		hud.notify("Group %d is empty. Select crew and press Ctrl+%d to make it." % [n, n])
+		hud.notify("Group %d is empty. Select crew and press %s to make it." % [n, Keys.hint("group_save_%d" % n)])
 		return
 	var out := units.filter(func(u): return u.visible)
 	set_selection(out)
@@ -2709,6 +2762,8 @@ func set_selection(units: Array, select_hq := false) -> void:
 	for u in get_units(local_family):
 		u.reselect = false  # a new selection: crew still inside stay out of it
 	selected = units.duplicate()
+	if not selected.is_empty() or select_hq:
+		selected_cop = null
 	for u in selected:
 		u.selected = true
 	hq_selected = select_hq
@@ -2734,13 +2789,13 @@ func _process(delta: float) -> void:
 		_run_pause_test()
 	selected = selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
 	var dir := Vector2.ZERO
-	if Input.is_key_pressed(KEY_LEFT):
+	if Keys.is_held("camera_left"):
 		dir.x -= 1
-	if Input.is_key_pressed(KEY_RIGHT):
+	if Keys.is_held("camera_right"):
 		dir.x += 1
-	if Input.is_key_pressed(KEY_UP):
+	if Keys.is_held("camera_up"):
 		dir.y -= 1
-	if Input.is_key_pressed(KEY_DOWN):
+	if Keys.is_held("camera_down"):
 		dir.y += 1
 	if not autoplay and DisplayServer.window_is_focused() and not _pan_drag:
 		var mp := get_viewport().get_mouse_position()
@@ -2777,74 +2832,74 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _handle_key(event: InputEventKey) -> void:
-	if event.keycode == KEY_F9:
+	var action: String = "" if event.keycode == KEY_ESCAPE else Keys.action_for(event)
+	if action == "quick_load":
 		load_from("quick")
 		return
 	if game_over:
-		if event.keycode == KEY_R:
+		if action == "restart":
 			restart()
 		return
-	match event.keycode:
-		KEY_F5:
+	if event.keycode == KEY_ESCAPE:
+		action = "escape"  # fixed, can't be rebound
+	match action:
+		"quick_save":
 			var err := save_to("quick")
-			hud.notify(err if err != "" else "Game saved (quick save). F9 loads it.")
-		KEY_F10:
+			hud.notify(err if err != "" else "Game saved (quick save). %s loads it." % Keys.hint("quick_load"))
+		"saves":
 			hud.toggle_save_panel()
-		KEY_P, KEY_PAUSE:
+		"pause":
 			toggle_pause()
-		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
-			var n: int = event.keycode - KEY_0
-			if event.ctrl_pressed or event.meta_pressed:
-				save_group(n)
-			elif event.shift_pressed:
-				if n <= 4:
-					recruit(n - 1)
-				elif n == 5:
-					recruit(GameData.HITMAN_SLOT)
-			else:
-				select_group(n)
-		KEY_G:
+		"hire_1":
+			recruit(0)
+		"hire_2":
+			recruit(1)
+		"hire_3":
+			recruit(2)
+		"hire_4":
+			recruit(3)
+		"hire_hitman":
+			recruit(GameData.HITMAN_SLOT)
+		"boss":
 			var boss = boss_of(local_family)
 			if boss != null:
 				set_selection([boss])
 				center_camera(boss.position)
-		KEY_J:
+		"boss_hq":
 			request_boss_hq()
-		KEY_K:
+		"all_out":
 			request_leave_hq()
-		KEY_A:
+		"attack_move":
 			if not selected.is_empty():
 				attack_move_armed = true
-		KEY_S:
+		"stop":
 			request_stop(selected)
-		KEY_F:
+		"select_all":
 			set_selection(get_units(local_family))
-		KEY_H, KEY_SPACE:
+		"home":
 			center_camera(hqs[local_family].position)
-		KEY_T:
+		"takeover":
 			takeover_selected()
-		KEY_N:
+		"renew":
 			toggle_renew_selected()
-		KEY_B:
+		"bribe":
 			if prison_selected:
 				bail_selected()
 			elif selected_bank != null:
 				bank_selected("deal")
 			else:
 				bribe_selected()
-		KEY_D:
-			if selected_bank != null:
-				bank_selected("deposit")
-		KEY_W:
-			if selected_bank != null:
-				bank_selected("withdraw")
-		KEY_V:
+		"ping":
 			request_ping(get_global_mouse_position())
-		KEY_M:
+		"gift":
 			request_gift()
-		KEY_TAB:
+		"territory":
 			hud.toggle_territory()
-		KEY_ESCAPE:
+		_ when action.begins_with("group_save_"):
+			save_group(int(action.trim_prefix("group_save_")))
+		_ when action.begins_with("group_"):
+			select_group(int(action.trim_prefix("group_")))
+		"escape":
 			if attack_move_armed:
 				attack_move_armed = false
 			elif hud.save_panel_visible():
@@ -2853,15 +2908,15 @@ func _handle_key(event: InputEventKey) -> void:
 				hud.close_newspaper()
 			elif hud.territory_visible():
 				hud.toggle_territory()
-			elif get_tree().paused or (selected.is_empty() and selected_business == null
-					and selected_precinct < 0 and selected_lot == null and not prison_selected and selected_bank == null):
+			elif get_tree().paused or (selected.is_empty() and selected_business == null and selected_cop == null
+					and selected_precinct < 0 and selected_lot == null and not prison_selected):
 				toggle_pause()  # Esc with nothing to close opens (or closes) the pause menu
 			else:
 				set_selection([])
 				select_business(null)
 				select_precinct(-1)
 				select_lot(null)
-				select_bank(null)
+				selected_cop = null
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
@@ -2915,7 +2970,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				best_d = dist
 		if best != null:
 			picked.append(best)
-		elif not additive and wp.distance_to(hqs[local_family].position) < hqs[local_family].radius:
+		elif not additive and hqs[local_family].covers(wp):
 			set_selection([], true)
 			select_business(null)
 			select_precinct(-1)
@@ -2925,6 +2980,14 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				if c.hp > 0.0 and wp.distance_to(c.position) < c.radius + 6.0:
 					set_selection([])
 					select_precinct(c.precinct)
+					return
+			for c in police.cops():
+				if wp.distance_to(c.position) < c.radius + 6.0:
+					set_selection([])
+					select_business(null)
+					select_precinct(-1)
+					select_lot(null)
+					selected_cop = c
 					return
 			if police.prison_at(wp):
 				set_selection([])
@@ -2977,10 +3040,10 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		markers.append({"pos": target.position, "age": 0.0, "attack": true})
 		return
 	var own_hq = hqs[local_family]
-	if own_hq != null and own_hq.hp > 0.0 and wp.distance_to(own_hq.position) < own_hq.radius:
+	if own_hq != null and own_hq.hp > 0.0 and own_hq.covers(wp):
 		# Into our own headquarters, out of harm's way.
 		request_enter_hq(selected)
-		markers.append({"pos": own_hq.position, "age": 0.0, "attack": false})
+		markers.append({"pos": own_hq.door(), "age": 0.0, "attack": false})
 		return
 	var b = business_at(wp, 0.0)
 	if b != null:
@@ -3003,6 +3066,7 @@ func select_business(b) -> void:
 		selected_business.highlighted = false
 	selected_business = b
 	if b != null:
+		selected_cop = null
 		b.highlighted = true
 		select_precinct(-1)
 		select_lot(null)
@@ -3027,7 +3091,7 @@ func select_lot(l) -> void:
 		selected_lot.highlighted = false
 	selected_lot = l
 	if l != null:
-		select_bank(null)
+		selected_cop = null
 		l.highlighted = true
 		select_business(null)
 		select_precinct(-1)
@@ -3047,6 +3111,8 @@ func build_selected(k: String) -> void:
 
 
 func select_precinct(i: int) -> void:
+	if i >= 0:
+		selected_cop = null
 	selected_precinct = i
 	prison_selected = false
 	police.queue_redraw()

@@ -8,6 +8,29 @@ extends Unit
 var quarry = null
 ## The precinct whose streets it patrols.
 var home := 0
+## The back-room racket this cop's squad was sent to raid, or null.
+var raid = null
+## Walking back to the station after a raid, to go off duty there.
+var returning := false
+## What the cop is doing, as sent to joined players: see TASKS.
+var task_code := 0
+const TASKS := ["walking the beat", "hunting a wanted gangster", "on a raid", "heading back to the station"]
+
+
+## Officer's name, made up from the cop's id so every player sees the same one.
+func display_name() -> String:
+	var name_id := ((net_id * 40503) & 0xFFFF) & ~(31 << 5)  # no nickname
+	return "Officer " + GameData.gangster_name(name_id)
+
+
+func current_task() -> int:
+	if not main.is_authority:
+		return task_code
+	if returning:
+		return 3
+	if raid != null:
+		return 2
+	return 1 if quarry != null else 0
 
 
 func setup(m: Node, _f: int, _t: String, pos: Vector2) -> void:
@@ -55,6 +78,11 @@ func _body_color() -> Color:
 
 
 func _draw() -> void:
+	if main.selected_cop == self:
+		draw_arc(Vector2.ZERO, radius + 6.0, 0.0, TAU, 24, Color(0.6, 0.8, 1.0), 2.0)
+	if current_task() == 2:
+		# Raid squads wear a red armband so you can tell them from the beat.
+		draw_arc(Vector2.ZERO, radius + 2.5, 0.0, TAU, 20, Color(0.95, 0.3, 0.25), 2.5)
 	super._draw()
 	# Peaked cap and a little gold badge.
 	draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.35), Color(0.06, 0.08, 0.16))

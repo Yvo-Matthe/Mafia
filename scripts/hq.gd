@@ -19,6 +19,9 @@ var main: Node
 var family := 0
 var hp := MAX_HP
 var radius := 42.0
+## The building's footprint (centred on position) and its street side.
+var size := Vector2(84, 84)
+var facing := Vector2.DOWN
 ## Hired candidates waiting to walk out, in order.
 var queue: Array = []
 ## Candidates on offer right now.
@@ -48,18 +51,33 @@ var shot_to: Vector2:
 		return _shot_to
 
 
-func setup(m: Node, f: int, pos: Vector2) -> void:
+## Takes over building spot `spot` (world rect) in a block, its door on
+## the `face` side, out on the sidewalk like every other building's.
+func setup(m: Node, f: int, spot: Rect2, face: Vector2) -> void:
 	main = m
 	family = f
-	position = pos
+	position = spot.get_center()
+	size = spot.size
+	facing = face
+	radius = minf(size.x, size.y) / 2.0
 	z_index = 1
 	name = "HQ_%d" % f
-	var toward_center := (GameData.WORLD_SIZE / 2.0 - pos).normalized()
-	rally_point = Nav.nearest_walkable(pos + toward_center * 130.0)
+	var toward_center := (GameData.WORLD_SIZE / 2.0 - position).normalized()
+	rally_point = Nav.nearest_walkable(door() + facing * 40.0 + toward_center * 90.0)
 	_rng.randomize()
 
 
 ## Host side: a fresh candidate for the board, as good as our name allows.
+## The front door on the sidewalk, where crew walk in and out.
+func door() -> Vector2:
+	return position + facing * ((absf(facing.x) * size.x + absf(facing.y) * size.y) / 2.0 + 12.0)
+
+
+## Whether world point p is on the building.
+func covers(p: Vector2) -> bool:
+	return Rect2(position - size / 2.0, size).has_point(p)
+
+
 func roll_candidate() -> Array:
 	var t: String = GameData.UNIT_ORDER[_rng.randi() % GameData.UNIT_ORDER.size()]
 	if _rng.randf() < 0.4:
@@ -203,8 +221,7 @@ func _physics_process(delta: float) -> void:
 		if build_progress >= GameData.UNIT_TYPES[queue[0][0]]["build_time"]:
 			build_progress = 0.0
 			var c: Array = queue.pop_front()
-			var out := (rally_point - position).normalized()
-			var spawn_at := position + out * (radius + 14.0) + Vector2(randf_range(-12, 12), randf_range(-12, 12))
+			var spawn_at := door() + Vector2(randf_range(-12, 12), randf_range(-12, 12)) * Vector2(absf(facing.y), absf(facing.x))
 			var u = main.spawn_unit(family, c[0], Nav.nearest_walkable(spawn_at))
 			u.apply_skill_state({"name_id": c[1], "skills": c[2]})
 			u.command_move(rally_point + Vector2(randf_range(-30, 30), randf_range(-30, 30)))
@@ -226,7 +243,7 @@ func _draw() -> void:
 		return  # somewhere out there, but we don't know where
 	var col: Color = GameData.FAMILY_COLORS[family]
 	var font := ThemeDB.fallback_font
-	var body := Rect2(Vector2(-radius, -radius), Vector2(radius, radius) * 2.0)
+	var body := Rect2(-size / 2.0, size)
 	if hp <= 0.0:
 		draw_rect(body, Color(0.12, 0.11, 0.1))
 		for i in 6:
@@ -243,6 +260,9 @@ func _draw() -> void:
 	draw_rect(body, Color.WHITE if _flash > 0.0 else Color(0.28, 0.24, 0.2))
 	draw_rect(body.grow(-8.0), col.darkened(0.35))
 	draw_rect(body.grow(-16.0), col)
+	var door_at := facing * ((absf(facing.x) * size.x + absf(facing.y) * size.y) / 2.0 - 3.0)
+	var door_size := Vector2(22.0, 6.0) if facing.y != 0.0 else Vector2(6.0, 22.0)
+	draw_rect(Rect2(door_at - door_size / 2.0, door_size), Color(0.1, 0.07, 0.05))
 	draw_string(font, Vector2(-radius, 6), "HQ", HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 20, Color(0.05, 0.05, 0.05))
 	if not main.is_enemy(main.local_family, family):
 		var hiding: Array = main.units_in_hq(family)

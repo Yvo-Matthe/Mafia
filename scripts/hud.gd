@@ -55,6 +55,10 @@ var _save_panel: PanelContainer
 var _save_rows: VBoxContainer
 var _save_status: Label
 var _paused_before_save := false
+## Buttons whose text ends in a key hint: [Button, text, action]. Redone when keys change.
+var _keyed: Array = []
+var _help: Label
+var _controls: ControlsPanel
 var _paper: PanelContainer
 var _paper_issue: Label
 var _paper_headline: Label
@@ -97,7 +101,6 @@ func _ready() -> void:
 	screens.add_theme_constant_override("separation", 8)
 	root.add_child(screens)
 	_boss_btn = Button.new()
-	_boss_btn.text = "Boss: hide in HQ  [J]"
 	_boss_btn.tooltip_text = "Send the boss home to wait inside the headquarters, where nobody can shoot him. Press again to bring him out. If the HQ burns down he has to run."
 	_boss_btn.focus_mode = Control.FOCUS_NONE
 	_boss_btn.pressed.connect(func(): main.request_boss_hq())
@@ -109,25 +112,25 @@ func _ready() -> void:
 	_out_btn.visible = false
 	screens.add_child(_out_btn)
 	_gift_btn = Button.new()
-	_gift_btn.text = "Give $%d to ally  [M]" % GameData.GIFT_AMOUNT
+	_key_button(_gift_btn, "Give $%d to ally" % GameData.GIFT_AMOUNT, "gift")
 	_gift_btn.tooltip_text = "Hand money to the ally who has the least. V drops a call for help at the mouse that your allies see."
 	_gift_btn.focus_mode = Control.FOCUS_NONE
 	_gift_btn.pressed.connect(func(): main.request_gift())
 	_gift_btn.visible = not main.allies_of(main.local_family).is_empty()
 	screens.add_child(_gift_btn)
 	var pause_btn := Button.new()
-	pause_btn.text = "Pause  [P]"
+	_key_button(pause_btn, "Pause", "pause")
 	pause_btn.tooltip_text = "Freeze the match. Online it pauses for every player."
 	pause_btn.focus_mode = Control.FOCUS_NONE
 	pause_btn.pressed.connect(main.toggle_pause)
 	screens.add_child(pause_btn)
 	var terr_btn := Button.new()
-	terr_btn.text = "Territory  [Tab]"
+	_key_button(terr_btn, "Territory", "territory")
 	terr_btn.focus_mode = Control.FOCUS_NONE
 	terr_btn.pressed.connect(toggle_territory)
 	screens.add_child(terr_btn)
 	var save_btn := Button.new()
-	save_btn.text = "Save / Load  [F10]"
+	_key_button(save_btn, "Save / Load", "saves")
 	save_btn.focus_mode = Control.FOCUS_NONE
 	save_btn.pressed.connect(toggle_save_panel)
 	screens.add_child(save_btn)
@@ -202,10 +205,7 @@ func _ready() -> void:
 		pb.pressed.connect(main.promote_selected.bind(spec))
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
-	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\nA + click: attack-move · S: stop · F: select all · Shift+1-5: hire · Ctrl+1-9: save group, 1-9: pick it · G: boss · J: boss hides in HQ · K: all out of HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew · Click a bank: B buy the manager to launder, D deposit, W withdraw\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
-	if not main.allies_of(main.local_family).is_empty():
-		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
+	_help = _label(col, 12, Color(0.7, 0.7, 0.7))
 
 	# Minimap (bottom-right)
 	_minimap = preload("res://scripts/minimap.gd").new()
@@ -254,12 +254,57 @@ func _ready() -> void:
 	_end_title = _label(end_box, 44)
 	_end_reason = _label(end_box, 20)
 	var again := Button.new()
-	again.text = "Back to menu  [R]" if main.online else "Play again  [R]"
+	_key_button(again, "Back to menu" if main.online else "Play again", "restart")
 	again.focus_mode = Control.FOCUS_NONE
 	again.pressed.connect(main.restart)
 	end_box.add_child(again)
 	for l in [_end_title, _end_reason]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	_refresh_key_hints()
+	Keys.changed.connect(_refresh_key_hints)
+
+
+## Sets a button to "text  [key]" and keeps the key part up to date.
+func _key_button(b: Button, text: String, action: String, extra := "") -> void:
+	_keyed.append([b, text, action, extra])
+	b.text = "%s  [%s%s]" % [text, Keys.hint(action), extra]
+
+
+func _refresh_key_hints() -> void:
+	for k in _keyed:
+		k[0].text = "%s  [%s%s]" % [k[1], Keys.hint(k[2]), k[3]]
+	var h := func(a): return Keys.hint(a)
+	_help.text = ("Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\n" +
+		"%s + click: attack-move · %s: stop · %s: select all · %s: hire · %s: save group, %s: pick it\n" +
+		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: home\n" +
+		"Click a business: details, %s: buy it out · Click a middle lot: start a racket\n" +
+		"Click a station or chief, %s: bribe · Click the prison, %s: bail out our crew\n" +
+		"Rivals look like civilians until spotted · %s: territory · %s / Esc: pause · %s/%s: quick save/load · %s: saves") % [
+		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_hitman"),
+		_range_hint("group_save_1", "group_save_9"), _range_hint("group_1", "group_9"),
+		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("home"),
+		h.call("takeover"), h.call("bribe"), h.call("bribe"),
+		h.call("territory"), h.call("pause"), h.call("quick_save"), h.call("quick_load"), h.call("saves")]
+	if not main.allies_of(main.local_family).is_empty():
+		_help.text += "\nAllies: %s calls them to the mouse · %s gives the poorest ally $%d" % [h.call("ping"), h.call("gift"), GameData.GIFT_AMOUNT]
+	_help.text += "\nChange keys: pause menu > Settings"
+	_gift_btn.tooltip_text = "Hand money to the ally who has the least. %s drops a call for help at the mouse that your allies see." % h.call("ping")
+
+
+## "Shift+1-5" for two keys that only differ in the last part, else "Shift+1-Shift+5".
+func _range_hint(first: String, last: String) -> String:
+	var a := Keys.hint(first)
+	var b := Keys.hint(last)
+	var cut := a.rfind("+") + 1
+	if cut > 0 and b.begins_with(a.substr(0, cut)):
+		return "%s-%s" % [a, b.substr(cut)]
+	return "%s-%s" % [a, b]
+
+
+func _open_controls() -> void:
+	_paused.visible = false
+	_controls.open()
 
 
 func _build_pause_menu(root: Control) -> void:
@@ -280,15 +325,28 @@ func _build_pause_menu(root: Control) -> void:
 	_paused_info = _label(box, 15, Color(0.75, 0.75, 0.75))
 	_paused_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var resume := Button.new()
-	resume.text = "Resume  [P / Esc]"
+	_key_button(resume, "Resume", "pause", " / Esc")
 	resume.focus_mode = Control.FOCUS_NONE
 	resume.pressed.connect(main.toggle_pause)
 	box.add_child(resume)
 	_paused_save = Button.new()
-	_paused_save.text = "Save / Load  [F10]"
+	_key_button(_paused_save, "Save / Load", "saves")
 	_paused_save.focus_mode = Control.FOCUS_NONE
 	_paused_save.pressed.connect(toggle_save_panel)
 	box.add_child(_paused_save)
+	var settings := Button.new()
+	settings.text = "Settings: controls"
+	settings.tooltip_text = "Change which key does what."
+	settings.focus_mode = Control.FOCUS_NONE
+	settings.pressed.connect(_open_controls)
+	box.add_child(settings)
+	_controls = ControlsPanel.new()
+	_controls.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_controls.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_controls.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_controls.visible = false
+	_controls.closed.connect(func(): set_paused(main.get_tree().paused))
+	root.add_child(_controls)
 	var quit := Button.new()
 	quit.text = "Leave the match" if main.online else "Quit to menu"
 	quit.tooltip_text = "The computer takes over your family." if main.online else "Unsaved progress is lost."
@@ -321,7 +379,7 @@ func _build_business_panel(root: Control) -> void:
 	col.add_child(_biz_button)
 	_renew_button = CheckButton.new()
 	_renew_button.focus_mode = Control.FOCUS_NONE
-	_renew_button.text = "Keep him on the payroll: pay again when the deal runs out  [N]"
+	_renew_button.text = "Keep him on the payroll: pay again when the deal runs out  [%s]" % Keys.hint("renew")
 	_renew_button.toggled.connect(func(_on): main.toggle_renew_selected())
 	_renew_button.visible = false
 	col.add_child(_renew_button)
@@ -367,7 +425,7 @@ func _build_territory(root: Control) -> void:
 	title.text = "Territory and rackets"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var close := Button.new()
-	close.text = "Close  [Tab]"
+	_key_button(close, "Close", "territory")
 	close.focus_mode = Control.FOCUS_NONE
 	close.pressed.connect(toggle_territory)
 	head.add_child(close)
@@ -578,6 +636,28 @@ func _on_panel_button() -> void:
 		main.takeover_selected()
 
 
+## A cop on the street: who he is and what he's up to. Cops take no orders.
+func _update_cop_panel() -> void:
+	var c = main.selected_cop
+	var pr: Dictionary = main.police.precincts[c.home]
+	_biz_title.text = c.display_name()
+	var task: int = c.current_task()
+	var lines := [
+		"%s, under %s" % [pr["name"], pr["chief"]],
+		"Right now: %s" % Cop.TASKS[task],
+		"Health %d / %d · Shooting %d · Eyes %d" % [ceili(c.hp), int(c.max_hp), GameData.COP_SKILLS[GameData.SHOOTING], GameData.COP_SKILLS[GameData.EYES]],
+	]
+	if task == 2:
+		lines.append("A raid squad: stop it before it searches the place, or the racket shuts.")
+		lines.append("Shooting a cop makes our gangster wanted at once.")
+	elif task == 1:
+		lines.append("Hunting a gangster the police want. Pay the chief to call it off.")
+	else:
+		lines.append("Cops only go after wanted gangsters and anyone who shoots at them.")
+	_biz_info.text = "\n".join(lines)
+	_biz_button.visible = false
+
+
 func _update_precinct_panel() -> void:
 	var i: int = main.selected_precinct
 	var pr: Dictionary = main.police.precincts[i]
@@ -610,7 +690,7 @@ func _update_precinct_panel() -> void:
 	_biz_button.disabled = err != ""
 	var verb := "Keep him paid" if pr["payroll"] == p else ("Buy him away" if pr["payroll"] >= 0 else "Bribe the chief")
 	var hours: float = main.police.bribe_hours(i, p)
-	_biz_button.text = "%s: $%d for %d hours  [B]" % [verb, cost, int(hours)]
+	_biz_button.text = "%s: $%d for %d hours  [%s]" % [verb, cost, int(hours), Keys.hint("bribe")]
 	_biz_button.tooltip_text = err if err != "" else "A day, plus %d hours per Talk point of our best talker in this precinct (most %d hours)" % [GameData.BRIBE_HOURS_PER_TALK, GameData.BRIBE_HOURS_MAX]
 	_renew_button.visible = pr["payroll"] == p
 	_renew_button.set_pressed_no_signal(pr["renew"])
@@ -672,7 +752,7 @@ func _update_prison_panel() -> void:
 	var err: String = main.bail_error(p)
 	_biz_button.visible = n > 0
 	_biz_button.disabled = err != ""
-	_biz_button.text = "Bail them out for $%d  [B]" % (n * GameData.BAIL_COST)
+	_biz_button.text = "Bail them out for $%d  [%s]" % [n * GameData.BAIL_COST, Keys.hint("bribe")]
 	_biz_button.tooltip_text = err
 
 
@@ -709,9 +789,11 @@ func _update_business_panel() -> void:
 	_lot_row.visible = false
 	_bank_row.visible = false
 	_renew_button.visible = false
-	if main.selected_bank != null:
+	if main.selected_cop != null and not (is_instance_valid(main.selected_cop) and main.selected_cop.hp > 0.0):
+		main.selected_cop = null
+	if main.selected_cop != null:
 		_biz_panel.visible = true
-		_update_bank_panel()
+		_update_cop_panel()
 		return
 	if main.selected_lot != null:
 		_biz_panel.visible = true
@@ -755,7 +837,7 @@ func _update_business_panel() -> void:
 	var err: String = b.takeover_error(p, main.legal_cash(p))
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
-	_biz_button.text = "Buy it out for $%d  [T]" % b.takeover_cost()
+	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(), Keys.hint("takeover")]
 	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
 
 
@@ -783,7 +865,9 @@ func notify(text: String) -> void:
 
 
 func set_paused(p: bool) -> void:
-	_paused.visible = p and not _save_panel.visible and not main.game_over
+	if not p or main.game_over:
+		_controls.visible = false  # someone else resumed the match
+	_paused.visible = p and not _save_panel.visible and not _controls.visible and not main.game_over
 	if not _paused.visible:
 		return
 	if main.online and main.paused_by >= 0:
@@ -833,8 +917,8 @@ func _update_hitman_button(hq) -> void:
 		return
 	var sk: Array = c[2]
 	var st: Dictionary = GameData.UNIT_TYPES["hitman"]
-	b.text = "HITMAN  $%d  [Shift+5]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
-		c[3], GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of("hitman", sk)]
+	b.text = "HITMAN  $%d  [%s]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+		c[3], Keys.hint("hire_hitman"), GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of("hitman", sk)]
 	b.tooltip_text = ("%s, contract killer\nShoots from %d away (others: 35 to 170) for %d damage, but not every shot lands:\n%d%% up close, %d%% at full range. Hits police chiefs and bosses half as hard again.\n" +
 		"Right-click a chief or a rival boss to send him after them. One hitman per family.\nHP %d · Speed %d") % [
 		GameData.gangster_name(c[1]), st["range"], st["damage"],
@@ -874,11 +958,11 @@ func _process(delta: float) -> void:
 	var home_hq = main.hqs[p]
 	var hiding: bool = main.boss_in_hq(p)
 	var heading: bool = boss != null and main.is_authority and boss.hq_bound
-	_boss_btn.text = "Boss: step out  [J]" if hiding else ("Boss: heading to HQ  [J]" if heading else "Boss: hide in HQ  [J]")
+	_boss_btn.text = "%s  [%s]" % ["Boss: step out" if hiding else ("Boss: heading to HQ" if heading else "Boss: hide in HQ"), Keys.hint("boss_hq")]
 	_boss_btn.disabled = boss == null or main.eliminated[p] or (not hiding and (home_hq == null or home_hq.hp <= 0.0))
 	var in_hq: int = main.units_in_hq(p).size()
 	_out_btn.visible = in_hq > 0
-	_out_btn.text = "All out of HQ (%d)  [K]" % in_hq
+	_out_btn.text = "All out of HQ (%d)  [%s]" % [in_hq, Keys.hint("all_out")]
 	if in_hq > 0:
 		_army.text += " · %d safe in HQ%s" % [in_hq, " (boss too)" if hiding else ""]
 	if _gift_btn.visible:
@@ -910,8 +994,8 @@ func _process(delta: float) -> void:
 			continue
 		var c: Array = hq.board[i]
 		var sk: Array = c[2]
-		b.text = "%s  $%d  [Shift+%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
-			GameData.UNIT_TYPES[c[0]]["name"], c[3], i + 1, GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(c[0], sk)]
+		b.text = "%s  $%d  [%s]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+			GameData.UNIT_TYPES[c[0]]["name"], c[3], Keys.hint("hire_%d" % (i + 1)), GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(c[0], sk)]
 		var st: Dictionary = GameData.UNIT_TYPES[c[0]]
 		b.tooltip_text = "%s, %s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [
 			GameData.gangster_name(c[1]), st["name"], sk[0], sk[1], sk[2], sk[3], st["hp"], st["damage"], st["range"], st["speed"]]
