@@ -1087,6 +1087,52 @@ func _net_leave_hq() -> void:
 		_do_leave_hq(f)
 
 
+## Switch our HQ's repair mode on or off.
+func request_repair_hq() -> void:
+	var h = hqs[local_family]
+	if h == null or game_over or eliminated[local_family]:
+		return
+	if h.hp <= 0.0:
+		hud.notify("The headquarters has burned down. There is nothing left to repair.")
+		return
+	if not h.repairing and h.hp >= HQ.MAX_HP:
+		hud.notify("The headquarters is in one piece. Nothing to repair.")
+		return
+	if not h.repairing and cash(local_family) <= 0:
+		hud.notify("We have no money to pay for repairs.")
+		return
+	if is_authority:
+		set_hq_repair(local_family, not h.repairing)
+	else:
+		_net_repair_hq.rpc_id(1, not h.repairing)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_repair_hq(on: bool) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		set_hq_repair(f, on)
+
+
+## Authority side: turn family f's HQ repairs on or off.
+func set_hq_repair(f: int, on: bool) -> void:
+	var h = hqs[f]
+	if h == null or h.hp <= 0.0:
+		return
+	h.repairing = on and h.hp < HQ.MAX_HP
+	h.queue_redraw()
+	if autoplay:
+		print("AUTOPLAY: %s HQ repair %s at %.0fs (hp %.0f)" % [GameData.FAMILY_SHORT[f], "on" if h.repairing else "off", match_time, h.hp])
+
+
+## Authority side: an HQ's repairs stopped by themselves.
+func on_hq_repair_done(f: int, finished: bool) -> void:
+	if autoplay:
+		print("AUTOPLAY: %s HQ repair %s at %.0fs" % [GameData.FAMILY_SHORT[f], "finished" if finished else "stopped, out of money", match_time])
+	if f == local_family:
+		hud.notify("The headquarters is fully repaired." if finished else "Repairs stopped: we ran out of money.")
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _net_boss_hq() -> void:
 	var f := _sender_family()
@@ -1839,7 +1885,7 @@ func _make_state() -> Array:
 		b.pack(ds)
 	var hs := []
 	for h in hqs:
-		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to, h.board, h.hitman])
+		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to, h.board, h.hitman, h.repairing])
 	var ls := PackedInt32Array()
 	for l in backlots:
 		ls.append(l.pack())
@@ -2576,7 +2622,7 @@ func make_save() -> Dictionary:
 	var hq_data := []
 	for h in hqs:
 		hq_data.append(null if h == null else {
-			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "hitman": Array(h.hitman), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point)})
+			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "hitman": Array(h.hitman), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point), "repair": h.repairing})
 	var precincts := []
 	for p in police.precincts:
 		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"], p["renew"]])
@@ -2671,6 +2717,7 @@ func _apply_save(s: Dictionary) -> void:
 		h.hitman = _candidate_from_save(hm) if hm.size() == 4 else []
 		h.build_progress = float(e["build"])
 		h.rally_point = SaveGame.to_vec(e["rally"])
+		h.repairing = bool(e.get("repair", false))
 		h.queue_redraw()
 	jail = []
 	jail_counts = [0, 0, 0, 0]
@@ -2910,6 +2957,8 @@ func _handle_key(event: InputEventKey) -> void:
 			request_boss_hq()
 		"all_out":
 			request_leave_hq()
+		"repair_hq":
+			request_repair_hq()
 		"attack_move":
 			if not selected.is_empty():
 				attack_move_armed = true

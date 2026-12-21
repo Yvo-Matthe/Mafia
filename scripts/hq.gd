@@ -36,6 +36,10 @@ var _board_tier := -1
 var _best_tier := 0
 var _rng := RandomNumberGenerator.new()
 var build_progress := 0.0
+## Repair mode: while on, the HQ mends itself for money (see GameData.HQ_REPAIR_*).
+var repairing := false
+var _since_hit := 99.0
+var _repair_owed := 0.0
 var rally_point := Vector2.ZERO
 var selected := false:
 	set(v):
@@ -178,6 +182,9 @@ func take_damage(amount: float, _from: Node2D) -> void:
 	if hp <= 0.0:
 		return
 	hp = maxf(hp - amount, 0.0)
+	_since_hit = 0.0
+	if hp <= 0.0:
+		repairing = false  # nothing left to repair
 	_flash = 0.1
 	queue_redraw()
 
@@ -191,6 +198,7 @@ func apply_net(s: Array) -> void:
 	build_progress = s[2]
 	board = s[6]
 	hitman = s[7]
+	repairing = s.size() > 8 and s[8]
 	if family != main.local_family:
 		rally_point = s[3]
 	if s[4] != shots:
@@ -215,6 +223,7 @@ func _physics_process(delta: float) -> void:
 	_cooldown -= delta
 
 	_update_board(delta)
+	_update_repair(delta)
 	if not queue.is_empty():
 		build_progress += delta
 		if build_progress >= GameData.UNIT_TYPES[queue[0][0]]["build_time"]:
@@ -235,6 +244,36 @@ func _physics_process(delta: float) -> void:
 			main.discover_hq(enemy.family, family)  # the guards gave it away
 			enemy.take_damage(GUN_DAMAGE, self)
 	queue_redraw()
+
+
+## Whether repairs are paused because the HQ was shot at a moment ago.
+func repair_paused() -> bool:
+	return _since_hit < GameData.HQ_REPAIR_DELAY
+
+
+## Repair mode: put health back while nobody is shooting at us, and pay for
+## every point. Stops by itself when the HQ is whole or the money runs out.
+func _update_repair(delta: float) -> void:
+	_since_hit += delta
+	if not repairing:
+		return
+	if hp >= MAX_HP:
+		repairing = false
+		main.on_hq_repair_done(family, true)
+		return
+	if repair_paused():
+		return
+	var amount := minf(GameData.HQ_REPAIR_RATE * delta, MAX_HP - hp)
+	_repair_owed += amount * GameData.HQ_REPAIR_COST
+	var bill := int(_repair_owed)
+	if bill > 0:
+		if main.cash(family) < bill:
+			repairing = false
+			main.on_hq_repair_done(family, false)
+			return
+		main.pay(family, bill)
+		_repair_owed -= bill
+	hp = minf(hp + amount, MAX_HP)
 
 
 func _draw() -> void:
@@ -278,6 +317,8 @@ func _draw() -> void:
 	draw_rect(Rect2(bar.position, Vector2(w * frac, 6.0)), Color(0.3, 0.9, 0.3).lerp(Color(0.95, 0.25, 0.2), 1.0 - frac))
 	if not queue.is_empty():
 		draw_rect(Rect2(bar.position + Vector2(0, 9), Vector2(w * current_build_fraction(), 3.0)), Color(0.95, 0.85, 0.4))
+	if repairing and hp > 0.0:
+		draw_string(font, Vector2(-radius, radius - 5.0), "REPAIRING", HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 10, Color(0.75, 0.9, 1.0))
 
 	if _shot_time > 0.0:
 		draw_line(Vector2.ZERO, _shot_to - position, Color(1.0, 0.9, 0.5, _shot_time / SHOT_TIME), 3.0)

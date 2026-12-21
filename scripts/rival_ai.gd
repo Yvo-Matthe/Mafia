@@ -55,6 +55,7 @@ func _physics_process(delta: float) -> void:
 	_recruit(hq)
 	_promote()
 	_guard_boss(hq)
+	_repair(hq)
 	_defend(hq)
 	_defend_allies()
 	_help_allies_with_money()
@@ -323,6 +324,14 @@ func _open_operation() -> void:
 
 ## With dirty money piling up and no bank of our own, buy a manager: send
 ## the nearest gangster to the door of the closest bank no ally runs.
+## Get the HQ patched up once it has taken a real beating and we can spare the money.
+func _repair(hq) -> void:
+	if hq.hp <= 0.0 or hq.repairing:
+		return
+	if hq.hp < HQ.MAX_HP * 0.6 and main.cash(family) >= 1500:
+		main.set_hq_repair(family, true)
+
+
 func _use_bank() -> void:
 	if not main.banks_of(family).is_empty() or main.dirty[family] < GameData.AI_BANK_DIRTY:
 		return
