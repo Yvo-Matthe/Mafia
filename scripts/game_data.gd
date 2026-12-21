@@ -66,26 +66,33 @@ static func apply_styles(slots: Array) -> void:
 		FAMILY_NAMES[i] = "The %s Family" % n
 		FAMILY_COLORS[i] = PALETTE[clampi(int(s.get("color", i)), 0, PALETTE.size() - 1)]["color"]
 
-## Types that turn up on the hiring board. The hitman is hired separately
-## (see HITMAN_SLOT). UNIT_KINDS is every type that travels over the network,
+## The hiring board has one fixed slot per type, in this order (cheapest
+## first), so every kind of gangster is always on offer in the same place.
+## The hitman has his own slot after them (see HITMAN_SLOT). UNIT_KINDS is every type that travels over the network,
 ## in order; it must stay under 8 entries.
-const UNIT_ORDER := ["thug", "enforcer", "gunman", "lookout"]
+const UNIT_ORDER := ["lookout", "thug", "enforcer", "gunman"]
 const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
 		"hp": 80.0, "damage": 8.0, "range": 40.0, "cooldown": 0.8,
 		"speed": 115.0, "radius": 10.0, "spot": 150.0,
+		"role": "Cheap muscle for rackets",
+		"blurb": "Cheap street muscle. Good at leaning on businesses (often a good talker), weak in a gunfight.",
 	},
 	"enforcer": {
 		"name": "Enforcer", "letter": "E", "cost": 300, "build_time": 5.0,
 		"hp": 230.0, "damage": 14.0, "range": 45.0, "cooldown": 1.0,
 		"speed": 82.0, "radius": 13.0, "spot": 130.0,
+		"role": "Tough, takes a beating",
+		"blurb": "A tough bodyguard with lots of health. Holds the line up close and protects the crew.",
 	},
 	"gunman": {
 		"name": "Gunman", "letter": "G", "cost": 450, "build_time": 6.0,
 		"hp": 70.0, "damage": 32.0, "range": 170.0, "cooldown": 1.6,
 		"speed": 95.0, "radius": 9.0, "spot": 260.0,
+		"role": "Shoots hard from range",
+		"blurb": "Fires from a distance and hits hard, but can't take much punishment.",
 	},
 	# The special: an experienced contract killer who shoots from twice as far
 	# as anyone else and hits very hard, but not every shot lands (see
@@ -94,6 +101,8 @@ const UNIT_TYPES := {
 		"name": "Hitman", "letter": "H", "cost": 1500, "build_time": 8.0,
 		"hp": 110.0, "damage": 110.0, "range": 380.0, "cooldown": 3.5,
 		"speed": 100.0, "radius": 10.0, "spot": 340.0, "sniper": true,
+		"role": "Sniper for chiefs and bosses",
+		"blurb": "A contract killer who shoots from twice as far as anyone else.",
 	},
 	# A sharp-eyed runner: weak in a fight, but picks rival gangsters out of
 	# the crowd from far off and finds hidden headquarters.
@@ -101,6 +110,8 @@ const UNIT_TYPES := {
 		"name": "Lookout", "letter": "L", "cost": 100, "build_time": 2.5,
 		"hp": 45.0, "damage": 4.0, "range": 35.0, "cooldown": 1.0,
 		"speed": 135.0, "radius": 9.0, "spot": 420.0,
+		"role": "Fast scout, spots rivals",
+		"blurb": "A fast, sharp-eyed runner. Weak in a fight, but picks rivals out of the crowd from far off and finds hidden headquarters.",
 	},
 	# One per family, never hired. If the boss is killed the family is out;
 	# arrested, he just sits in jail like anyone else.
@@ -455,8 +466,7 @@ const TYPE_TALENTS := {
 }
 
 ## The hiring board: this many candidates wait at each family's HQ.
-const BOARD_SIZE := 4
-const BOARD_REFRESH := 40.0  # seconds before the oldest candidate leaves
+const BOARD_SIZE := 4  # one slot per entry of UNIT_ORDER
 ## Family reputation = businesses held + REP_PER_DISTRICT per district run.
 ## More reputation draws better recruits: the best skill a candidate can
 ## roll goes up at each threshold.

@@ -83,8 +83,9 @@ host leaves, the match ends. Online matches can't be paused.
 | A, then left-click | Attack-move (fight anything on the way) |
 | S | Stop |
 | F | Select your whole crew |
-| 1 / 2 / 3 / 4 | Hire the candidate in that slot of the hiring board |
+| 1 / 2 / 3 / 4 | Hire the lookout, thug, enforcer or gunman waiting in that fixed slot of the hiring board |
 | 5 | Hire the hitman |
+| C | Show or hide the hire menu |
 | Click your HQ, then right-click | Set the rally point |
 | Arrows, screen edge, middle-drag | Pan |
 | Mouse wheel | Zoom |
