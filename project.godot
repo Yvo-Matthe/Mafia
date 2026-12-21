@@ -13,6 +13,7 @@ config/features=PackedStringArray("4.3", "GL Compatibility")
 [autoload]
 
 Net="*res://scripts/net.gd"
+Keys="*res://scripts/keys.gd"
 
 [debug]
 

@@ -849,7 +849,7 @@ func on_unit_left(u) -> void:
 func on_hid_in_hq(u) -> void:
 	on_unit_entered(u)
 	if hud != null and u.family == local_family and u.type_id == "boss":
-		hud.notify("The boss is inside the headquarters, out of harm's way. [J] brings him out.")
+		hud.notify("The boss is inside the headquarters, out of harm's way. [%s] brings him out." % Keys.hint("boss_hq"))
 
 
 ## Whether family f's boss is hiding in the HQ. Clients only see that he is
@@ -2406,7 +2406,7 @@ func select_group(n: int) -> void:
 	var units: Array = groups.get(n, []).filter(func(u): return is_instance_valid(u) and u.hp > 0.0 and u.family == local_family)
 	groups[n] = units
 	if units.is_empty():
-		hud.notify("Group %d is empty. Select crew and press Ctrl+%d to make it." % [n, n])
+		hud.notify("Group %d is empty. Select crew and press %s to make it." % [n, Keys.hint("group_save_%d" % n)])
 		return
 	var out := units.filter(func(u): return u.visible)
 	set_selection(out)
@@ -2455,13 +2455,13 @@ func _process(delta: float) -> void:
 		_run_pause_test()
 	selected = selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
 	var dir := Vector2.ZERO
-	if Input.is_key_pressed(KEY_LEFT):
+	if Keys.is_held("camera_left"):
 		dir.x -= 1
-	if Input.is_key_pressed(KEY_RIGHT):
+	if Keys.is_held("camera_right"):
 		dir.x += 1
-	if Input.is_key_pressed(KEY_UP):
+	if Keys.is_held("camera_up"):
 		dir.y -= 1
-	if Input.is_key_pressed(KEY_DOWN):
+	if Keys.is_held("camera_down"):
 		dir.y += 1
 	if not autoplay and DisplayServer.window_is_focused() and not _pan_drag:
 		var mp := get_viewport().get_mouse_position()
@@ -2498,66 +2498,72 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _handle_key(event: InputEventKey) -> void:
-	if event.keycode == KEY_F9:
+	var action: String = "" if event.keycode == KEY_ESCAPE else Keys.action_for(event)
+	if action == "quick_load":
 		load_from("quick")
 		return
 	if game_over:
-		if event.keycode == KEY_R:
+		if action == "restart":
 			restart()
 		return
-	match event.keycode:
-		KEY_F5:
+	if event.keycode == KEY_ESCAPE:
+		action = "escape"  # fixed, can't be rebound
+	match action:
+		"quick_save":
 			var err := save_to("quick")
-			hud.notify(err if err != "" else "Game saved (quick save). F9 loads it.")
-		KEY_F10:
+			hud.notify(err if err != "" else "Game saved (quick save). %s loads it." % Keys.hint("quick_load"))
+		"saves":
 			hud.toggle_save_panel()
-		KEY_P, KEY_PAUSE:
+		"pause":
 			toggle_pause()
-		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
-			var n: int = event.keycode - KEY_0
-			if event.ctrl_pressed or event.meta_pressed:
-				save_group(n)
-			elif event.shift_pressed:
-				if n <= 4:
-					recruit(n - 1)
-				elif n == 5:
-					recruit(GameData.HITMAN_SLOT)
-			else:
-				select_group(n)
-		KEY_G:
+		"hire_1":
+			recruit(0)
+		"hire_2":
+			recruit(1)
+		"hire_3":
+			recruit(2)
+		"hire_4":
+			recruit(3)
+		"hire_hitman":
+			recruit(GameData.HITMAN_SLOT)
+		"boss":
 			var boss = boss_of(local_family)
 			if boss != null:
 				set_selection([boss])
 				center_camera(boss.position)
-		KEY_J:
+		"boss_hq":
 			request_boss_hq()
-		KEY_K:
+		"all_out":
 			request_leave_hq()
-		KEY_A:
+		"attack_move":
 			if not selected.is_empty():
 				attack_move_armed = true
-		KEY_S:
+		"stop":
 			request_stop(selected)
-		KEY_F:
+		"select_all":
 			set_selection(get_units(local_family))
-		KEY_H, KEY_SPACE:
+		"home":
 			center_camera(hqs[local_family].position)
-		KEY_T:
+		"takeover":
 			takeover_selected()
-		KEY_N:
+		"renew":
 			toggle_renew_selected()
-		KEY_B:
+		"bribe":
 			if prison_selected:
 				bail_selected()
 			else:
 				bribe_selected()
-		KEY_V:
+		"ping":
 			request_ping(get_global_mouse_position())
-		KEY_M:
+		"gift":
 			request_gift()
-		KEY_TAB:
+		"territory":
 			hud.toggle_territory()
-		KEY_ESCAPE:
+		_ when action.begins_with("group_save_"):
+			save_group(int(action.trim_prefix("group_save_")))
+		_ when action.begins_with("group_"):
+			select_group(int(action.trim_prefix("group_")))
+		"escape":
 			if attack_move_armed:
 				attack_move_armed = false
 			elif hud.save_panel_visible():
