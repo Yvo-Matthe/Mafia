@@ -14,6 +14,8 @@ var _districts: Label
 var _army: Label
 var _rivals := {}  # family -> Label
 var _gift_btn: Button
+var _boss_btn: Button
+var _out_btn: Button
 var _buttons: Array = []  # one per hiring board slot
 var _hitman_button: Button
 var _reputation: Label
@@ -88,6 +90,18 @@ func _ready() -> void:
 	screens.offset_right = -12
 	screens.add_theme_constant_override("separation", 8)
 	root.add_child(screens)
+	_boss_btn = Button.new()
+	_boss_btn.text = "Boss: hide in HQ  [J]"
+	_boss_btn.tooltip_text = "Send the boss home to wait inside the headquarters, where nobody can shoot him. Press again to bring him out. If the HQ burns down he has to run."
+	_boss_btn.focus_mode = Control.FOCUS_NONE
+	_boss_btn.pressed.connect(func(): main.request_boss_hq())
+	screens.add_child(_boss_btn)
+	_out_btn = Button.new()
+	_out_btn.tooltip_text = "Everyone hiding in the headquarters steps out and is selected. Send crew in by right-clicking our HQ."
+	_out_btn.focus_mode = Control.FOCUS_NONE
+	_out_btn.pressed.connect(func(): main.request_leave_hq())
+	_out_btn.visible = false
+	screens.add_child(_out_btn)
 	_gift_btn = Button.new()
 	_gift_btn.text = "Give $%d to ally  [M]" % GameData.GIFT_AMOUNT
 	_gift_btn.tooltip_text = "Hand money to the ally who has the least. V drops a call for help at the mouse that your allies see."
@@ -167,7 +181,7 @@ func _ready() -> void:
 		_promote_row.add_child(pb)
 		_promote_buttons[spec] = pb
 	var help := _label(col, 12, Color(0.7, 0.7, 0.7))
-	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business\nA + click: attack-move · S: stop · F: select all · 1-4: hire · G: boss · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station, chief or his house, B: bribe, N: keep paying · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
+	help.text = "Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\nA + click: attack-move · S: stop · F: select all · Shift+1-5: hire · Ctrl+1-9: save group, 1-9: pick it · G: boss · J: boss hides in HQ · K: all out of HQ · H: home\nClick a business: details, T: buy it out · Click a middle lot: start a racket\nClick a station or chief, B: bribe · Click the prison, B: bail out our crew\nRivals look like civilians until spotted · Tab: territory · P / Esc: pause · F5/F9: quick save/load · F10: saves"
 	if not main.allies_of(main.local_family).is_empty():
 		help.text += "\nAllies: V calls them to the mouse · M gives the poorest ally $%d" % GameData.GIFT_AMOUNT
 
@@ -571,14 +585,16 @@ func _update_lot_panel() -> void:
 	if l.kind == "":
 		_biz_title.text = "Vacant lot in %s" % dname
 		if l.holder() == p:
-			lines.append("We hold all eight buildings around it. Start a racket here:")
+			lines.append("We hold all %d businesses around it. Start a racket here:" % l.ring.size())
 			for k in GameData.ILLEGAL_ORDER:
 				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
 				lines.append("%s: $%d per hour, %d%% raid risk each hour" % [info["name"], roundi(info["income"] * l.wealth), roundi(info["raid"] * 100.0)])
 			lines.append("Pay off the precinct chief and the cops won't raid it.")
 		else:
-			lines.append("Take over all eight buildings around this lot to open")
-			lines.append("an illegal racket here. We hold %d of 8." % l.held_count(p))
+			lines.append("Take over all %d businesses around this lot to open" % l.ring.size())
+			lines.append("an illegal racket here. We hold %d of %d." % [l.held_count(p), l.ring.size()])
+			if l.ring.size() < 8:
+				lines.append("The public building on this block can't be taken and doesn't count.")
 			if l.holder() >= 0:
 				lines.append("The %ss hold the whole block." % GameData.FAMILY_SHORT[l.holder()])
 	else:
@@ -589,7 +605,7 @@ func _update_lot_panel() -> void:
 		if l.holder() != l.owner_family:
 			lines.append("Earns nothing until its family holds the whole block again")
 		if l.owner_family != p:
-			lines.append("Take all eight buildings around it and it's ours")
+			lines.append("Take all %d businesses around it and it's ours" % l.ring.size())
 		lines.append("%d%% chance of a raid each hour unless the precinct chief is paid" % roundi(GameData.ILLEGAL_TYPES[l.kind]["raid"] * 100.0))
 	_biz_info.text = "\n".join(lines)
 	_lot_row.visible = l.kind == "" and l.holder() == p
@@ -658,7 +674,7 @@ func _update_business_panel() -> void:
 	if not ins.is_empty():
 		lines.append("Inside: " + ", ".join(ins))
 	var lot = main.backlots[b.block]
-	lines.append("Block: we hold %d of 8%s" % [lot.held_count(p), "  (the middle lot is open to us)" if lot.holder() == p else ""])
+	lines.append("Block: we hold %d of %d%s" % [lot.held_count(p), lot.ring.size(), "  (the middle lot is open to us)" if lot.holder() == p else ""])
 	if b.owner_family != p:
 		lines.append("Select crew and right-click it: they go inside and take it over")
 	_biz_info.text = "\n".join(lines)
@@ -743,7 +759,7 @@ func _update_hitman_button(hq) -> void:
 		return
 	var sk: Array = c[2]
 	var st: Dictionary = GameData.UNIT_TYPES["hitman"]
-	b.text = "HITMAN  $%d  [5]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+	b.text = "HITMAN  $%d  [Shift+5]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
 		c[3], GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of("hitman", sk)]
 	b.tooltip_text = ("%s, contract killer\nShoots from %d away (others: 35 to 170) for %d damage, but not every shot lands:\n%d%% up close, %d%% at full range. Hits police chiefs and bosses half as hard again.\n" +
 		"Right-click a chief or a rival boss to send him after them. One hitman per family.\nHP %d · Speed %d") % [
@@ -777,6 +793,17 @@ func _process(delta: float) -> void:
 		_army.text += " · %d wanted" % wanted
 	if main.boss_of(p) == null and not main.eliminated[p]:
 		_army.text += " · boss in jail"
+	var boss = main.boss_of(p)
+	var home_hq = main.hqs[p]
+	var hiding: bool = main.boss_in_hq(p)
+	var heading: bool = boss != null and main.is_authority and boss.hq_bound
+	_boss_btn.text = "Boss: step out  [J]" if hiding else ("Boss: heading to HQ  [J]" if heading else "Boss: hide in HQ  [J]")
+	_boss_btn.disabled = boss == null or main.eliminated[p] or (not hiding and (home_hq == null or home_hq.hp <= 0.0))
+	var in_hq: int = main.units_in_hq(p).size()
+	_out_btn.visible = in_hq > 0
+	_out_btn.text = "All out of HQ (%d)  [K]" % in_hq
+	if in_hq > 0:
+		_army.text += " · %d safe in HQ%s" % [in_hq, " (boss too)" if hiding else ""]
 	if _gift_btn.visible:
 		_gift_btn.disabled = main.eliminated[p] or main.money[p] <= 0 or main.allies_of(p).is_empty()
 	for f in _rivals:
@@ -806,7 +833,7 @@ func _process(delta: float) -> void:
 			continue
 		var c: Array = hq.board[i]
 		var sk: Array = c[2]
-		b.text = "%s  $%d  [%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
+		b.text = "%s  $%d  [Shift+%d]\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
 			GameData.UNIT_TYPES[c[0]]["name"], c[3], i + 1, GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(c[0], sk)]
 		var st: Dictionary = GameData.UNIT_TYPES[c[0]]
 		b.tooltip_text = "%s, %s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [

@@ -57,7 +57,7 @@ func _draw() -> void:
 	for c in main.police.cops():
 		draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
 	for u in main.get_units():
-		if u.inside != null and main.is_enemy(main.local_family, u.family):
+		if u.is_inside() and main.is_enemy(main.local_family, u.family):
 			continue  # rivals inside a building are out of sight
 		if not main.can_see(main.local_family, u):
 			continue

@@ -55,7 +55,7 @@ func setup(m: Node, f: int, pos: Vector2) -> void:
 	z_index = 1
 	name = "HQ_%d" % f
 	var toward_center := (GameData.WORLD_SIZE / 2.0 - pos).normalized()
-	rally_point = pos + toward_center * 130.0
+	rally_point = Nav.nearest_walkable(pos + toward_center * 130.0)
 	_rng.randomize()
 
 
@@ -205,7 +205,7 @@ func _physics_process(delta: float) -> void:
 			var c: Array = queue.pop_front()
 			var out := (rally_point - position).normalized()
 			var spawn_at := position + out * (radius + 14.0) + Vector2(randf_range(-12, 12), randf_range(-12, 12))
-			var u = main.spawn_unit(family, c[0], spawn_at)
+			var u = main.spawn_unit(family, c[0], Nav.nearest_walkable(spawn_at))
 			u.apply_skill_state({"name_id": c[1], "skills": c[2]})
 			u.command_move(rally_point + Vector2(randf_range(-30, 30), randf_range(-30, 30)))
 
@@ -244,6 +244,13 @@ func _draw() -> void:
 	draw_rect(body.grow(-8.0), col.darkened(0.35))
 	draw_rect(body.grow(-16.0), col)
 	draw_string(font, Vector2(-radius, 6), "HQ", HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 20, Color(0.05, 0.05, 0.05))
+	if not main.is_enemy(main.local_family, family):
+		var hiding: Array = main.units_in_hq(family)
+		if not hiding.is_empty():
+			var tag := "BOSS IN" if hiding.size() == 1 and hiding[0].type_id == "boss" else ("%d IN" % hiding.size())
+			if hiding.size() > 1 and hiding.any(func(u): return u.type_id == "boss"):
+				tag = "BOSS +%d" % (hiding.size() - 1)
+			draw_string(font, Vector2(-radius, 24), tag, HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 11, Color(0.98, 0.9, 0.55))
 
 	var w := radius * 2.4
 	var frac := hp / MAX_HP
