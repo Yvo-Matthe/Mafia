@@ -2895,6 +2895,8 @@ func _handle_key(event: InputEventKey) -> void:
 			request_gift()
 		"territory":
 			hud.toggle_territory()
+		"hire_menu":
+			hud.toggle_hire_menu()
 		_ when action.begins_with("group_save_"):
 			save_group(int(action.trim_prefix("group_save_")))
 		_ when action.begins_with("group_"):

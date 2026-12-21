@@ -24,6 +24,13 @@ const RECRUIT_PANEL_SIZE := Vector2(870, 380)
 ## Every hire button has the same fixed size, so nothing shifts when the
 ## names, skills or prices on them change.
 const HIRE_BUTTON_SIZE := Vector2(160, 128)
+## Size of the hire panel while it is folded away.
+const HIRE_FOLDED_SIZE := Vector2(330, 44)
+
+var _hire_panel: PanelContainer
+var _hire_body: VBoxContainer
+var _hire_toggle: Button
+var hire_menu_open := true
 
 var _queue: Label
 var _selection: Label
@@ -148,18 +155,30 @@ func _ready() -> void:
 	# Recruit panel (bottom-left). It has a fixed place and size so the hire
 	# buttons never move: the queue, selection and help text below them
 	# change all the time, so they sit in a scroll area of their own.
+	# It can be folded away to a small bar to free the screen.
 	var cmd := PanelContainer.new()
+	_hire_panel = cmd
 	cmd.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	cmd.offset_left = 12
-	cmd.offset_right = 12 + RECRUIT_PANEL_SIZE.x
-	cmd.offset_top = -12 - RECRUIT_PANEL_SIZE.y
 	cmd.offset_bottom = -12
 	cmd.clip_contents = true
 	cmd.add_theme_stylebox_override("panel", _panel_style())
 	root.add_child(cmd)
-	var col := VBoxContainer.new()
-	cmd.add_child(col)
-	_label(col, 16).text = "Hire at headquarters"
+	var outer := VBoxContainer.new()
+	cmd.add_child(outer)
+	var head := HBoxContainer.new()
+	outer.add_child(head)
+	var title := _label(head, 16)
+	title.text = "Hire at headquarters"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hire_toggle = Button.new()
+	_hire_toggle.focus_mode = Control.FOCUS_NONE
+	_hire_toggle.pressed.connect(toggle_hire_menu)
+	head.add_child(_hire_toggle)
+	_hire_body = VBoxContainer.new()
+	_hire_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(_hire_body)
+	var col := _hire_body
 	_reputation = _label(col, 13, Color(0.85, 0.78, 0.55))
 	var row := HBoxContainer.new()
 	col.add_child(row)
@@ -230,6 +249,8 @@ func _ready() -> void:
 	_zone.offset_top = -276
 	_zone.offset_bottom = -252
 
+	_layout_hire_menu()
+	Keys.changed.connect(_layout_hire_menu)
 	_build_business_panel(root)
 	_build_territory(root)
 	_build_save_panel(root)
@@ -282,13 +303,13 @@ func _refresh_key_hints() -> void:
 	var h := func(a): return Keys.hint(a)
 	_help.text = ("Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\n" +
 		"%s + click: attack-move · %s: stop · %s: select all · %s: hire · %s: save group, %s: pick it\n" +
-		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: home\n" +
+		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: home · %s: hide this menu\n" +
 		"Click a business: details, %s: buy it out · Click a middle lot: start a racket\n" +
 		"Click a station or chief, %s: bribe · Click the prison, %s: bail out our crew\n" +
 		"Rivals look like civilians until spotted · %s: territory · %s / Esc: pause · %s/%s: quick save/load · %s: saves") % [
 		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_hitman"),
 		_range_hint("group_save_1", "group_save_9"), _range_hint("group_1", "group_9"),
-		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("home"),
+		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("home"), h.call("hire_menu"),
 		h.call("takeover"), h.call("bribe"), h.call("bribe"),
 		h.call("territory"), h.call("pause"), h.call("quick_save"), h.call("quick_load"), h.call("saves")]
 	if not main.allies_of(main.local_family).is_empty():
@@ -580,6 +601,21 @@ func close_newspaper() -> void:
 
 func territory_visible() -> bool:
 	return _territory.visible
+
+
+## Fold the hire panel down to its title bar, or open it again.
+func toggle_hire_menu() -> void:
+	hire_menu_open = not hire_menu_open
+	_layout_hire_menu()
+
+
+func _layout_hire_menu() -> void:
+	var size: Vector2 = RECRUIT_PANEL_SIZE if hire_menu_open else HIRE_FOLDED_SIZE
+	_hire_body.visible = hire_menu_open
+	_hire_panel.offset_right = 12 + size.x
+	_hire_panel.offset_top = -12 - size.y
+	_hire_toggle.text = "%s  [%s]" % ["Hide" if hire_menu_open else "Show", Keys.hint("hire_menu")]
+	_hire_toggle.tooltip_text = "Fold the hire menu away to see more of the city" if hire_menu_open else "Open the hire menu"
 
 
 func toggle_territory() -> void:
