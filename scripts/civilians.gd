@@ -117,7 +117,7 @@ func _process(delta: float) -> void:
 			continue
 		var goal: Vector2 = p["corner"] if p.has("corner") else _crossing(p["to"]) + _lane_offset(p["from"], p["to"], p["lane"])
 		var to_goal: Vector2 = goal - p["pos"]
-		var stride: float = p["speed"] * delta
+		var stride: float = p["speed"] * GameData.MOVE_SPEED * delta
 		if to_goal.length() <= stride:
 			p["pos"] = goal
 			if p.has("corner"):

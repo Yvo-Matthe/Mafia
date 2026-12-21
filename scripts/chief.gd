@@ -142,11 +142,11 @@ func _draw() -> void:
 	draw_rect(Rect2(-radius * 0.9, -radius * 0.38, radius * 1.8, 2.0), Color(0.95, 0.8, 0.3))
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(-40, radius + 14.0), "Chief", HORIZONTAL_ALIGNMENT_CENTER, 80, 11, Color(0.85, 0.88, 1.0))
-	if hp < GameData.CHIEF_HP:
-		var w := radius * 2.4
-		var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))
-		draw_rect(bar, Color(0, 0, 0, 0.7))
-		draw_rect(Rect2(bar.position, Vector2(w * hp / GameData.CHIEF_HP, 4.0)), Color(0.95, 0.4, 0.3))
+	# Like cops, chiefs always show their health.
+	var w := radius * 2.4
+	var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))
+	draw_rect(bar, Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(bar.position, Vector2(w * hp / GameData.CHIEF_HP, 4.0)), Color(0.95, 0.4, 0.3))
 
 
 ## A small police sign on the building he lives in, lit while he's home.

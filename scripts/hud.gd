@@ -1027,7 +1027,7 @@ func _update_hitman_button(hq) -> void:
 		"Right-click a chief or a rival boss to send him after them. One hitman per family.\nHP %d · Speed %d") % [
 		GameData.gangster_name(c[1]), st["range"], st["damage"],
 		roundi(GameData.hit_chance(sk[1], 0.0, st["range"]) * 100.0), roundi(GameData.hit_chance(sk[1], st["range"], st["range"]) * 100.0),
-		st["hp"], st["speed"]]
+		st["hp"], roundi(st["speed"] * GameData.MOVE_SPEED)]
 	var err: String = hq.enqueue_error(GameData.HITMAN_SLOT)
 	b.disabled = err != ""
 	if err != "":
@@ -1105,7 +1105,7 @@ func _process(delta: float) -> void:
 		b.text = "%s  $%d  [%s]\n%s\n%s\nEye %d · Sho %d\nSte %d · Tlk %d\nWage $%d/day" % [
 			st["name"].to_upper(), c[3], Keys.hint("hire_%d" % (i + 1)), st["role"], GameData.gangster_name(c[1]), sk[0], sk[1], sk[2], sk[3], GameData.wage_of(t, sk)]
 		b.tooltip_text = "%s, %s\n%s\nEyes %d · Shooting %d · Stealth %d · Talk %d\nHP %d · Damage %d · Range %d · Speed %d" % [
-			GameData.gangster_name(c[1]), st["name"], st["blurb"], sk[0], sk[1], sk[2], sk[3], st["hp"], st["damage"], st["range"], st["speed"]]
+			GameData.gangster_name(c[1]), st["name"], st["blurb"], sk[0], sk[1], sk[2], sk[3], st["hp"], st["damage"], st["range"], roundi(st["speed"] * GameData.MOVE_SPEED)]
 		var err: String = hq.enqueue_error(i)
 		b.disabled = err != ""
 		if err != "":
