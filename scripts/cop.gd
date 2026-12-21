@@ -26,7 +26,7 @@ func take_damage(amount: float, from: Node2D) -> void:
 
 func _is_valid_target(t) -> bool:
 	return t != null and is_instance_valid(t) and t is Unit and t.hp > 0.0 \
-		and t.family != GameData.POLICE and t.is_wanted() and t.inside == null and not main.police.is_covered(t)
+		and t.family != GameData.POLICE and t.is_wanted() and not t.is_inside() and not main.police.is_covered(t)
 
 
 func _find_target(reach: float):

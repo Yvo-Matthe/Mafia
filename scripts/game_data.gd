@@ -5,7 +5,8 @@ extends RefCounted
 # The city is a grid of blocks; every 2 x 2 blocks form one named district.
 # A block is 3 x 3 lots: eight buildings around an empty lot in the middle.
 const BLOCK := Vector2(360, 360)
-const STREET := 80.0
+const STREET := 110.0  # road width, kept free for traffic; people use the sidewalks
+const SIDEWALK := 22.0  # walkway round the edge of every block
 const COLS := 16  # blocks across
 const ROWS := 12  # blocks down
 const DISTRICT_SPAN := 2  # blocks per district side
@@ -148,7 +149,31 @@ const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office
 # --- Prison -----------------------------------------------------------------------
 # Arrested gangsters sit in the city prison, then walk home from its gate.
 # A gangster of ours standing at the gate can bail them all out early.
-const PRISON_CROSSING := Vector2i(8, 6)  # the street crossing it stands on
+const PRISON_CROSSING := Vector2i(8, 6)  # the street crossing its gate faces
+## The block (column, row) and lot (0-2, 0-2) of City Hall, in the City Hall
+## district.
+const CITY_HALL_BLOCK := Vector2i(10, 4)
+const CITY_HALL_LOT := Vector2i(1, 0)
+
+
+## Public buildings that take one of the eight spots around a block's
+## middle lot: a police station by the crossing in the middle of every
+## precinct, the prison and City Hall. Nobody can take them over, so the
+## block's other buildings are enough to open its middle lot. Each entry is
+## {kind: "station" / "prison" / "city_hall", block: Vector2i, lot: Vector2i,
+## precinct (stations only)}. A station or the prison takes the bottom-left
+## lot of the block above and right of its crossing, so its door opens onto
+## that crossing.
+static func special_lots() -> Array:
+	var out := []
+	var span := Vector2i(COLS / PRECINCT_COLS, ROWS / PRECINCT_ROWS)
+	for r in PRECINCT_ROWS:
+		for c in PRECINCT_COLS:
+			var cross := Vector2i(c * span.x + span.x / 2, r * span.y + span.y / 2)
+			out.append({"kind": "station", "block": cross + Vector2i(0, -1), "lot": Vector2i(0, 2), "precinct": r * PRECINCT_COLS + c})
+	out.append({"kind": "prison", "block": PRISON_CROSSING + Vector2i(0, -1), "lot": Vector2i(0, 2)})
+	out.append({"kind": "city_hall", "block": CITY_HALL_BLOCK, "lot": CITY_HALL_LOT})
+	return out
 const BAIL_COST := 250  # per gangster
 const PRISON_REACH := 140.0
 
@@ -328,7 +353,12 @@ const PRECINCT_COLS := 4  # DISTRICT_COLS / PRECINCT_SPAN
 const PRECINCT_ROWS := 3  # DISTRICT_ROWS / PRECINCT_SPAN
 const BRIBE_COST := 600
 const OUTBID_FACTOR := 2  # buying a rival's chief costs this many times more
-const BRIBE_TIME := 180.0  # seconds the chief stays bought
+const BRIBE_HOURS := 24.0  # game hours the chief stays bought...
+const BRIBE_HOURS_PER_TALK := 8.0  # ...plus this per Talk point of our best talker there
+const BRIBE_HOURS_MAX := 96.0
+## Standing arrangement: when a deal runs out, the family's envelope keeps
+## coming without anyone having to visit, at this share of the usual price.
+const RENEW_PRICE_FACTOR := 1.0
 const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this long
 const CHIEFS := [
 	"Chief O'Malley", "Captain Brennan", "Chief Kowalski", "Captain Doyle",

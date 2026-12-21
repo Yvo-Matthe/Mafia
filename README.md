@@ -115,9 +115,11 @@ midnight *The City Gazette* sums up the week: who took what, who runs most
 districts, the dead, the arrests and the rumours of bribes. Everything a
 family earns is paid out on the hour.
 
-**Police chiefs and the prison.** Each chief works at his station from 7:00
-to 19:00 and walks home through the streets in the evening. To bribe him, get
-one of your crew next to him, wherever he is. Whose payroll a chief is on only
+**Police chiefs and the prison.** Each chief works inside his station from
+7:00 to 19:00, walks home through the streets in the evening and spends the
+night inside his house (lit windows). Indoors he can't be seen or shot, only
+on the walk between. To bribe him, get one of your crew next to him or to
+the door of the building he's in. Whose payroll a chief is on only
 shows when one of your crew is close enough to watch him. A chief can be shot
 to end a rival's deal, but the shooter is wanted at once and the precinct
 waits 90 seconds for a new chief. Arrested gangsters sit in the city prison in
@@ -127,7 +129,10 @@ difficulty sets how many cops walk each foot patrol: 1 on Easy, 2 on Medium,
 4 on Hard.
 
 **Blocks.** Every block is 3 x 3 lots: eight businesses facing the streets
-around an empty lot in the middle. Businesses run from barbers ($40 an hour)
+around an empty lot in the middle. A few blocks give one of those spots
+to a public building instead: a police station in the middle of every
+precinct, the city prison, and City Hall. Nobody can take those over, so on
+such a block the seven businesses are enough to open the middle lot. Businesses run from barbers ($40 an hour)
 to casinos ($320+), and richer districts pay more.
 
 **Taking over a business.** Select crew and right-click a business. They walk
@@ -211,8 +216,17 @@ gangster the cops bring down is **arrested**, not killed: it sits in jail for
 60 seconds (still counting toward your crew cap) and then walks out of your
 HQ again.
 
-**Bribes.** Click a police station and press **B** to put its chief on your
-payroll for 3 minutes ($600). While he's paid, his cops leave your gangsters
+**Precinct zones.** Every precinct's border is a dashed blue band down the
+street (in the paying family's colour when a chief is bought), with name
+plates in its corners. The minimap shows the zones and their numbers, and the
+line above the minimap names the precinct under your mouse.
+
+**Bribes.** Click a police station (or a chief's house) and press **B** to
+put its chief on your payroll ($600) for a game day, plus 8 hours for every
+Talk point of your best talker in that precinct (96 hours at most: Talk 3
+buys two days, a Fixer more than three). Press **N** (or tick the box in the panel)
+to keep him on the payroll: when the deal runs out, your family pays again by
+itself, as long as you have the money and haven't shot his men. While he's paid, his cops leave your gangsters
 alone in that precinct, even wanted ones, and kills there add no heat. A
 chief on a rival's payroll can be bought away for double. Shooting one of his
 cops ends the deal, and he won't take your money again for 90 seconds.

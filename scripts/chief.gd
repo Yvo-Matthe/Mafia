@@ -1,7 +1,9 @@
 class_name Chief
 extends Node2D
-## A precinct's police chief. Works at the station by day, walks home along
-## the streets at nightfall and back to the office in the morning. Families
+## A precinct's police chief. Works inside the station by day, walks home
+## along the streets at nightfall, spends the night inside his house and
+## walks back to the office in the morning. Indoors he can't be seen or shot,
+## but a gangster at the door can still hand him an envelope. Families
 ## send a gangster to meet him to pay him off. He can also be shot, which
 ## ends whatever deal he had and brings down the whole police force on the
 ## shooter; a new chief takes the office a while later.
@@ -10,6 +12,7 @@ extends Node2D
 ## works it out for itself and only his health travels over the network.
 
 const RADIUS := 11.0
+const HOUSE_SIZE := Vector2(50, 40)
 
 var main: Node
 var police: Node
@@ -17,8 +20,13 @@ var precinct := 0
 var family := GameData.POLICE
 var hp := GameData.CHIEF_HP
 var radius := RADIUS
-## Station door, the street corner where he turns, and his front door.
+## Station door, the street corners where he turns, and his front door.
 var route: Array[Vector2] = []
+## Where his house stands (its middle).
+var house := Vector2.ZERO
+## "station" or "home" while he's indoors, null while out on the street.
+## Like a gangster inside a business, nobody can target him in there.
+var inside = null
 var _flash := 0.0
 
 
@@ -29,7 +37,9 @@ func setup(m: Node, p: Node, i: int, home: Vector2) -> void:
 	name = "Chief_%d" % i
 	z_index = 3
 	var door: Vector2 = police.precincts[i]["station"] + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0)
-	route = [door, Vector2(home.x, door.y), home]
+	route = [door]
+	for w in Nav.find_path(door, home):  # along the streets, round the corners
+		route.append(w)
 	position = door
 	add_to_group("chiefs")
 
@@ -39,15 +49,20 @@ func is_alive() -> bool:
 
 
 func _route_length() -> float:
-	return route[0].distance_to(route[1]) + route[1].distance_to(route[2])
+	var total := 0.0
+	for k in range(1, route.size()):
+		total += route[k - 1].distance_to(route[k])
+	return total
 
 
 ## Point `d` pixels along the way from the station to his home.
 func _along(d: float) -> Vector2:
-	var first := route[0].distance_to(route[1])
-	if d <= first:
-		return route[0].move_toward(route[1], d)
-	return route[1].move_toward(route[2], d - first)
+	for k in range(1, route.size()):
+		var leg := route[k - 1].distance_to(route[k])
+		if d <= leg:
+			return route[k - 1].move_toward(route[k], d)
+		d -= leg
+	return route[route.size() - 1]
 
 
 ## Where the chief is at this hour, and what he's doing.
@@ -59,11 +74,11 @@ func where(hours: float) -> Array:
 		var d := (hours - on.x) * per_hour * GameData.CHIEF_SPEED
 		return [_along(_route_length() - d), "walking to the station"]
 	if hours >= on.x and hours < on.y:
-		return [route[0], "at the station"]
+		return [police.precincts[precinct]["station"], "in his office at the station"]
 	if hours >= on.y and hours < on.y + walk_hours:
 		var d := (hours - on.y) * per_hour * GameData.CHIEF_SPEED
 		return [_along(d), "walking home"]
-	return [route[2], "at home"]
+	return [route[route.size() - 1], "at home"]
 
 
 func activity() -> String:
@@ -88,12 +103,21 @@ func take_damage(amount: float, from: Node2D) -> void:
 func _process(delta: float) -> void:
 	_flash = maxf(_flash - delta, 0.0)
 	if hp > 0.0:
-		position = where(main.clock_hours())[0]
-	visible = hp > 0.0
+		var spot: Array = where(main.clock_hours())
+		position = spot[0]
+		inside = null
+		if spot[1] == "at home":
+			inside = "home"
+		elif spot[1].begins_with("in his office"):
+			inside = "station"
+	visible = true
 	queue_redraw()
 
 
 func _draw() -> void:
+	_draw_house()
+	if hp <= 0.0 or inside != null:
+		return  # indoors: the station and the house show a lit window instead
 	var col := Color.WHITE if _flash > 0.0 else Color(0.16, 0.2, 0.42)
 	if main.selected_precinct == precinct:
 		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 24, Color(0.45, 1.0, 0.45), 2.0)
@@ -114,3 +138,27 @@ func _draw() -> void:
 		var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))
 		draw_rect(bar, Color(0, 0, 0, 0.7))
 		draw_rect(Rect2(bar.position, Vector2(w * hp / GameData.CHIEF_HP, 4.0)), Color(0.95, 0.4, 0.3))
+
+
+## His house on the street corner, drawn relative to wherever he stands.
+func _draw_house() -> void:
+	var r := house_rect()
+	r.position -= position
+	draw_rect(r.grow(3.0), Color(0, 0, 0, 0.4))
+	draw_rect(r, Color(0.55, 0.46, 0.38))
+	# Roof, door and a window that is lit while he's home.
+	draw_colored_polygon(PackedVector2Array([r.position + Vector2(-4, 0), r.position + Vector2(r.size.x / 2.0, -14), r.position + Vector2(r.size.x + 4, 0)]), Color(0.32, 0.2, 0.18))
+	draw_rect(Rect2(r.position + Vector2(r.size.x / 2.0 - 5, r.size.y - 14), Vector2(10, 14)), Color(0.22, 0.16, 0.12))
+	var lit: bool = inside == "home" and hp > 0.0
+	for x in [7.0, r.size.x - 19.0]:
+		var win := Rect2(r.position + Vector2(x, 7), Vector2(12, 11))
+		if lit:
+			# Brighter than white so the window still glows under the night tint.
+			draw_circle(win.get_center(), 13.0, Color(2.0, 1.6, 0.6, 0.18))
+			draw_rect(win, Color(2.4, 2.0, 1.0))
+		else:
+			draw_rect(win, Color(0.15, 0.17, 0.22))
+	var font := ThemeDB.fallback_font
+	draw_string(font, r.position + Vector2(-30, r.size.y + 14), "Chief's house" + (" · home" if lit else ""), HORIZONTAL_ALIGNMENT_CENTER, r.size.x + 60, 11, Color(1.6, 1.4, 0.8) if lit else Color(0.8, 0.82, 0.9))
+	if main.selected_precinct == precinct:
+		draw_rect(r.grow(6.0), Color(0.45, 1.0, 0.45), false, 2.0)

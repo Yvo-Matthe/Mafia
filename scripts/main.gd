@@ -90,6 +90,10 @@ var payday_in := day_seconds
 var paydays := 0
 var quits := 0
 var selected: Array = []
+## Control groups: Ctrl + 1-9 stores the selection, 1-9 picks it again.
+var groups := {}
+var _last_group := -1
+var _last_group_time := 0
 var hq_selected := false
 var game_over := false
 var winning_team := -1
@@ -249,6 +253,11 @@ func is_enemy(a: int, b: int) -> bool:
 func _build_city() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1931  # same city on every player's machine
+	# Lots taken by police stations, the prison and City Hall.
+	var specials := {}
+	for s in GameData.special_lots():
+		var r := District.lot_rect(block_rect(s["block"].x, s["block"].y), s["lot"].x, s["lot"].y)
+		specials[Vector2i(r.get_center().round())] = s["kind"]
 	var span := GameData.DISTRICT_SPAN
 	for dr in GameData.DISTRICT_ROWS:
 		for dc in GameData.DISTRICT_COLS:
@@ -262,7 +271,7 @@ func _build_city() -> void:
 			d.controller_changed.connect(_on_district_controller_changed)
 			world.add_child(d)
 			districts.append(d)
-			var made: Dictionary = d.generate(rng, businesses.size(), backlots.size(), GameData.MIXES[GameData.DISTRICTS[i]["mix"]])
+			var made: Dictionary = d.generate(rng, businesses.size(), backlots.size(), GameData.MIXES[GameData.DISTRICTS[i]["mix"]], specials)
 			for b in made["businesses"]:
 				b.main = self
 				b.owner_changed.connect(_on_business_owner_changed)
@@ -318,11 +327,11 @@ func _spawn_families(from_save := false) -> void:
 			continue  # the host's snapshots (or the save) bring the crews
 		var rng := RandomNumberGenerator.new()
 		rng.randomize()
-		var boss = spawn_unit(f, "boss", hq.rally_point + Vector2(0, -34))
+		var boss = spawn_unit(f, "boss", Nav.nearest_walkable(hq.rally_point + Vector2(0, -34)))
 		boss.apply_skill_state({"name_id": GameData.random_name_id(rng)})
 		boss.command_stop()
 		for i in 3:
-			var u = spawn_unit(f, "thug", hq.rally_point + Vector2(i * 26 - 26, 0))
+			var u = spawn_unit(f, "thug", Nav.nearest_walkable(hq.rally_point + Vector2(i * 26 - 26, 0)))
 			u.apply_skill_state({"name_id": GameData.random_name_id(rng), "skills": GameData.roll_skills("thug", 3, rng)})
 			u.command_stop()
 
@@ -610,7 +619,7 @@ func find_enemy_unit_near(pos: Vector2, family: int, radius: float):
 	var best = null
 	var best_d := radius
 	for u in get_tree().get_nodes_in_group("units"):
-		if u.hp <= 0.0 or u.inside != null or not is_enemy(family, u.family) or not can_see(family, u):
+		if u.hp <= 0.0 or u.is_inside() or not is_enemy(family, u.family) or not can_see(family, u):
 			continue
 		var dist: float = pos.distance_to(u.position) - u.radius
 		if dist < best_d:
@@ -636,10 +645,10 @@ func find_enemy_near(pos: Vector2, family: int, radius: float):
 ## Push-apart vector so crowds don't stack on one pixel.
 func separation(unit) -> Vector2:
 	var push := Vector2.ZERO
-	if unit.inside != null:
+	if unit.is_inside():
 		return push
 	for other in get_tree().get_nodes_in_group("units") + get_tree().get_nodes_in_group("cops"):
-		if other == unit or other.inside != null:
+		if other == unit or other.is_inside():
 			continue
 		var offset: Vector2 = unit.position - other.position
 		var min_dist: float = unit.radius + other.radius + 2.0
@@ -820,9 +829,121 @@ func _formation(center: Vector2, n: int) -> Array:
 	return out
 
 
+## Our crew went out of sight (into a building or the HQ). Selected crew
+## drop out of the selection for now and rejoin it when they come out.
 func on_unit_entered(u) -> void:
+	if selected.has(u):
+		u.reselect = true
 	selected.erase(u)
 	u.selected = false
+
+
+func on_unit_left(u) -> void:
+	if u.reselect and u.family == local_family and is_instance_valid(u) and u.hp > 0.0:
+		u.reselect = false
+		if not selected.has(u):
+			selected.append(u)
+			u.selected = true
+
+
+func on_hid_in_hq(u) -> void:
+	on_unit_entered(u)
+	if hud != null and u.family == local_family and u.type_id == "boss":
+		hud.notify("The boss is inside the headquarters, out of harm's way. [J] brings him out.")
+
+
+## Whether family f's boss is hiding in the HQ. Clients only see that he is
+## out of sight right where the HQ stands.
+func boss_in_hq(f: int) -> bool:
+	var boss = boss_of(f)
+	if boss == null or hqs[f] == null:
+		return false
+	if is_authority:
+		return boss.in_hq
+	return not boss.visible and boss._net_pos.distance_to(hqs[f].position) < 2.0
+
+
+## The boss hides in the HQ, or steps out again if he is already in there.
+func request_boss_hq() -> void:
+	if is_authority:
+		_do_boss_hq(local_family)
+	else:
+		_net_boss_hq.rpc_id(1)
+
+
+func _do_boss_hq(f: int) -> void:
+	var boss = boss_of(f)
+	if boss == null:
+		return
+	if boss.in_hq:
+		boss.leave_building()
+		boss.command_stop()
+		if f == local_family:
+			set_selection([boss])
+	elif hqs[f] == null or hqs[f].hp <= 0.0:
+		if f == local_family:
+			hud.notify("The headquarters is gone: the boss has nowhere to hide")
+	else:
+		boss.command_enter_hq()
+
+
+## Crew hiding in family f's HQ. Clients only see who is out of sight right
+## where the HQ stands.
+func units_in_hq(f: int) -> Array:
+	if hqs[f] == null:
+		return []
+	if is_authority:
+		return get_units(f).filter(func(u): return u.in_hq)
+	return get_units(f).filter(func(u): return not u.visible and u._net_pos.distance_to(hqs[f].position) < 2.0)
+
+
+func request_enter_hq(units: Array) -> void:
+	if is_authority:
+		for u in units:
+			u.command_enter_hq()
+	else:
+		_net_enter_hq.rpc_id(1, _ids(units))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_enter_hq(ids: PackedInt32Array) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		for u in _own_units(f, ids):
+			u.command_enter_hq()
+
+
+## Everyone hiding in the HQ steps out and is selected.
+func request_leave_hq() -> void:
+	if is_authority:
+		_do_leave_hq(local_family)
+	else:
+		_net_leave_hq.rpc_id(1)
+
+
+func _do_leave_hq(f: int) -> void:
+	var out := []
+	for u in get_units(f):
+		if u.in_hq:
+			u.leave_building()
+			u.command_stop()
+			out.append(u)
+	if f == local_family and not out.is_empty():
+		set_selection(out)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_leave_hq() -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_leave_hq(f)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_boss_hq() -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_boss_hq(f)
 
 
 func on_unit_died(u) -> void:
@@ -859,7 +980,7 @@ func _start_hitman_test() -> void:
 		var target = null
 		if i == 0:
 			for ch in police.chiefs:
-				if ch.hp > 0.0 and (target == null or ch.position.distance_to(u.position) < target.position.distance_to(u.position)):
+				if ch.hp > 0.0 and ch.inside == null and (target == null or ch.position.distance_to(u.position) < target.position.distance_to(u.position)):
 					target = ch
 		else:
 			target = boss_of(fams[0])
@@ -1493,7 +1614,7 @@ func _pack_units() -> PackedByteArray:
 	var buf := StreamPeerBuffer.new()
 	for u in get_units() + police.cops():
 		buf.put_u16(u.net_id & 0xFFFF)
-		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_KINDS.find(u.type_id) | (8 if u.inside != null else 0)))
+		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_KINDS.find(u.type_id) | (8 if u.is_inside() else 0)))
 		buf.put_u16(clampi(int(u.position.x), 0, 65535))
 		buf.put_u16(clampi(int(u.position.y), 0, 65535))
 		buf.put_u8(clampi(int(ceil(u.hp / u.stats["hp"] * 255.0)), 1, 255))
@@ -1815,7 +1936,7 @@ func request_stop(units: Array) -> void:
 
 
 func request_rally(p: Vector2) -> void:
-	hqs[local_family].rally_point = p
+	hqs[local_family].rally_point = Nav.nearest_walkable(p)
 	if not is_authority:
 		_net_rally.rpc_id(1, p)
 
@@ -1841,6 +1962,31 @@ func _net_bribe(i: int) -> void:
 	var f := _sender_family()
 	if f >= 0:
 		_do_bribe(f, i)
+
+
+func request_renew(i: int, on: bool) -> void:
+	if is_authority:
+		police.set_renew(i, local_family, on)
+	else:
+		police.precincts[i]["renew"] = on  # shown at once; the host confirms
+		_net_renew.rpc_id(1, i, on)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_renew(i: int, on: bool) -> void:
+	var f := _sender_family()
+	if f >= 0 and i >= 0 and i < police.precincts.size():
+		police.set_renew(i, f, on)
+
+
+## Host side: a standing arrangement paid the chief again on its own.
+func on_bribe_renewed(i: int, family: int, cost: int) -> void:
+	bribes += 1
+	var p: Dictionary = police.precincts[i]
+	if autoplay:
+		print("AUTOPLAY: %s renewed %s for $%d at %.0fs" % [GameData.FAMILY_SHORT[family], p["name"], cost, match_time])
+	elif family == local_family:
+		hud.notify("Our envelope reached %s again: $%d for another %d hours" % [p["chief"], cost, int(p["time_left"])])
 
 
 func request_enter(units: Array, b) -> void:
@@ -1960,7 +2106,7 @@ func _net_stop(ids: PackedInt32Array) -> void:
 func _net_rally(p: Vector2) -> void:
 	var f := _sender_family()
 	if f >= 0:
-		hqs[f].rally_point = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
+		hqs[f].rally_point = Nav.nearest_walkable(p)
 
 
 ## Test stand-in for a joined player under --autoplay: exercises every order
@@ -2061,6 +2207,7 @@ func make_save() -> Dictionary:
 			"gangster": u.skill_state() if not u is Cop else {},
 			"inside": u.inside.index if u.inside != null else -1,
 			"enter": u.enter_target.index if u.enter_target != null else -1,
+			"in_hq": u.in_hq, "hq_bound": u.hq_bound,
 		})
 	var biz := []
 	for b in businesses:
@@ -2071,7 +2218,7 @@ func make_save() -> Dictionary:
 			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "hitman": Array(h.hitman), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point)})
 	var precincts := []
 	for p in police.precincts:
-		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"]])
+		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"], p["renew"]])
 	return {
 		"local_family": local_family,
 		"kinds": Net.slots.map(func(s): return s["kind"]),
@@ -2162,7 +2309,8 @@ func _apply_save(s: Dictionary) -> void:
 		var e: Array = s["precincts"][i]
 		var p: Dictionary = police.precincts[i]
 		p["payroll"] = int(e[0])
-		p["time_left"] = float(e[1])
+		p["time_left"] = minf(float(e[1]), GameData.BRIBE_HOURS_MAX)
+		p["renew"] = bool(e[4]) if e.size() > 4 else false
 		p["grudge"] = int(e[2])
 		p["grudge_left"] = float(e[3])
 	police._spawn = float(s["police_timers"][0])
@@ -2193,6 +2341,11 @@ func _apply_save(s: Dictionary) -> void:
 			u._go_inside(businesses[inside_i])
 		elif enter_i >= 0 and enter_i < businesses.size():
 			u.command_enter(businesses[enter_i])
+		elif bool(e.get("in_hq", false)) and hqs[f] != null and hqs[f].hp > 0.0:
+			u.command_stop()
+			u._go_into_hq(hqs[f])
+		elif bool(e.get("hq_bound", false)):
+			u.command_enter_hq()
 
 
 ## JSON turns every number into a float: put a hiring candidate
@@ -2238,10 +2391,44 @@ func promote_selected(spec: String) -> void:
 	hud.notify("%s is now our %s" % [GameData.gangster_name(selected[0].name_id), GameData.SPECIALTIES[spec]["name"]])
 
 
+func save_group(n: int) -> void:
+	var units := selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
+	if units.is_empty():
+		groups.erase(n)
+		hud.notify("Group %d cleared" % n)
+		return
+	groups[n] = units
+	hud.notify("Group %d: %d crew. Press %d to select them, twice to jump to them." % [n, units.size(), n])
+
+
+## Select control group n; pressing it twice quickly centres the camera on it.
+func select_group(n: int) -> void:
+	var units: Array = groups.get(n, []).filter(func(u): return is_instance_valid(u) and u.hp > 0.0 and u.family == local_family)
+	groups[n] = units
+	if units.is_empty():
+		hud.notify("Group %d is empty. Select crew and press Ctrl+%d to make it." % [n, n])
+		return
+	var out := units.filter(func(u): return u.visible)
+	set_selection(out)
+	for u in units:
+		if not u.visible:
+			u.reselect = true  # inside a building: joins when he comes out
+	var now := Time.get_ticks_msec()
+	if n == _last_group and now - _last_group_time < 400 and not out.is_empty():
+		var c := Vector2.ZERO
+		for u in out:
+			c += u.position
+		center_camera(c / out.size())
+	_last_group = n
+	_last_group_time = now
+
+
 func set_selection(units: Array, select_hq := false) -> void:
 	for u in selected:
 		if is_instance_valid(u):
 			u.selected = false
+	for u in get_units(local_family):
+		u.reselect = false  # a new selection: crew still inside stay out of it
 	selected = units.duplicate()
 	for u in selected:
 		u.selected = true
@@ -2326,21 +2513,26 @@ func _handle_key(event: InputEventKey) -> void:
 			hud.toggle_save_panel()
 		KEY_P, KEY_PAUSE:
 			toggle_pause()
-		KEY_1:
-			recruit(0)
-		KEY_2:
-			recruit(1)
-		KEY_3:
-			recruit(2)
-		KEY_4:
-			recruit(3)
-		KEY_5:
-			recruit(GameData.HITMAN_SLOT)
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
+			var n: int = event.keycode - KEY_0
+			if event.ctrl_pressed or event.meta_pressed:
+				save_group(n)
+			elif event.shift_pressed:
+				if n <= 4:
+					recruit(n - 1)
+				elif n == 5:
+					recruit(GameData.HITMAN_SLOT)
+			else:
+				select_group(n)
 		KEY_G:
 			var boss = boss_of(local_family)
 			if boss != null:
 				set_selection([boss])
 				center_camera(boss.position)
+		KEY_J:
+			request_boss_hq()
+		KEY_K:
+			request_leave_hq()
 		KEY_A:
 			if not selected.is_empty():
 				attack_move_armed = true
@@ -2352,6 +2544,8 @@ func _handle_key(event: InputEventKey) -> void:
 			center_camera(hqs[local_family].position)
 		KEY_T:
 			takeover_selected()
+		KEY_N:
+			toggle_renew_selected()
 		KEY_B:
 			if prison_selected:
 				bail_selected()
@@ -2419,13 +2613,13 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 	if drag_active:
 		var box := Rect2(drag_start, wp - drag_start).abs()
 		for u in get_units(local_family):
-			if u.inside == null and box.has_point(u.position):
+			if not u.is_inside() and box.has_point(u.position):
 				picked.append(u)
 	else:
 		var best = null
 		var best_d := INF
 		for u in get_units(local_family):
-			if u.inside != null:
+			if u.is_inside():
 				continue
 			var dist: float = wp.distance_to(u.position)
 			if dist < u.radius + 6.0 and dist < best_d:
@@ -2451,6 +2645,8 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				prison_selected = true
 				return
 			var station := police.station_at(wp)
+			if station < 0:
+				station = police.house_at(wp)
 			if station >= 0:
 				set_selection([])
 				select_precinct(station)
@@ -2480,11 +2676,17 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 	var target = find_enemy_near(wp, local_family, 14.0)
 	if target == null:
 		for c in police.cops() + police.chiefs:
-			if c.hp > 0.0 and wp.distance_to(c.position) < c.radius + 6.0:
+			if c.hp > 0.0 and c.get("inside") == null and wp.distance_to(c.position) < c.radius + 6.0:
 				target = c
 	if target != null:
 		request_attack(selected, target)
 		markers.append({"pos": target.position, "age": 0.0, "attack": true})
+		return
+	var own_hq = hqs[local_family]
+	if own_hq != null and own_hq.hp > 0.0 and wp.distance_to(own_hq.position) < own_hq.radius:
+		# Into our own headquarters, out of harm's way.
+		request_enter_hq(selected)
+		markers.append({"pos": own_hq.position, "age": 0.0, "attack": false})
 		return
 	var b = business_at(wp, 0.0)
 	if b != null:
@@ -2568,6 +2770,19 @@ func bribe_selected() -> void:
 	hud.notify("We slipped %s an envelope" % police.precincts[i]["chief"])
 
 
+## Turn the standing arrangement with the selected chief on or off.
+func toggle_renew_selected() -> void:
+	var i := selected_precinct
+	if i < 0 or game_over:
+		return
+	var p: Dictionary = police.precincts[i]
+	if p["payroll"] != local_family:
+		hud.notify("Pay %s first, then we can keep him on the payroll" % p["chief"])
+		return
+	request_renew(i, not p["renew"])
+	hud.notify(("%s gets an envelope every time the deal runs out" if not p["renew"] else "No more standing envelopes for %s") % p["chief"])
+
+
 func takeover_selected() -> void:
 	var b = selected_business
 	if b == null or game_over:
@@ -2603,5 +2818,21 @@ func _draw() -> void:
 				draw_line(Vector2(x, y + 3), Vector2(x + 24, y + 3), dash, 2.0)
 			else:
 				draw_line(Vector2(x, y), Vector2(x + 16, y), Color(0.6, 0.6, 0.6, 0.25), 2.0)
+	# Zebra crossings at every corner: the only place people cross the road.
+	var zebra := Color(0.85, 0.85, 0.8, 0.55)
+	var sw := GameData.SIDEWALK
+	var half := GameData.STREET / 2.0
+	for r in GameData.ROWS + 1:
+		for c in GameData.COLS + 1:
+			var at := Nav.crossing(Vector2i(c, r))
+			for k in range(int(-half) + 6, int(half) - 4, 12):
+				if c < GameData.COLS:
+					draw_rect(Rect2(at.x + half + 3.0, at.y + k, sw - 6.0, 6.0), zebra)
+				if c > 0:
+					draw_rect(Rect2(at.x - half - sw + 3.0, at.y + k, sw - 6.0, 6.0), zebra)
+				if r < GameData.ROWS:
+					draw_rect(Rect2(at.x + k, at.y + half + 3.0, 6.0, sw - 6.0), zebra)
+				if r > 0:
+					draw_rect(Rect2(at.x + k, at.y - half - sw + 3.0, 6.0, sw - 6.0), zebra)
 	draw_rect(Rect2(Vector2.ZERO, GameData.WORLD_SIZE), Color(0.3, 0.3, 0.32), false, 6.0)
 

@@ -15,7 +15,7 @@ const BUSY := [
 	0.95, 0.90, 0.85, 0.85, 0.90, 1.00, 0.95, 0.65, 0.40, 0.22, 0.12, 0.07,
 ]
 const FADE := 1.5  # seconds for someone to step out of or into a doorway
-const LANE := 30.0  # distance from the middle of the street to the walkway
+const LANE := GameData.STREET / 2.0 + GameData.SIDEWALK / 2.0  # middle of the street to the sidewalk
 
 const COATS := [
 	Color(0.36, 0.30, 0.24), Color(0.30, 0.30, 0.32), Color(0.42, 0.38, 0.30),
@@ -96,7 +96,11 @@ func _neighbour(c: Vector2i) -> Vector2i:
 ## Which side of the street a walker keeps to.
 func _lane_offset(from: Vector2i, to: Vector2i, lane: float) -> Vector2:
 	var d := Vector2(to - from)
-	return Vector2(-d.y, d.x) * lane
+	var off := Vector2(-d.y, d.x) * lane
+	var at := _crossing(from) + off
+	if at.x < 0.0 or at.y < 0.0 or at.x > GameData.WORLD_SIZE.x or at.y > GameData.WORLD_SIZE.y:
+		off = -off  # the city's edge: there is only the inner sidewalk
+	return off
 
 
 func _process(delta: float) -> void:
@@ -111,16 +115,21 @@ func _process(delta: float) -> void:
 		if p["wait"] > 0.0:
 			p["wait"] -= delta
 			continue
-		var goal: Vector2 = _crossing(p["to"]) + _lane_offset(p["from"], p["to"], p["lane"])
+		var goal: Vector2 = p["corner"] if p.has("corner") else _crossing(p["to"]) + _lane_offset(p["from"], p["to"], p["lane"])
 		var to_goal: Vector2 = goal - p["pos"]
 		var stride: float = p["speed"] * delta
 		if to_goal.length() <= stride:
 			p["pos"] = goal
+			if p.has("corner"):
+				p.erase("corner")  # round the corner: on along the new street
+				continue
 			var next := _neighbour(p["to"])
 			if next == p["from"] and _rng.randf() < 0.7:
 				next = _neighbour(p["to"])  # rather not turn straight back
 			p["from"] = p["to"]
 			p["to"] = next
+			# Cross at the corner to this street's sidewalk before walking on.
+			p["corner"] = _crossing(p["from"]) + _lane_offset(p["from"], p["to"], p["lane"])
 			if _rng.randf() < 0.15:
 				p["wait"] = _rng.randf_range(1.0, 6.0)  # a chat on the corner
 		else:

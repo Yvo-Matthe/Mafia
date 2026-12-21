@@ -31,6 +31,15 @@ var attack_target: Node2D = null
 var enter_target = null
 ## The business this gangster is inside, or null out on the street.
 var inside = null
+## Hiding inside the family's own headquarters, out of harm's way.
+var in_hq := false
+## Was selected when it went inside: rejoins the selection on the way out.
+var reselect := false
+## Walking home to hide in the headquarters.
+var hq_bound := false
+## Street route to the current goal (see Nav.find_path) and when to re-plan.
+var _path := PackedVector2Array()
+var _repath := 0.0
 
 var _auto_target := false
 var _auto_anchor := Vector2.ZERO
@@ -200,11 +209,25 @@ func is_alive() -> bool:
 
 
 func is_idle() -> bool:
-	return not has_move_order and not has_attack_target() and enter_target == null and inside == null
+	return not has_move_order and not has_attack_target() and enter_target == null and inside == null and not in_hq and not hq_bound
 
 
+## Out of sight and out of reach: in a business, or the boss in his HQ.
 func is_inside() -> bool:
-	return inside != null
+	return inside != null or in_hq
+
+
+func _own_hq():
+	return main.hqs[family] if family >= 0 and family < main.hqs.size() else null
+
+
+## Send this gangster home to hide inside the HQ.
+func command_enter_hq() -> void:
+	var hq = _own_hq()
+	if in_hq or hq == null or hq.hp <= 0.0:
+		return
+	_set_move(hq.position, false)
+	hq_bound = true
 
 
 ## Walk to the business's door and go in to take it over.
@@ -228,6 +251,7 @@ func command_attack_move(p: Vector2) -> void:
 func command_attack(t: Node2D) -> void:
 	leave_building()
 	enter_target = null
+	hq_bound = false
 	attack_target = t
 	_auto_target = false
 	has_move_order = false
@@ -235,6 +259,7 @@ func command_attack(t: Node2D) -> void:
 
 func command_stop() -> void:
 	enter_target = null
+	hq_bound = false
 	has_move_order = false
 	attack_target = null
 
@@ -274,7 +299,9 @@ func take_damage(amount: float, from: Node2D) -> void:
 func _set_move(p: Vector2, attacking: bool) -> void:
 	leave_building()
 	enter_target = null
-	move_target = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
+	hq_bound = false
+	move_target = Nav.nearest_walkable(p)
+	_path = PackedVector2Array()
 	has_move_order = true
 	attack_move = attacking
 	attack_target = null
@@ -291,13 +318,36 @@ func _go_inside(b) -> void:
 	main.on_unit_entered(self)
 
 
-## Step back out onto the sidewalk in front of the door.
+func _go_into_hq(hq) -> void:
+	in_hq = true
+	hq_bound = false
+	enter_target = null
+	has_move_order = false
+	attack_target = null
+	position = hq.position
+	visible = false
+	main.on_hid_in_hq(self)
+
+
+## Step back out onto the sidewalk in front of the door (or out of the HQ).
 func leave_building() -> void:
+	if in_hq:
+		in_hq = false
+		visible = true
+		main.on_unit_left(self)
+		var hq = _own_hq()
+		if hq != null:
+			var out: Vector2 = (hq.rally_point - hq.position).normalized()
+			if out == Vector2.ZERO:
+				out = Vector2.DOWN
+			position = Nav.nearest_walkable(hq.position + out * (hq.radius + 14.0))
+		return
 	if inside == null:
 		return
 	position = inside.door() + Vector2(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0)) * Vector2(absf(inside.facing.y), absf(inside.facing.x))
 	inside = null
 	visible = true
+	main.on_unit_left(self)
 
 
 func _acquire(t: Node2D) -> void:
@@ -307,7 +357,7 @@ func _acquire(t: Node2D) -> void:
 
 
 func _is_valid_target(t) -> bool:
-	return t != null and is_instance_valid(t) and t.hp > 0.0 and main.is_enemy(family, t.family) and t.get("inside") == null
+	return t != null and is_instance_valid(t) and t.hp > 0.0 and main.is_enemy(family, t.family) and t.get("inside") == null and not t.get("in_hq")
 
 
 func _die() -> void:
@@ -318,6 +368,11 @@ func _die() -> void:
 
 ## Client side: take the host's latest state for this unit.
 func apply_net(pos: Vector2, new_hp: float, new_shots: int, target: Vector2, new_heat := 0.0, is_in := false) -> void:
+	if visible == is_in and _net_pos != Vector2.ZERO:
+		if is_in:
+			main.on_unit_entered(self)
+		else:
+			main.on_unit_left(self)
 	visible = not is_in
 	var was_wanted := is_wanted()
 	var was_hunted := is_hunted()
@@ -367,6 +422,20 @@ func _physics_process(delta: float) -> void:
 	if inside != null:
 		_fight_indoors()
 		return
+	if in_hq:
+		var home = _own_hq()
+		if home == null or home.hp <= 0.0:
+			leave_building()  # the place is burning: run for it
+		else:
+			position = home.position
+			return
+	if hq_bound:
+		var hq = _own_hq()
+		if hq == null or hq.hp <= 0.0:
+			hq_bound = false
+		elif position.distance_to(hq.position) <= hq.radius + 16.0:
+			_go_into_hq(hq)
+			return
 	if enter_target != null and position.distance_to(enter_target.door()) <= GameData.DOOR_REACH:
 		if enter_target.is_secured_by(family) and not enter_target.contested:
 			command_stop()  # nothing to do in there, it's already ours
@@ -390,7 +459,7 @@ func _physics_process(delta: float) -> void:
 		var to_target := attack_target.position - position
 		var reach: float = attack_range() + radius + attack_target.radius
 		if to_target.length() > reach:
-			step = to_target.normalized() * speed * delta
+			step = _walk_toward(attack_target.position, speed * delta, delta)
 		elif _cooldown <= 0.0:
 			_cooldown = stats["cooldown"]
 			_shot_to = attack_target.position
@@ -419,13 +488,29 @@ func _physics_process(delta: float) -> void:
 			has_move_order = false
 			attack_move = false
 		else:
-			step = to_goal.normalized() * speed * delta
+			step = _walk_toward(move_target, speed * delta, delta)
 			gain_xp(GameData.EYES, GameData.XP_PATROL * delta)
 
 	_after_step()
 	position += step + main.separation(self) * delta
 	position = position.clamp(Vector2(radius, radius), GameData.WORLD_SIZE - Vector2(radius, radius))
+	position = Nav.nearest_walkable(position)  # nobody walks through walls
 	queue_redraw()
+
+
+## One step of `dist` along the streets toward `goal`, re-planning the route
+## when the goal has moved off it or every second (crowds push people about).
+func _walk_toward(goal: Vector2, dist: float, delta: float) -> Vector2:
+	_repath -= delta
+	if _path.is_empty() or _repath <= 0.0 or _path[_path.size() - 1].distance_to(goal) > Nav.REPATH:
+		_path = Nav.find_path(position, goal)
+		_repath = 1.0
+	while _path.size() > 1 and position.distance_to(_path[0]) <= maxf(6.0, dist):
+		_path.remove_at(0)
+	var to := _path[0] - position
+	if to.length() <= dist:
+		return to
+	return to.normalized() * dist
 
 
 ## Rival crews inside the same building shoot it out.
