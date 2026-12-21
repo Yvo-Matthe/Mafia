@@ -118,7 +118,9 @@ family earns is paid out on the hour.
 
 **Police chiefs and the prison.** Each chief works inside his station from
 7:00 to 19:00, walks home through the streets in the evening and spends the
-night inside his house (lit windows). Indoors he can't be seen or shot, only
+night at home: a flat above one of the shops in his precinct, marked with a
+small police sign that lights up while he's in. It is an ordinary building
+you can lean on and take over; its panel tells you who lives upstairs. Indoors he can't be seen or shot, only
 on the walk between. To bribe him, get one of your crew next to him or to
 the door of the building he's in. Whose payroll a chief is on only
 shows when one of your crew is close enough to watch him. A chief can be shot

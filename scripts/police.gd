@@ -53,14 +53,15 @@ func setup(m: Node) -> void:
 			precincts[s["precinct"]]["station"] = lot.get_center()
 		elif s["kind"] == "prison":
 			_prison = lot.get_center()
-	# Each chief lives at a street corner of his own precinct.
+	# Each chief lives above one of the shops in his own precinct, picked the
+	# same way on every player's machine.
 	var homes := RandomNumberGenerator.new()
 	homes.seed = 1932
 	for i in precincts.size():
-		var c: int = (i % GameData.PRECINCT_COLS) * span.x + [0, 1, 3, 4][homes.randi() % 4]
-		var r: int = (i / GameData.PRECINCT_COLS) * span.y + [0, 1, 3, 4][homes.randi() % 4]
+		var zone := precinct_rect(i)
+		var choices: Array = m.businesses.filter(func(b): return zone.has_point(b.center()))
 		var chief := Chief.new()
-		chief.setup(m, self, i, Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0) + Vector2(c, r) * step + Vector2(20, 18))
+		chief.setup(m, self, i, choices[homes.randi() % choices.size()])
 		add_child(chief)
 		chiefs.append(chief)
 
@@ -188,14 +189,6 @@ func status_text(i: int) -> String:
 	if not payroll_visible(i):
 		return "nobody we know of pays him"
 	return "nobody pays him"
-
-
-## The precinct whose chief lives in the house under `p`, or -1.
-func house_at(p: Vector2) -> int:
-	for c in chiefs:
-		if c.house_rect().has_point(p):
-			return c.precinct
-	return -1
 
 
 ## The station under `p`, or -1.
