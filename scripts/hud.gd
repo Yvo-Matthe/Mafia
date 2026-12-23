@@ -36,6 +36,13 @@ var hire_menu_open := true
 var _queue: Label
 ## Who is sitting in our HQ right now and how healthy they are.
 var _in_hq_list: Label
+var _in_hq_buttons: HFlowContainer
+var _in_hq_row: HBoxContainer
+var _picked_out_btn: Button
+var _pick_all_btn: Button
+## Units the HQ buttons stand for, in order, so they are only rebuilt when
+## someone goes in or comes out.
+var _in_hq_units: Array = []
 var _selection: Label
 var _skills: Label
 var _promote_row: HBoxContainer
@@ -235,6 +242,23 @@ func _ready() -> void:
 	_queue = _label(col, 14)
 	_in_hq_list = _label(col, 13, Color(0.98, 0.9, 0.55))
 	_in_hq_list.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_in_hq_buttons = HFlowContainer.new()
+	_in_hq_buttons.visible = false
+	col.add_child(_in_hq_buttons)
+	_in_hq_row = HBoxContainer.new()
+	_in_hq_row.visible = false
+	col.add_child(_in_hq_row)
+	_picked_out_btn = Button.new()
+	_picked_out_btn.focus_mode = Control.FOCUS_NONE
+	_picked_out_btn.add_theme_font_size_override("font_size", 12)
+	_picked_out_btn.tooltip_text = "Only the crew picked above step out of the headquarters and are selected. The rest stay inside."
+	_picked_out_btn.pressed.connect(func(): main.request_leave_hq_picked())
+	_in_hq_row.add_child(_picked_out_btn)
+	_pick_all_btn = Button.new()
+	_pick_all_btn.focus_mode = Control.FOCUS_NONE
+	_pick_all_btn.add_theme_font_size_override("font_size", 12)
+	_pick_all_btn.pressed.connect(_toggle_pick_all)
+	_in_hq_row.add_child(_pick_all_btn)
 	_selection = _label(col, 14, Color(0.6, 1.0, 0.6))
 	_skills = _label(col, 13, Color(0.85, 0.9, 0.85))
 	for l in [_queue, _selection, _skills]:
@@ -325,14 +349,14 @@ func _refresh_key_hints() -> void:
 	var h := func(a): return Keys.hint(a)
 	_help.text = ("Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\n" +
 		"%s + click: attack-move · %s: stop · %s: select all · %s: hire · %s: save group, %s: pick it\n" +
-		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: repair HQ · %s: home · %s: hide this menu\n" +
+		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: picked crew out · %s: repair HQ · %s: home · %s: hide this menu\n" +
 		"Click a business: details, %s: buy it out · Click a middle lot: start a racket\n" +
 		"Click a station or chief, %s: bribe · Click the prison, %s: bail out our crew\n" +
 		"Banks (%s finds one): send crew to the door, then %s deposit, %s withdraw, %s buy the manager to launder\n" +
 		"Rivals look like civilians until spotted · %s: territory · %s / Esc: pause · %s/%s: quick save/load · %s: saves") % [
 		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_hitman"),
 		_range_hint("group_save_1", "group_save_9"), _range_hint("group_1", "group_9"),
-		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("repair_hq"), h.call("home"), h.call("hire_menu"),
+		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("picked_out"), h.call("repair_hq"), h.call("home"), h.call("hire_menu"),
 		h.call("takeover"), h.call("bribe"), h.call("bribe"),
 		h.call("find_bank"), h.call("bank_deposit"), h.call("bank_withdraw"), h.call("bribe"),
 		h.call("territory"), h.call("pause"), h.call("quick_save"), h.call("quick_load"), h.call("saves")]
@@ -1222,18 +1246,73 @@ func goals_text() -> String:
 	return "To win: " + "  ·  or  ".join(parts) if not parts.is_empty() else ""
 
 
-## List the crew sitting in our HQ under the hire buttons, with their health,
-## so you can see who is healing. It lives in the scroll area, so the hire
-## buttons above never move.
+## List the crew sitting in our HQ under the hire buttons, one button each
+## with their health, so you can see who is healing and choose who steps
+## out: click a name to pick it, Shift+click to pick more, double-click to
+## send one out at once. It lives in the scroll area, so the hire buttons
+## above never move.
 func _update_in_hq_list() -> void:
 	var inside: Array = main.units_in_hq(main.local_family)
+	main._prune_hq_picked()
 	if inside.is_empty():
 		_in_hq_list.text = ""
 		_in_hq_list.visible = false
+		_in_hq_buttons.visible = false
+		_in_hq_row.visible = false
+		_set_in_hq_buttons([])
 		return
 	_in_hq_list.visible = true
-	var parts := []
-	for u in inside:
+	_in_hq_buttons.visible = true
+	_in_hq_row.visible = true
+	_in_hq_list.text = "In HQ (%d): click to pick who steps out, Shift+click to add more, double-click to send one out now" % inside.size()
+	_set_in_hq_buttons(inside)
+	for i in inside.size():
+		var u = inside[i]
+		var b: Button = _in_hq_buttons.get_child(i)
 		var pct := int(round(u.hp / u.max_hp * 100.0)) if u.max_hp > 0.0 else 100
-		parts.append("%s (%s) %d%%%s" % [u.display_name(), u.stats["name"], pct, " healing" if pct < 100 else ""])
-	_in_hq_list.text = "In HQ: " + " · ".join(parts)
+		var picked: bool = main.hq_picked.has(u)
+		b.text = "%s%s (%s) %d%%%s" % ["✔ " if picked else "", u.display_name(), u.stats["name"], pct, " healing" if pct < 100 else ""]
+		b.set_pressed_no_signal(picked)
+	var n: int = main.hq_picked.size()
+	_picked_out_btn.text = "Send picked out (%d)  [%s]" % [n, Keys.hint("picked_out")]
+	_picked_out_btn.disabled = n == 0
+	_pick_all_btn.text = "Unpick all" if n == inside.size() else "Pick all"
+
+
+func _set_in_hq_buttons(inside: Array) -> void:
+	if inside == _in_hq_units:
+		return
+	_in_hq_units = inside.duplicate()
+	for c in _in_hq_buttons.get_children():
+		_in_hq_buttons.remove_child(c)
+		c.queue_free()
+	for u in inside:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_color_override("font_color", Color(0.98, 0.9, 0.55))
+		b.add_theme_color_override("font_pressed_color", Color(0.6, 1.0, 0.6))
+		b.tooltip_text = "Click: pick only this one. Shift+click: add or remove. Double-click: send this one out now."
+		b.gui_input.connect(_on_in_hq_button_input.bind(u))
+		_in_hq_buttons.add_child(b)
+
+
+func _on_in_hq_button_input(event: InputEvent, u) -> void:
+	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed):
+		return
+	get_viewport().set_input_as_handled()  # we choose the pressed look, not the button
+	if not is_instance_valid(u):
+		return
+	if event.double_click:
+		main.request_leave_hq_units([u])
+		main.hq_picked.erase(u)
+	else:
+		main.pick_in_hq(u, event.shift_pressed)
+	_update_in_hq_list()
+
+
+func _toggle_pick_all() -> void:
+	var inside: Array = main.units_in_hq(main.local_family)
+	main.hq_picked = [] if main.hq_picked.size() == inside.size() else inside.duplicate()
+	_update_in_hq_list()

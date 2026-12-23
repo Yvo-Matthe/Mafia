@@ -72,6 +72,36 @@ func setup(m: Node, f: int, spot: Rect2, face: Vector2) -> void:
 	_rng.randomize()
 
 
+## What rivals who haven't found us see: an ordinary shop like every other
+## building on the block, so an empty lot or a coloured roof can't give the
+## HQ away. It is only drawn, never added to the city's businesses.
+var _disguise: Business
+
+
+func disguise_as_shop(spot: Rect2, home: District, seed: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var mix: Array = GameData.MIXES[GameData.DISTRICTS[home.index]["mix"]]
+	var t: String = mix[rng.randi() % mix.size()]
+	var who: String = GameData.BUSINESS_OWNERS[rng.randi() % GameData.BUSINESS_OWNERS.size()]
+	_disguise = Business.new()
+	_disguise.setup(-1, home.index, t, who, Rect2(spot.position - position, spot.size), home.wealth, facing)
+	_disguise.name = "Disguise"
+	_disguise.z_index = -1
+	_disguise.visible = false
+	add_child(_disguise)
+
+
+## Whether this screen sees the HQ for what it is.
+func shown_as_hq() -> bool:
+	return main.knows_hq(main.local_family, family)
+
+
+func _show_disguise() -> void:
+	if _disguise != null:
+		_disguise.visible = not shown_as_hq()
+
+
 ## The front door on the sidewalk, where crew walk in and out.
 func door() -> Vector2:
 	return position + facing * ((absf(facing.x) * size.x + absf(facing.y) * size.y) / 2.0 + 12.0)
@@ -208,6 +238,7 @@ func apply_net(s: Array) -> void:
 
 
 func _process(delta: float) -> void:
+	_show_disguise()
 	if main.is_authority:
 		return
 	_flash = maxf(_flash - delta, 0.0)

@@ -80,6 +80,7 @@ var _save_test := "--save-test" in OS.get_cmdline_user_args()
 var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
+var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 var _save_test_at := 90.0
 ## True when this match was restored from a save.
 var loaded := false
@@ -363,6 +364,7 @@ func _spawn_families(from_save := false) -> void:
 		var hq := HQ.new()
 		var spot: Array = hq_lots[homes[k - 1]]
 		hq.setup(self, f, spot[0], spot[1])
+		hq.disguise_as_shop(spot[0], home, Net.match_seed + 31 * f)
 		world.add_child(hq)
 		hqs[f] = hq
 		for g in active_families():
@@ -1070,9 +1072,64 @@ func request_leave_hq() -> void:
 
 
 func _do_leave_hq(f: int) -> void:
+	_do_leave_hq_units(f, get_units(f))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_leave_hq() -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_leave_hq(f)
+
+
+## Crew picked in the HQ list (local only). Click a name to pick it,
+## Shift+click to add more; "picked_out" sends just those out.
+var hq_picked: Array = []
+
+
+## Pick a unit in the HQ list. Without add, it becomes the only pick (a
+## second click on the only pick clears it); with add (Shift), it toggles.
+func pick_in_hq(u, add: bool) -> void:
+	_prune_hq_picked()
+	if add:
+		if hq_picked.has(u):
+			hq_picked.erase(u)
+		else:
+			hq_picked.append(u)
+	elif hq_picked.size() == 1 and hq_picked[0] == u:
+		hq_picked.clear()
+	else:
+		hq_picked = [u]
+
+
+func _prune_hq_picked() -> void:
+	var inside := units_in_hq(local_family)
+	hq_picked = hq_picked.filter(func(u): return is_instance_valid(u) and inside.has(u))
+
+
+## Only the picked crew step out of the HQ and are selected.
+func request_leave_hq_picked() -> void:
+	_prune_hq_picked()
+	if hq_picked.is_empty():
+		if hud != null and not units_in_hq(local_family).is_empty():
+			hud.notify("Pick crew in the HQ list first (click a name, Shift+click to add more), or [%s] sends everyone out." % Keys.hint("all_out"))
+		return
+	request_leave_hq_units(hq_picked)
+	hq_picked = []
+
+
+## These crew (and only these) step out of the HQ.
+func request_leave_hq_units(units: Array) -> void:
+	if is_authority:
+		_do_leave_hq_units(local_family, units)
+	else:
+		_net_leave_hq_units.rpc_id(1, _ids(units))
+
+
+func _do_leave_hq_units(f: int, units: Array) -> void:
 	var out := []
-	for u in get_units(f):
-		if u.in_hq:
+	for u in units:
+		if is_instance_valid(u) and u.family == f and u.in_hq:
 			u.leave_building()
 			u.command_stop()
 			out.append(u)
@@ -1081,10 +1138,10 @@ func _do_leave_hq(f: int) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _net_leave_hq() -> void:
+func _net_leave_hq_units(ids: PackedInt32Array) -> void:
 	var f := _sender_family()
 	if f >= 0:
-		_do_leave_hq(f)
+		_do_leave_hq_units(f, _own_units(f, ids))
 
 
 ## Switch our HQ's repair mode on or off.
@@ -1171,6 +1228,30 @@ func _start_bank_test() -> void:
 		u.position = k.door()
 		var errs := [_do_bank(f, k.index, "deal"), _do_bank(f, k.index, "deposit")]
 		print("AUTOPLAY: bank test: %s at %s: deal '%s', deposit '%s'; %s" % [GameData.FAMILY_SHORT[f], k.bank_name, errs[0], errs[1], save_summary()])
+
+
+## Test switch (--hq-pick-test): 5 s in, our whole crew hides in the HQ,
+## we pick two of them (click, Shift+click, Shift+click a third and again
+## to unpick it) and send only those out. Also reports whether rival HQs
+## we haven't found show as an ordinary shop.
+func _run_hq_pick_test() -> void:
+	_hq_pick_test = false
+	var f := local_family
+	for u in get_units(f):
+		u._go_into_hq(hqs[f])
+	var inside := units_in_hq(f)
+	pick_in_hq(inside[0], false)
+	pick_in_hq(inside[1], true)
+	pick_in_hq(inside[2], true)
+	pick_in_hq(inside[2], true)
+	var picked: Array = hq_picked.map(func(u): return u.display_name())
+	request_leave_hq_picked()
+	print("AUTOPLAY: hq pick test: %d inside, picked %s, %d stepped out (%s selected), %d still inside" % [
+		inside.size(), str(picked), inside.size() - units_in_hq(f).size(), str(selected.map(func(u): return u.display_name())), units_in_hq(f).size()])
+	for h in hqs:
+		if h != null and h.family != f:
+			h._show_disguise()
+			print("AUTOPLAY: %s HQ: known %s, looks like a shop: %s (%s)" % [GameData.FAMILY_SHORT[h.family], knows_hq(f, h.family), h._disguise.visible, h._disguise.business_name])
 
 
 ## Test switch (--hitman-test): 20 s in, the first family hires its hitman
@@ -1471,6 +1552,8 @@ func _physics_process(delta: float) -> void:
 	_update_jail(delta)
 	if autoplay and _hitman_test and match_time >= 20.0:
 		_start_hitman_test()
+	if autoplay and _hq_pick_test and match_time >= 5.0:
+		_run_hq_pick_test()
 	if autoplay and _bank_test and match_time >= 10.0:
 		_start_bank_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
@@ -2957,6 +3040,8 @@ func _handle_key(event: InputEventKey) -> void:
 			request_boss_hq()
 		"all_out":
 			request_leave_hq()
+		"picked_out":
+			request_leave_hq_picked()
 		"repair_hq":
 			request_repair_hq()
 		"attack_move":
