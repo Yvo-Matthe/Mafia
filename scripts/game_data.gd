@@ -707,6 +707,29 @@ static func bribe_mult(best_talk: int) -> float:
 const PING_TIME := 4.0  # seconds a call stays on the map
 const PING_COOLDOWN := 2.0
 const GIFT_AMOUNT := 500
+# Computer family difficulty, picked in the lobby. Easy families mind their
+# own rackets and only fight back; Medium ones raid rivals they find; Hard
+# ones hire more, move in bigger crews, hunt rival gangsters they spot and
+# go for rival headquarters early.
+#   think: seconds between decisions   queue: hires waiting at the HQ
+#   wages: share of a day's takings the wage bill may eat   army: most gangsters kept
+#   crew: gangsters per takeover crew   rivals: lean on rivals' businesses
+#   rival_bonus: extra wish to take a rival's business over a free one
+#   hunt: how close a spotted rival gangster must be to send idle crew after him (0 = never)
+#   all_in: army size to storm a known rival HQ (0 = never)   all_in_after: not before (s)
+const AI_LEVELS := [
+	{"name": "Easy", "think": 2.0, "queue": 1, "wages": 0.3, "army": 10, "crew": 2, "rivals": false,
+		"rival_bonus": 0.0, "hunt": 0.0, "all_in": 0, "all_in_after": 0.0,
+		"tip": "Builds its rackets quietly and hardly ever attacks; only fights back."},
+	{"name": "Medium", "think": 1.0, "queue": 2, "wages": 0.5, "army": 40, "crew": 2, "rivals": true,
+		"rival_bonus": 0.0, "hunt": 350.0, "all_in": 22, "all_in_after": 360.0,
+		"tip": "Takes rival businesses and attacks rival crews it runs into."},
+	{"name": "Hard", "think": 0.6, "queue": 3, "wages": 0.8, "army": 99, "crew": 3, "rivals": true,
+		"rival_bonus": 25.0, "hunt": 900.0, "all_in": 12, "all_in_after": 180.0,
+		"tip": "Hires more, hunts rival crews, steals businesses and storms headquarters early."},
+]
+const DEFAULT_AI_LEVEL := 1
+
 const AI_GIFT_RICH := 2500  # a computer ally with this much helps out...
 const AI_GIFT_POOR := 300  # ...an ally down to this much
 const AI_GIFT_EVERY := 60.0  # at most once a minute

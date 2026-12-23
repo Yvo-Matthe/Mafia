@@ -178,6 +178,9 @@ func _ready() -> void:
 	loaded = not save.is_empty()
 	if loaded and save.has("seed"):
 		Net.match_seed = int(save["seed"])  # same HQ buildings, same business list
+	if loaded:
+		Net.difficulty = clampi(int(save.get("difficulty", Net.difficulty)), 0, GameData.DIFFICULTIES.size() - 1)
+		Net.ai_level = clampi(int(save.get("ai_level", Net.ai_level)), 0, GameData.AI_LEVELS.size() - 1)
 	GameData.apply_styles(Net.slots)
 	for i in GameData.MAX_FAMILIES:
 		var slot: Dictionary = Net.slots[i]
@@ -2733,6 +2736,8 @@ func make_save() -> Dictionary:
 		"teams": teams.duplicate(),
 		"eliminated": eliminated.duplicate(),
 		"win_rules": Net.win_rules.duplicate(true),
+		"difficulty": Net.difficulty,
+		"ai_level": Net.ai_level,
 		"business_count": businesses.size(),
 		"match_time": match_time,
 		"money": money.duplicate(),

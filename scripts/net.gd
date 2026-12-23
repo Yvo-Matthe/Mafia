@@ -20,6 +20,8 @@ var autoplay := false
 var match_seed := 0
 ## Police difficulty, an index into GameData.DIFFICULTIES.
 var difficulty := 1
+## Computer family difficulty, an index into GameData.AI_LEVELS.
+var ai_level := GameData.DEFAULT_AI_LEVEL
 ## Index into GameData.CLOCK_SPEEDS.
 var clock_speed := GameData.DEFAULT_CLOCK_SPEED
 ## Which ways to win are on, and their targets: {on: [bool], target: [int]},
