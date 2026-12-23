@@ -355,6 +355,15 @@ func business_at(p: Vector2, reach := GameData.EXTORT_ZONE):
 	return best
 
 
+## The shop front of a rival HQ we haven't found yet, if p is on one. It
+## answers clicks like any other shop so it can't give the HQ away.
+func disguise_at(p: Vector2):
+	for h in hqs:
+		if h != null and h._disguise != null and h.family != local_family and not knows_hq(local_family, h.family) and h.covers(p):
+			return h._disguise
+	return null
+
+
 func _spawn_families(from_save := false) -> void:
 	var homes := pick_home_districts(Net.match_seed, active_families().size())
 	var k := 0
@@ -1252,6 +1261,12 @@ func _run_hq_pick_test() -> void:
 		if h != null and h.family != f:
 			h._show_disguise()
 			print("AUTOPLAY: %s HQ: known %s, looks like a shop: %s (%s)" % [GameData.FAMILY_SHORT[h.family], knows_hq(f, h.family), h._disguise.visible, h._disguise.business_name])
+			var fake = disguise_at(h.position)
+			if fake != null:
+				_finish_selection(h.position, false)
+				print("AUTOPLAY: clicking it shows the shop panel for %s (block %d, %s); buy-out says: %s" % [
+					selected_business.business_name if selected_business != null else "nothing", fake.block, fake.status_text(), fake.takeover_error(f, legal_cash(f))])
+				select_business(null)
 
 
 ## Test switch (--hitman-test): 20 s in, the first family hires its hitman
@@ -3192,6 +3207,8 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				select_precinct(station)
 				return
 			var b = business_at(wp, 0.0)
+			if b == null:
+				b = disguise_at(wp)
 			if b != null:
 				set_selection([])
 				select_business(b)
@@ -3236,6 +3253,14 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		request_enter(selected, b)
 		select_business(b)
 		markers.append({"pos": b.door(), "age": 0.0, "attack": false})
+		return
+	var fake = disguise_at(wp)
+	if fake != null:
+		# A rival HQ posing as a shop: the crew head for its door like any
+		# other, and find out what it is once they get close.
+		request_move(selected, fake.door() + fake.get_parent().position, false)
+		select_business(fake)
+		markers.append({"pos": fake.door() + fake.get_parent().position, "age": 0.0, "attack": false})
 		return
 	request_move(selected, wp, attack_move)
 	markers.append({"pos": wp, "age": 0.0, "attack": attack_move})

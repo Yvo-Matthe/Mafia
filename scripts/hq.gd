@@ -86,7 +86,15 @@ func disguise_as_shop(spot: Rect2, home: District, seed: int) -> void:
 	var who: String = GameData.BUSINESS_OWNERS[rng.randi() % GameData.BUSINESS_OWNERS.size()]
 	_disguise = Business.new()
 	_disguise.setup(-1, home.index, t, who, Rect2(spot.position - position, spot.size), home.wealth, facing)
+	_disguise.main = main
 	_disguise.name = "Disguise"
+	# The block it stands on, for the panel's "we hold x of y" line.
+	var best := INF
+	for l in main.backlots:
+		var d: float = l.rect.get_center().distance_to(position)
+		if d < best:
+			best = d
+			_disguise.block = l.index
 	_disguise.z_index = -1
 	_disguise.visible = false
 	add_child(_disguise)
@@ -98,8 +106,11 @@ func shown_as_hq() -> bool:
 
 
 func _show_disguise() -> void:
-	if _disguise != null:
-		_disguise.visible = not shown_as_hq()
+	if _disguise == null:
+		return
+	_disguise.visible = not shown_as_hq()
+	if not _disguise.visible and main.selected_business == _disguise:
+		main.select_business(null)  # found it: the shop front was a cover
 
 
 ## The front door on the sidewalk, where crew walk in and out.
