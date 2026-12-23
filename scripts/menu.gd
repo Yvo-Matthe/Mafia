@@ -19,6 +19,7 @@ var _lobby_status: Label
 var _presets: HBoxContainer
 var _start: Button
 var _difficulty: OptionButton
+var _ai_level: OptionButton
 var _clock_speed: OptionButton
 ## One row per way to win: [CheckButton, OptionButton or null].
 var _win_rows: Array = []
@@ -157,6 +158,18 @@ func _build() -> void:
 		Net.difficulty = idx
 		_sync_lobby())
 	diff_row.add_child(_difficulty)
+	var ai_label := _label(diff_row, "   Computer", 16, Color(0.85, 0.85, 0.9))
+	ai_label.custom_minimum_size = Vector2(100, 0)
+	_ai_level = OptionButton.new()
+	for lv in GameData.AI_LEVELS:
+		_ai_level.add_item(lv["name"])
+		_ai_level.set_item_tooltip(_ai_level.item_count - 1, lv["tip"])
+	_ai_level.tooltip_text = "How aggressive the computer families play.\n" + "\n".join(
+		GameData.AI_LEVELS.map(func(lv): return "%s: %s" % [lv["name"], lv["tip"]]))
+	_ai_level.item_selected.connect(func(idx):
+		Net.ai_level = idx
+		_sync_lobby())
+	diff_row.add_child(_ai_level)
 	var clock_label := _label(diff_row, "   Clock", 16, Color(0.85, 0.85, 0.9))
 	clock_label.custom_minimum_size = Vector2(80, 0)
 	_clock_speed = OptionButton.new()
@@ -314,6 +327,8 @@ func _refresh_lobby() -> void:
 	_presets.visible = _can_edit()
 	_difficulty.select(Net.difficulty)
 	_difficulty.disabled = not _can_edit()
+	_ai_level.select(Net.ai_level)
+	_ai_level.disabled = not _can_edit()
 	_clock_speed.select(Net.clock_speed)
 	_clock_speed.disabled = not _can_edit()
 	_refresh_win_rows()
@@ -433,14 +448,15 @@ func _set_team(i: int, team: int) -> void:
 func _sync_lobby() -> void:
 	_refresh_lobby()
 	if Net.mode == Net.Mode.HOST:
-		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed, Net.win_rules)
+		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _lobby_sync(slots: Array, difficulty: int, clock_speed: int, win_rules: Dictionary) -> void:
+func _lobby_sync(slots: Array, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int) -> void:
 	Net.slots = slots
 	Net.win_rules = Net.clean_win_rules(win_rules)
 	Net.difficulty = difficulty
+	Net.ai_level = ai_level
 	Net.clock_speed = clock_speed
 	_show_lobby(true)
 
@@ -450,17 +466,18 @@ func _on_start() -> void:
 		return
 	var match_seed := randi()
 	if Net.mode == Net.Mode.HOST:
-		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules)
+		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level)
 	else:
-		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules)
+		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level)
 
 
 @rpc("authority", "call_local", "reliable")
-func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int, win_rules: Dictionary) -> void:
+func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int) -> void:
 	Net.slots = slots
 	Net.win_rules = Net.clean_win_rules(win_rules)
 	Net.match_seed = match_seed
 	Net.difficulty = difficulty
+	Net.ai_level = ai_level
 	Net.clock_speed = clock_speed
 	Net.local_family = Net.family_of_peer(multiplayer.get_unique_id())
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
@@ -513,6 +530,8 @@ func _apply_slot_args(args: PackedStringArray) -> void:
 					Net.slots[i]["kind"] = kinds[i]
 		elif a.begins_with("--difficulty="):
 			Net.difficulty = clampi(int(a.trim_prefix("--difficulty=")), 0, GameData.DIFFICULTIES.size() - 1)
+		elif a.begins_with("--ai-level="):
+			Net.ai_level = clampi(int(a.trim_prefix("--ai-level=")), 0, GameData.AI_LEVELS.size() - 1)
 		elif a.begins_with("--win="):
 			_apply_win_arg(a.trim_prefix("--win="))
 		elif a.begins_with("--colors="):

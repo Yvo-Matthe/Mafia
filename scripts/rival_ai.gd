@@ -15,13 +15,13 @@ extends Node
 ## Allies are on its side: it calls them when its HQ is attacked, answers
 ## their calls with part of its crew, helps defend their HQs, and sends
 ## money to an ally who has run dry.
+##
+## How hard it plays comes from the lobby's Computer setting
+## (GameData.AI_LEVELS): Easy keeps to free businesses and only fights back,
+## Medium raids rivals it runs into, Hard hires more and hunts.
 
-const THINK_INTERVAL := 1.0
 const DEFEND_RADIUS := 500.0
 const RECALL_RADIUS := 1600.0
-const ALL_IN_ARMY := 22
-const ALL_IN_AFTER := 360.0  # seconds of racketeering before going for an HQ
-const CREW_SIZE := 2
 const CASH_RESERVE := 500  # kept back for recruiting before buying businesses
 
 var main: Node
@@ -32,12 +32,14 @@ var _gift_timer := 0.0
 var _call_timer := 0.0
 const CALL_EVERY := 30.0  # seconds between our own calls for help
 var _rng := RandomNumberGenerator.new()
+var level: Dictionary = GameData.AI_LEVELS[GameData.DEFAULT_AI_LEVEL]
 
 
 func setup(m: Node, f: int) -> void:
 	main = m
 	family = f
 	name = "AI_%d" % f
+	level = GameData.AI_LEVELS[clampi(Net.ai_level, 0, GameData.AI_LEVELS.size() - 1)]
 	_rng.randomize()
 	main.ally_ping.connect(_on_ally_ping)
 
@@ -46,9 +48,10 @@ func _physics_process(delta: float) -> void:
 	_timer -= delta
 	if _timer > 0.0:
 		return
-	_timer = THINK_INTERVAL
-	_gift_timer -= THINK_INTERVAL
-	_call_timer -= THINK_INTERVAL
+	var think: float = level["think"]
+	_timer = think
+	_gift_timer -= think
+	_call_timer -= think
 	var hq = main.hqs[family]
 	if hq == null or main.eliminated[family]:
 		return  # a burned HQ can't hire, but the family fights on
@@ -68,10 +71,12 @@ func _physics_process(delta: float) -> void:
 
 ## Hire the best value on the board we can afford; early on, the cheapest.
 func _recruit(hq) -> void:
-	if hq.queue.size() >= 2:
+	if hq.queue.size() >= int(level["queue"]):
 		return
-	var early: bool = main.get_units(family).size() < 5
 	var crew: Array = main.get_units(family)
+	if crew.size() + hq.queue.size() >= int(level["army"]):
+		return
+	var early: bool = crew.size() < 5
 	var lookouts: int = crew.filter(func(u): return u.type_id == "lookout").size() \
 		+ hq.queue.filter(func(q): return q[0] == "lookout").size()
 	var want_lookout: bool = crew.size() >= 3 and lookouts < (2 if _unknown_hqs() > 0 else 1)
@@ -96,7 +101,8 @@ func _recruit(hq) -> void:
 ## Keep the daily wage bill well under what a day brings in.
 func _can_afford_wages(extra: int) -> bool:
 	var per_day: float = main.income_of(family) * main.day_seconds / main.seconds_per_hour()
-	return main.wages_of(family) + extra <= per_day * 0.5 + main.cash(family) * 0.5
+	var share: float = level["wages"]
+	return main.wages_of(family) + extra <= per_day * share + main.cash(family) * share
 
 
 ## A veteran becomes a specialist in what he's best at.
@@ -210,12 +216,13 @@ func _expand(hq) -> void:
 	var enemy_hq = _nearest(hq.position, main.hqs.filter(
 		func(h): return h != null and not main.eliminated[h.family] and main.is_enemy(family, h.family) and main.knows_hq(family, h.family)))
 
-	var going_all_in: bool = units.size() >= ALL_IN_ARMY and main.match_time > ALL_IN_AFTER
+	var all_in: int = level["all_in"]
+	var going_all_in: bool = all_in > 0 and units.size() >= all_in and main.match_time > float(level["all_in_after"])
 	if going_all_in and enemy_hq == null:
 		for u in idle:
 			u.command_attack_move(_scout_spot())  # comb the city for them
 		return
-	if enemy_hq != null and (going_all_in or (enemy_hq.hp <= 0.0 and units.size() >= ALL_IN_ARMY / 2)):
+	if enemy_hq != null and (going_all_in or (all_in > 0 and enemy_hq.hp <= 0.0 and units.size() >= all_in / 2)):
 		# Go for the head of the family: his boss, guarded at home.
 		var target: Vector2 = enemy_hq.position
 		var enemy_boss = main.boss_of(enemy_hq.family)
@@ -225,7 +232,9 @@ func _expand(hq) -> void:
 			u.command_attack_move(target + Vector2(_rng.randf_range(-40, 40), _rng.randf_range(-40, 40)))
 		return
 
-	var min_crew := 1 if main.match_time < 120.0 else CREW_SIZE
+	idle = _hunt(idle)
+	var crew_size: int = level["crew"]
+	var min_crew := 1 if main.match_time < 120.0 else crew_size
 	if idle.size() < min_crew:
 		return
 
@@ -237,13 +246,14 @@ func _expand(hq) -> void:
 	# Leave businesses our allies hold alone.
 	var targets: Array = main.businesses.filter(func(b): return _wants(b))
 	if targets.is_empty():
-		main.issue_attack_move(idle, enemy_hq.position if enemy_hq != null else _scout_spot())
+		if all_in > 0:  # an easy family just waits for something to free up
+			main.issue_attack_move(idle, enemy_hq.position if enemy_hq != null else _scout_spot())
 		return
 	targets.sort_custom(func(a, b): return _score(a, origin) > _score(b, origin))
 
 	var crews := []
-	for i in range(0, idle.size(), CREW_SIZE):
-		crews.append(idle.slice(i, i + CREW_SIZE))
+	for i in range(0, idle.size(), crew_size):
+		crews.append(idle.slice(i, i + crew_size))
 	if crews.size() > 1 and crews[-1].size() < min_crew:
 		crews[0].append_array(crews.pop_back())  # leftovers reinforce
 	for k in crews.size():
@@ -251,11 +261,35 @@ func _expand(hq) -> void:
 		main.issue_enter(crews[k], b)
 
 
-## Businesses worth leaning on: free ones, rivals', and ours that are slipping.
+## Send idle crew after rival gangsters we can see close to them. Returns
+## the crew still free for business.
+func _hunt(idle: Array) -> Array:
+	var reach: float = level["hunt"]
+	if reach <= 0.0 or idle.size() < 2:
+		return idle
+	var enemies: Array = _enemy_units().filter(func(e): return e.inside == null)
+	if enemies.is_empty():
+		return idle
+	var free := []
+	for u in idle:
+		var e = _nearest(u.position, enemies)
+		if e != null and u.position.distance_to(e.position) <= reach:
+			u.command_attack(e)
+		else:
+			free.append(u)
+	if main.autoplay and free.size() < idle.size():
+		print("AUTOPLAY: %s sends %d crew after rival gangsters" % [GameData.FAMILY_SHORT[family], idle.size() - free.size()])
+	return free
+
+
+## Businesses worth leaning on: free ones, ours that are slipping and, unless
+## we play easy, rivals'.
 func _wants(b) -> bool:
 	if b.is_secured_by(family):
 		return false
-	return b.owner_family == GameData.NEUTRAL or b.owner_family == family or main.is_enemy(family, b.owner_family)
+	if b.owner_family == GameData.NEUTRAL or b.owner_family == family:
+		return true
+	return bool(level["rivals"]) and main.is_enemy(family, b.owner_family)
 
 
 func _score(b, origin: Vector2) -> float:
@@ -267,6 +301,7 @@ func _score(b, origin: Vector2) -> float:
 			s -= b.presence[f] * 12.0  # someone's already on it
 	if b.owner_family != GameData.NEUTRAL and main.is_enemy(family, b.owner_family):
 		s += 10.0 if b.status == Business.Status.PROTECTED else -10.0
+		s += float(level["rival_bonus"])
 	var lot = main.backlots[b.block]
 	if lot.holder() != family:
 		var have: int = lot.held_count(family)
