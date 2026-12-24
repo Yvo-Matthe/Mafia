@@ -154,7 +154,7 @@ const CHIEF_OFFICE_HOURS := Vector2(7.0, 19.0)  # leaves home, leaves the office
 ## Everyone on foot walks at this share of the speeds listed here (gangster
 ## types, cops, chiefs, civilians), so fights are easier to catch. 1.0 = the
 ## old pace.
-const MOVE_SPEED := 0.7
+const MOVE_SPEED := 0.6
 const CHIEF_SPEED := 70.0 * MOVE_SPEED
 const BRIBE_REACH := 110.0  # one of our crew must be this close to the chief
 const CHIEF_HP := 120.0
