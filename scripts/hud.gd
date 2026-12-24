@@ -56,6 +56,8 @@ var _end_panel: PanelContainer
 var _end_title: Label
 var _end_reason: Label
 var _minimap: Control
+## Extra height of the top bar when rival families need a second row.
+var _top_extra := 0
 var _zone: Label
 var _rackets: Label
 var _biz_panel: PanelContainer
@@ -102,9 +104,12 @@ func _ready() -> void:
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.add_theme_stylebox_override("panel", _panel_style())
 	root.add_child(top)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 2)
+	top.add_child(rows)
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 22)
-	top.add_child(bar)
+	rows.add_child(bar)
 	_clock = _label(bar, 20, Color(0.8, 0.85, 1.0))
 	_money = _label(bar, 22, Color(0.95, 0.85, 0.4))
 	_money.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -112,15 +117,23 @@ func _ready() -> void:
 	_districts = _label(bar, 18)
 	_rackets = _label(bar, 18)
 	_army = _label(bar, 18)
-	for f in main.active_families():
-		if f != main.local_family:
-			_rivals[f] = _label(bar, 16, GameData.FAMILY_COLORS[f].lightened(0.3))
+	# With more than two rival families they get a row of their own, and
+	# everything hung under the bar moves down by _top_extra.
+	var others: Array = main.active_families().filter(func(f): return f != main.local_family)
+	var rival_row := bar
+	if others.size() > 2:
+		rival_row = HBoxContainer.new()
+		rival_row.add_theme_constant_override("separation", 22)
+		rows.add_child(rival_row)
+		_top_extra = 26
+	for f in others:
+		_rivals[f] = _label(rival_row, 16, GameData.FAMILY_COLORS[f].lightened(0.3))
 	# Screen buttons sit under the bar's right end so a full four-family
 	# bar can't push them off screen.
 	var screens := HBoxContainer.new()
 	screens.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	screens.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	screens.offset_top = 56
+	screens.offset_top = 56 + _top_extra
 	screens.offset_right = -12
 	screens.add_theme_constant_override("separation", 8)
 	root.add_child(screens)
@@ -174,7 +187,7 @@ func _ready() -> void:
 
 	_goals = _label(root, 15, Color(0.95, 0.85, 0.5))
 	_goals.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	_goals.offset_top = 58
+	_goals.offset_top = 58 + _top_extra
 	_goals.offset_left = 12
 	_goals.add_theme_color_override("font_outline_color", Color.BLACK)
 	_goals.add_theme_constant_override("outline_size", 4)
@@ -281,8 +294,11 @@ func _ready() -> void:
 	_minimap = preload("res://scripts/minimap.gd").new()
 	_minimap.main = main
 	_minimap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_minimap.offset_left = -372
-	_minimap.offset_top = -248
+	# Keep the city's shape: fit it in a 360 x 236 box.
+	var fit := minf(360.0 / GameData.WORLD_SIZE.x, 236.0 / GameData.WORLD_SIZE.y)
+	var mini_size := (GameData.WORLD_SIZE * fit).round()
+	_minimap.offset_left = -12 - mini_size.x
+	_minimap.offset_top = -12 - mini_size.y
 	_minimap.offset_right = -12
 	_minimap.offset_bottom = -12
 	root.add_child(_minimap)
@@ -292,8 +308,8 @@ func _ready() -> void:
 	_zone.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_zone.offset_left = -700
 	_zone.offset_right = -12
-	_zone.offset_top = -276
-	_zone.offset_bottom = -252
+	_zone.offset_top = -40 - mini_size.y
+	_zone.offset_bottom = -16 - mini_size.y
 
 	_layout_hire_menu()
 	Keys.changed.connect(_layout_hire_menu)
@@ -306,7 +322,7 @@ func _ready() -> void:
 	_notice = _label(root, 20, Color(1.0, 0.92, 0.6))
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_notice.offset_top = 96
+	_notice.offset_top = 96 + _top_extra
 	_notice.offset_left = -300
 	_notice.offset_right = 300
 	_build_pause_menu(root)
@@ -488,7 +504,7 @@ func _build_bank_bar(root: Control) -> void:
 	_bank_bar = PanelContainer.new()
 	_bank_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_bank_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_bank_bar.offset_top = 96
+	_bank_bar.offset_top = 96 + _top_extra
 	var style := _panel_style()
 	style.border_color = Color(0.4, 0.75, 0.4)
 	style.set_border_width_all(2)

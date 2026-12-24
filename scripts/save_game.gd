@@ -73,6 +73,7 @@ static func describe(slot: String) -> String:
 ## Start the saved match: set up the seats it had and load the match scene,
 ## which picks the rest up from Net.pending_load.
 static func start(tree: SceneTree, data: Dictionary) -> void:
+	upgrade(data)
 	tree.paused = false
 	Net.leave()
 	Net.slots = []
@@ -87,6 +88,26 @@ static func start(tree: SceneTree, data: Dictionary) -> void:
 	Net.local_family = me
 	Net.pending_load = data
 	tree.change_scene_to_file("res://scenes/main.tscn")
+
+
+## Saves from before six families had four of everything, and the police
+## were family 4: pad every per-family list with empty seats and move the
+## cops to GameData.POLICE.
+static func upgrade(data: Dictionary) -> void:
+	var old: int = data["kinds"].size()
+	if old >= GameData.MAX_FAMILIES:
+		return
+	var pads := {"kinds": "closed", "teams": -1, "eliminated": true, "money": 0, "dirty": 0,
+		"savings": 0, "boss_dead": false, "known_hqs": 0, "hq_burned": false, "hqs": null}
+	for key in pads:
+		if data.has(key):
+			while data[key].size() < GameData.MAX_FAMILIES:
+				data[key].append(pads[key])
+	while data["slot_teams"].size() < GameData.MAX_FAMILIES:
+		data["slot_teams"].append(data["slot_teams"].size())
+	for u in data["units"]:
+		if int(u["family"]) == old:
+			u["family"] = GameData.POLICE
 
 
 ## A seat's name, colour and boss name as saved; older saves get the defaults.

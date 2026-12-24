@@ -68,7 +68,7 @@ var police: Police
 ## Arrested gangsters: {family, type, time} with time left in jail.
 var jail: Array = []
 ## Per family: how many of its gangsters sit in jail (streamed to clients).
-var jail_counts := [0, 0, 0, 0]
+var jail_counts := GameData.per_family(0)
 var arrests := 0
 var bribes := 0
 var raids := 0
@@ -96,8 +96,8 @@ var savings: Array = []
 var teams: Array = []
 var eliminated: Array = []
 ## Host side: per family, whether its boss has been killed.
-var boss_dead := [false, false, false, false]
-var _hq_burned := [false, false, false, false]
+var boss_dead := GameData.per_family(false)
+var _hq_burned := GameData.per_family(false)
 ## Seconds until the next payday (streamed to clients). `--short-days` makes
 ## a day one real minute, for testing.
 var day_seconds := 24.0 * 60.0
@@ -147,7 +147,7 @@ var _ai_families := {}
 var _city_ready := false
 ## Per family: bit h is set once the family knows where family h's HQ is.
 ## Shared by allies. Plain ints so a saved game can store them as they are.
-var known_hqs := [0, 0, 0, 0]
+var known_hqs := GameData.per_family(0)
 var civilians: Node2D
 var _sight_timer := 0.0
 const SIGHT_INTERVAL := 0.2
@@ -181,6 +181,8 @@ func _ready() -> void:
 	if loaded:
 		Net.difficulty = clampi(int(save.get("difficulty", Net.difficulty)), 0, GameData.DIFFICULTIES.size() - 1)
 		Net.ai_level = clampi(int(save.get("ai_level", Net.ai_level)), 0, GameData.AI_LEVELS.size() - 1)
+		Net.map_size = int(save.get("map_size", GameData.DEFAULT_MAP_SIZE))  # saves before map sizes were Large
+	GameData.set_map_size(Net.map_size)
 	GameData.apply_styles(Net.slots)
 	for i in GameData.MAX_FAMILIES:
 		var slot: Dictionary = Net.slots[i]
@@ -509,8 +511,8 @@ func _update_business_view(units: Array, sight: float) -> void:
 
 func _reset_week() -> void:
 	week = {
-		"rackets": [0, 0, 0, 0], "lost": [0, 0, 0, 0], "dead": [0, 0, 0, 0],
-		"arrests": [0, 0, 0, 0], "cops_dead": 0, "bribes": 0, "chiefs": [], "burned": [],
+		"rackets": GameData.per_family(0), "lost": GameData.per_family(0), "dead": GameData.per_family(0),
+		"arrests": GameData.per_family(0), "cops_dead": 0, "bribes": 0, "chiefs": [], "burned": [],
 		"districts": active_families().map(func(f): return districts_owned(f)) if _city_ready else [],
 	}
 
@@ -1673,14 +1675,14 @@ func _update_extortion(delta: float) -> void:
 		var b = u.inside
 		if b != null:
 			if not counts.has(b):
-				counts[b] = [0, 0, 0, 0]
-				power[b] = [0.0, 0.0, 0.0, 0.0]
+				counts[b] = GameData.per_family(0)
+				power[b] = GameData.per_family(0.0)
 			counts[b][u.family] += 1
 			power[b][u.family] += GameData.extort_mult(u.skill(GameData.TALK))
 			if not b.is_secured_by(u.family):
 				u.gain_xp(GameData.TALK, GameData.XP_EXTORT * delta)
-	var nobody := [0, 0, 0, 0]
-	var no_power := [0.0, 0.0, 0.0, 0.0]
+	var nobody := GameData.per_family(0)
+	var no_power := GameData.per_family(0.0)
 	for b in businesses:
 		b.update_extortion(delta, counts.get(b, nobody), teams, power.get(b, no_power))
 	for u in get_units():
@@ -2738,6 +2740,7 @@ func make_save() -> Dictionary:
 		"win_rules": Net.win_rules.duplicate(true),
 		"difficulty": Net.difficulty,
 		"ai_level": Net.ai_level,
+		"map_size": Net.map_size,
 		"business_count": businesses.size(),
 		"match_time": match_time,
 		"money": money.duplicate(),
@@ -2771,8 +2774,8 @@ func _apply_save(s: Dictionary) -> void:
 	Net.win_rules = Net.clean_win_rules(s.get("win_rules"))
 	for f in GameData.MAX_FAMILIES:
 		money[f] = int(s["money"][f])
-		dirty[f] = int(s.get("dirty", [0, 0, 0, 0])[f])
-		savings[f] = int(s.get("savings", [0, 0, 0, 0])[f])
+		dirty[f] = int(s.get("dirty", GameData.per_family(0))[f])
+		savings[f] = int(s.get("savings", GameData.per_family(0))[f])
 		eliminated[f] = bool(s["eliminated"][f])
 	arrests = int(s["arrests"])
 	bribes = int(s["bribes"])
@@ -2823,7 +2826,7 @@ func _apply_save(s: Dictionary) -> void:
 		h.repairing = bool(e.get("repair", false))
 		h.queue_redraw()
 	jail = []
-	jail_counts = [0, 0, 0, 0]
+	jail_counts = GameData.per_family(0)
 	for j in s["jail"]:
 		var f := int(j["family"])
 		jail.append({"family": f, "type": str(j["type"]), "time": float(j["time"]), "gangster": j.get("gangster", {})})
