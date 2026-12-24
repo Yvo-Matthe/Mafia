@@ -33,6 +33,12 @@ func current_task() -> int:
 	return 1 if quarry != null else 0
 
 
+func pace() -> float:
+	if attack_target != null or quarry != null or raid != null:
+		return 1.0
+	return GameData.COP_BEAT_PACE
+
+
 func setup(m: Node, _f: int, _t: String, pos: Vector2) -> void:
 	super.setup(m, GameData.POLICE, "cop", pos)
 	leash = 900.0  # cops keep chasing

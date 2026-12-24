@@ -475,7 +475,7 @@ func _physics_process(delta: float) -> void:
 		if not home.is_secured_by(family) or home.contested:
 			command_enter(home)
 	var step := Vector2.ZERO
-	var speed: float = stats["speed"] * GameData.MOVE_SPEED
+	var speed: float = stats["speed"] * GameData.MOVE_SPEED * pace()
 	if attack_target != null:
 		var to_target := attack_target.position - position
 		var reach: float = attack_range() + radius + attack_target.radius
@@ -651,3 +651,8 @@ func _draw() -> void:
 
 	if _shot_time > 0.0:
 		draw_line(Vector2.ZERO, _shot_to - position, Color(1.0, 0.9, 0.5, _shot_time / shot_length()), 2.5 if stats.get("sniper", false) else 2.0)
+
+
+## Share of the full walking speed right now (cops stroll on the beat).
+func pace() -> float:
+	return 1.0
