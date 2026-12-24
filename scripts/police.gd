@@ -476,7 +476,7 @@ func _run_manhunt() -> void:
 				group[k].command_attack_move(spot + Vector2((k % 2) * 24.0 - 12.0, (k / 2) * 24.0 - 12.0) * (0.0 if group.size() == 1 else 1.0))
 
 	# Keep every patrol at full strength, plus enough cops for the manhunts.
-	var patrol_total := GameData.PATROLS * patrol_size
+	var patrol_total := GameData.patrols() * patrol_size
 	var desired := mini(patrol_total + needed, patrol_total + GameData.COP_MAX_HUNTERS)
 	if force.size() < patrol_total:
 		var from := _quietest_precinct(force)

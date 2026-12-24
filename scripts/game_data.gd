@@ -7,17 +7,31 @@ extends RefCounted
 const BLOCK := Vector2(360, 360)
 const STREET := 110.0  # road width, kept free for traffic; people use the sidewalks
 const SIDEWALK := 22.0  # walkway round the edge of every block
-const COLS := 16  # blocks across
-const ROWS := 12  # blocks down
+## Map sizes picked in the lobby. Each is cut from (or, for Extra large,
+## grown around) the Large city: `offset` is where the Large map's first
+## district sits on this map, so the rich middle of town is the same on
+## every size. Sides must be a multiple of 4 blocks (a precinct is 2 x 2
+## districts of 2 x 2 blocks).
+const MAP_SIZES := [
+	{"name": "Small", "cols": 8, "rows": 8, "offset": Vector2i(-2, -1)},
+	{"name": "Medium", "cols": 12, "rows": 8, "offset": Vector2i(-1, -1)},
+	{"name": "Large", "cols": 16, "rows": 12, "offset": Vector2i(0, 0)},
+	{"name": "Extra large", "cols": 20, "rows": 16, "offset": Vector2i(1, 1)},
+]
+const DEFAULT_MAP_SIZE := 2
 const DISTRICT_SPAN := 2  # blocks per district side
-const DISTRICT_COLS := 8  # COLS / DISTRICT_SPAN
-const DISTRICT_ROWS := 6  # ROWS / DISTRICT_SPAN
-const WORLD_SIZE := Vector2(COLS * BLOCK.x + (COLS + 1) * STREET, ROWS * BLOCK.y + (ROWS + 1) * STREET)
+## The city for this match, set by set_map_size() before it is built.
+static var map_size := DEFAULT_MAP_SIZE
+static var COLS := 16  # blocks across
+static var ROWS := 12  # blocks down
+static var DISTRICT_COLS := 8  # COLS / DISTRICT_SPAN
+static var DISTRICT_ROWS := 6  # ROWS / DISTRICT_SPAN
+static var WORLD_SIZE := Vector2(COLS * BLOCK.x + (COLS + 1) * STREET, ROWS * BLOCK.y + (ROWS + 1) * STREET)
 
-const MAX_FAMILIES := 4
+const MAX_FAMILIES := 6
 const NEUTRAL := -1
 ## Family index used by the police. They belong to no team.
-const POLICE := 4
+const POLICE := MAX_FAMILIES
 
 const START_MONEY := 900  # no starting turf, so a little more cash
 ## Everything a family earns is paid out on the hour of the city clock (see
@@ -39,7 +53,7 @@ const PALETTE := [
 	{"name": "White", "color": Color(0.90, 0.90, 0.88)},
 	{"name": "Brown", "color": Color(0.62, 0.42, 0.26)},
 ]
-const DEFAULT_SHORT := ["Corrado", "Moretti", "Bellini", "Vitale"]
+const DEFAULT_SHORT := ["Corrado", "Moretti", "Bellini", "Vitale", "Russo", "Gallo"]
 const NAME_MAX := 16
 
 ## Each family's look for this match, set from the lobby seats by
@@ -53,6 +67,14 @@ static var FAMILY_COLORS: Array = range(MAX_FAMILIES).map(func(i): return PALETT
 static func clean_name(text: String) -> String:
 	var parts := Array(text.strip_edges().split(" ", false))
 	return " ".join(parts).left(NAME_MAX).strip_edges()
+
+
+## An array with one entry per family, all set to v.
+static func per_family(v) -> Array:
+	var out := []
+	out.resize(MAX_FAMILIES)
+	out.fill(v)
+	return out
 
 
 ## Set names and colours from the seats ({name, color} on each slot).
@@ -164,10 +186,13 @@ const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office
 # --- Prison -----------------------------------------------------------------------
 # Arrested gangsters sit in the city prison, then walk home from its gate.
 # A gangster of ours standing at the gate can bail them all out early.
-const PRISON_CROSSING := Vector2i(8, 6)  # the street crossing its gate faces
+## The street crossing the prison gate faces, on this match's map (the
+## middle of the city; set by set_map_size()).
+static var PRISON_CROSSING := Vector2i(8, 6)
 ## The block (column, row) and lot (0-2, 0-2) of City Hall, in the City Hall
-## district.
-const CITY_HALL_BLOCK := Vector2i(10, 4)
+## district. LARGE_CITY_HALL_BLOCK is on the Large map; CITY_HALL_BLOCK on this one.
+const LARGE_CITY_HALL_BLOCK := Vector2i(10, 4)
+static var CITY_HALL_BLOCK := LARGE_CITY_HALL_BLOCK
 const CITY_HALL_LOT := Vector2i(1, 0)
 
 
@@ -207,7 +232,10 @@ const BAIL_COST := 250  # per gangster
 # account there. Too much dirty cash at home draws the Treasury men, who
 # may seize part of it unless the HQ's precinct chief is on our payroll.
 const BANK_LOT := Vector2i(2, 0)  # top-right lot of the block
-const BANKS := [
+## Every bank, by its block on the Large map. Blocks outside the Large map
+## (negative, or past 15 x 11) only exist on the Extra large map; smaller
+## maps keep the banks that fall inside them. BANKS is this match's list.
+const ALL_BANKS := [
 	{"name": "First National Bank", "block": Vector2i(9, 4)},
 	{"name": "Harbor Savings & Loan", "block": Vector2i(4, 1)},
 	{"name": "Uptown Trust Company", "block": Vector2i(12, 2)},
@@ -215,7 +243,12 @@ const BANKS := [
 	{"name": "Bayview Bank", "block": Vector2i(13, 7)},
 	{"name": "Farmers & Merchants Bank", "block": Vector2i(5, 10)},
 	{"name": "Union Bank", "block": Vector2i(10, 9)},
+	{"name": "Lakeshore Bank", "block": Vector2i(-1, -1)},
+	{"name": "Northgate Savings", "block": Vector2i(15, -1)},
+	{"name": "Pioneer Trust", "block": Vector2i(16, 12)},
+	{"name": "Southport Bank", "block": Vector2i(2, 13)},
 ]
+static var BANKS: Array = ALL_BANKS.slice(0, 7)
 const BANK_REACH := 110.0  # one of our crew must be this close to the bank door
 const BANK_DEAL_COST := 2500  # buy the manager; a rival pays BANK_STEAL_FACTOR times that
 const BANK_STEAL_FACTOR := 2.0
@@ -295,7 +328,7 @@ const MIXES := {
 # down. `wealth` scales every business's takings; `bonus` is paid each
 # hour to whoever runs the district; `mix` names an entry of MIXES.
 # The poorer neighbourhoods sit at the edges, the money in the middle.
-const DISTRICTS := [
+const LARGE_DISTRICTS := [
 	# Row 1 (north)
 	{"name": "Little Italy", "wealth": 0.9, "bonus": 200, "mix": "italian"},
 	{"name": "Garment District", "wealth": 1.0, "bonus": 240, "mix": "garment"},
@@ -352,6 +385,86 @@ const DISTRICTS := [
 	{"name": "Harlem Heights", "wealth": 0.9, "bonus": 200, "mix": "nightlife"},
 ]
 
+## The ring of poorer outskirts the Extra large map adds round the Large
+## city, handed out in reading order to the districts outside it.
+const OUTER_DISTRICTS := [
+	{"name": "Northshore", "wealth": 1.0, "bonus": 280, "mix": "docks"},
+	{"name": "Pigtown", "wealth": 0.8, "bonus": 200, "mix": "slum"},
+	{"name": "Swede Hollow", "wealth": 0.8, "bonus": 200, "mix": "homes"},
+	{"name": "Tannery Row", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Old Mill", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Cork Hill", "wealth": 0.9, "bonus": 200, "mix": "homes"},
+	{"name": "Lantern Row", "wealth": 1.0, "bonus": 240, "mix": "nightlife"},
+	{"name": "Copper Flats", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Salt Marsh", "wealth": 0.8, "bonus": 200, "mix": "slum"},
+	{"name": "Lighthouse Point", "wealth": 1.0, "bonus": 280, "mix": "docks"},
+	{"name": "Goat Hill", "wealth": 0.7, "bonus": 160, "mix": "slum"},
+	{"name": "Dutch Flats", "wealth": 0.8, "bonus": 200, "mix": "homes"},
+	{"name": "Quarry Town", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Cherry Hill", "wealth": 0.9, "bonus": 240, "mix": "homes"},
+	{"name": "Sawmill Bend", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Tin Can Alley", "wealth": 0.7, "bonus": 160, "mix": "slum"},
+	{"name": "Ferry Landing", "wealth": 1.0, "bonus": 280, "mix": "docks"},
+	{"name": "Lumber Wharf", "wealth": 0.9, "bonus": 240, "mix": "docks"},
+	{"name": "Glass Works", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Paddy's Market", "wealth": 0.9, "bonus": 200, "mix": "garment"},
+	{"name": "Mission Hill", "wealth": 0.9, "bonus": 200, "mix": "homes"},
+	{"name": "Silk Row", "wealth": 1.0, "bonus": 240, "mix": "chinatown"},
+	{"name": "Pier Forty", "wealth": 1.0, "bonus": 280, "mix": "docks"},
+	{"name": "Mudflats", "wealth": 0.7, "bonus": 160, "mix": "slum"},
+	{"name": "Railroad Flats", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Little Napoli", "wealth": 0.9, "bonus": 240, "mix": "italian"},
+	{"name": "Gravel Pits", "wealth": 0.7, "bonus": 160, "mix": "industry"},
+	{"name": "Shantytown", "wealth": 0.7, "bonus": 160, "mix": "slum"},
+	{"name": "Coal Yards", "wealth": 0.8, "bonus": 200, "mix": "industry"},
+	{"name": "Seaside Park", "wealth": 1.1, "bonus": 320, "mix": "casino"},
+	{"name": "Fisherman's Cove", "wealth": 1.0, "bonus": 240, "mix": "docks"},
+	{"name": "Dead Man's Point", "wealth": 0.8, "bonus": 200, "mix": "slum"},
+]
+
+## This match's districts, row-major: DISTRICT_COLS across, DISTRICT_ROWS
+## down (set by set_map_size()).
+static var DISTRICTS: Array = LARGE_DISTRICTS.duplicate()
+
+
+## Lay out the city for map size i (an index into MAP_SIZES): grid size,
+## districts, precincts, prison, City Hall and banks. Call before the city
+## is built; every player must use the same size.
+static func set_map_size(i: int) -> void:
+	map_size = clampi(i, 0, MAP_SIZES.size() - 1)
+	var m: Dictionary = MAP_SIZES[map_size]
+	var off: Vector2i = m["offset"]
+	COLS = m["cols"]
+	ROWS = m["rows"]
+	DISTRICT_COLS = COLS / DISTRICT_SPAN
+	DISTRICT_ROWS = ROWS / DISTRICT_SPAN
+	PRECINCT_COLS = DISTRICT_COLS / PRECINCT_SPAN
+	PRECINCT_ROWS = DISTRICT_ROWS / PRECINCT_SPAN
+	WORLD_SIZE = Vector2(COLS * BLOCK.x + (COLS + 1) * STREET, ROWS * BLOCK.y + (ROWS + 1) * STREET)
+	PRISON_CROSSING = Vector2i(COLS / 2, ROWS / 2)
+	var block_off := off * DISTRICT_SPAN
+	CITY_HALL_BLOCK = LARGE_CITY_HALL_BLOCK + block_off
+	DISTRICTS = []
+	var outer := 0
+	for dr in DISTRICT_ROWS:
+		for dc in DISTRICT_COLS:
+			var big := Vector2i(dc, dr) - off
+			if big.x >= 0 and big.y >= 0 and big.x < 8 and big.y < 6:
+				DISTRICTS.append(LARGE_DISTRICTS[big.y * 8 + big.x])
+			else:
+				DISTRICTS.append(OUTER_DISTRICTS[outer % OUTER_DISTRICTS.size()])
+				outer += 1
+	BANKS = []
+	for b in ALL_BANKS:
+		var at: Vector2i = b["block"] + block_off
+		if at.x >= 0 and at.y >= 0 and at.x < COLS and at.y < ROWS:
+			BANKS.append({"name": b["name"], "block": at})
+
+
+static func map_size_name(i: int) -> String:
+	var m: Dictionary = MAP_SIZES[clampi(i, 0, MAP_SIZES.size() - 1)]
+	return "%s (%d x %d blocks)" % [m["name"], m["cols"], m["rows"]]
+
 # --- Back rooms ----------------------------------------------------------------
 # The empty lot in the middle of a block opens up to a family that holds all
 # eight buildings around it. There it can set up an illegal operation that
@@ -397,7 +510,9 @@ const WANTED_HEAT := 3.0  # kills (minus cool-off) before the police search for 
 const HUNT_HEAT := 5.0  # kills before they hunt it down wherever it goes
 const HUNTERS_WANTED := 2  # cops sent after a wanted gangster
 const HUNTERS_HUNTED := 4  # cops sent after a hunted one
-const PATROLS := 12  # foot patrols walking the beat, one per precinct
+## Foot patrols walking the beat: one per precinct (see PRECINCT_COLS).
+static func patrols() -> int:
+	return PRECINCT_COLS * PRECINCT_ROWS
 const COP_MAX_HUNTERS := 18  # cops on top of the patrols for manhunts
 # Police difficulty, picked in the lobby: how many cops walk each patrol
 # together, and how often the search for a wanted gangster is updated.
@@ -417,8 +532,8 @@ const JAIL_TIME := 60.0  # seconds an arrested gangster spends locked up
 # and kills there add no heat, until the time runs out or you shoot a cop.
 # A chief already on a rival's payroll can be bought away for more.
 const PRECINCT_SPAN := 2  # districts per precinct side
-const PRECINCT_COLS := 4  # DISTRICT_COLS / PRECINCT_SPAN
-const PRECINCT_ROWS := 3  # DISTRICT_ROWS / PRECINCT_SPAN
+static var PRECINCT_COLS := 4  # DISTRICT_COLS / PRECINCT_SPAN
+static var PRECINCT_ROWS := 3  # DISTRICT_ROWS / PRECINCT_SPAN
 const BRIBE_COST := 600
 const OUTBID_FACTOR := 2  # buying a rival's chief costs this many times more
 const BRIBE_HOURS := 24.0  # game hours the chief stays bought...
@@ -432,6 +547,8 @@ const CHIEFS := [
 	"Chief O'Malley", "Captain Brennan", "Chief Kowalski", "Captain Doyle",
 	"Chief Harrigan", "Captain Rourke", "Chief Lindqvist", "Captain Mahoney",
 	"Chief Sullivan", "Captain Novak", "Chief Fitzgerald", "Captain Keane",
+	"Chief Callahan", "Captain Dunne", "Chief Petrovic", "Captain Quinn",
+	"Chief Gallagher", "Captain Moran", "Chief Halloran", "Captain Byrne",
 ]
 
 

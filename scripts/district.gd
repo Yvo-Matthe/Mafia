@@ -121,7 +121,7 @@ func total_takings() -> int:
 
 ## Works out who runs the district after a business changed hands.
 func recompute() -> void:
-	var counts := [0, 0, 0, 0]
+	var counts := GameData.per_family(0)
 	for b in businesses:
 		if b.owner_family >= 0:
 			counts[b.owner_family] += 1
@@ -138,7 +138,7 @@ func recompute() -> void:
 
 ## Works out who runs the district by what this screen has seen.
 func recompute_view() -> void:
-	var counts := [0, 0, 0, 0]
+	var counts := GameData.per_family(0)
 	for b in businesses:
 		var f: int = b.shown_owner()
 		if f >= 0:

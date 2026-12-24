@@ -26,7 +26,7 @@ var status := Status.FREE
 var control_family := GameData.NEUTRAL
 var control := 0.0  # 0..100
 var contested := false
-var presence := [0, 0, 0, 0]
+var presence := GameData.per_family(0)
 ## Set by the match. Used to show this screen's view of the business.
 var main: Node
 ## What this screen's family last saw: rival turf stays as last seen until
@@ -45,7 +45,7 @@ var highlighted := false:
 ## The block this building stands on (index into Main.backlots).
 var block := 0
 ## Gangsters inside right now, per family (host side; streamed to clients).
-var inside := [0, 0, 0, 0]
+var inside := GameData.per_family(0)
 var owner_name := ""
 
 
@@ -247,14 +247,15 @@ func update_extortion(delta: float, counts: Array, teams: Array, power: Array = 
 		owner_changed.emit(self, previous)
 
 
-## Five bytes for the network: owner + status + contested, meter family,
-## meter, and how many of each family's crew are inside (4 bits each).
+## Bytes for the network: owner + status + contested, meter family,
+## meter, and how many of each family's crew are inside (4 bits each, two
+## families per byte).
 func pack(buf: StreamPeerBuffer) -> void:
 	buf.put_u8((owner_family + 1) | (status << 3) | (int(contested) << 5))
 	buf.put_u8(control_family + 1)
 	buf.put_u8(clampi(roundi(control * 2.55), 0, 255))
-	buf.put_u8(mini(inside[0], 15) | (mini(inside[1], 15) << 4))
-	buf.put_u8(mini(inside[2], 15) | (mini(inside[3], 15) << 4))
+	for f in range(0, GameData.MAX_FAMILIES, 2):
+		buf.put_u8(mini(inside[f], 15) | (mini(inside[f + 1], 15) << 4))
 
 
 ## Client side: take the host's latest state.
@@ -265,9 +266,11 @@ func unpack(buf: StreamPeerBuffer) -> void:
 	var new_owner := (a & 7) - 1
 	var new_status: int = (a >> 3) & 3
 	var new_contested := (a >> 5) & 1 == 1
-	var i01 := buf.get_u8()
-	var i23 := buf.get_u8()
-	var new_inside := [i01 & 15, i01 >> 4, i23 & 15, i23 >> 4]
+	var new_inside := []
+	for f in range(0, GameData.MAX_FAMILIES, 2):
+		var pair := buf.get_u8()
+		new_inside.append(pair & 15)
+		new_inside.append(pair >> 4)
 	if new_inside != inside:
 		inside = new_inside
 		queue_redraw()
