@@ -935,11 +935,18 @@ func _update_bank_panel() -> void:
 
 
 func _update_business_panel() -> void:
-	_lot_row.visible = false
-	_bank_row.visible = false
-	_renew_button.visible = false
 	if main.selected_cop != null and not (is_instance_valid(main.selected_cop) and main.selected_cop.hp > 0.0):
 		main.selected_cop = null
+	# Hide only the rows the shown panel doesn't use. Hiding a button and showing it
+	# again in the same frame cancels a click in progress, so a row that stays on
+	# screen must never be switched off and back on here.
+	var showing := "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else "business"))))
+	if showing != "lot":
+		_lot_row.visible = false
+	if showing != "bank":
+		_bank_row.visible = false
+	if showing != "precinct":
+		_renew_button.visible = false
 	if main.selected_bank != null:
 		_biz_panel.visible = true
 		_update_bank_panel()
@@ -1183,7 +1190,7 @@ func _process(delta: float) -> void:
 	_update_in_hq_list()
 
 	_skills.text = ""
-	_promote_row.visible = false
+	var promote_on := false  # set once at the end: toggling it off and on cancels clicks
 	if main.hq_selected:
 		_selection.text = "Headquarters selected: right-click to set the rally point"
 	elif main.selected.is_empty():
@@ -1209,7 +1216,7 @@ func _process(delta: float) -> void:
 			_skills.text += "\n" + GameData.SPECIALTIES[u.specialty]["blurb"]
 		elif u.is_veteran():
 			_skills.text += "\nVeteran: promote into a specialist for $%d (%d of %d specialists)" % [GameData.PROMOTE_COST, main.specialists(p), GameData.MAX_SPECIALISTS]
-			_promote_row.visible = true
+			promote_on = true
 			for spec in _promote_buttons:
 				_promote_buttons[spec].disabled = main.promote_error(p, u, spec) != ""
 		else:
@@ -1225,6 +1232,7 @@ func _process(delta: float) -> void:
 		var wanted_sel: int = main.selected.filter(func(u): return u.is_wanted()).size()
 		if wanted_sel > 0:
 			_selection.text += "  ·  %d wanted by the police" % wanted_sel
+	_promote_row.visible = promote_on
 
 	_update_business_panel()
 	_update_bank_bar()
