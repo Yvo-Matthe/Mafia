@@ -389,6 +389,7 @@ const MENU_ITEMS := {
 	"Help": [
 		["help_skills", "Skills explained...", "help"],
 		["help_types", "Gangster types...", ""],
+		["help_money", "Money and banks...", ""],
 		["help_keys", "Keys and mouse...", ""],
 	],
 }
@@ -489,6 +490,8 @@ func _on_menu_item(id: int, title: String) -> void:
 			open_help(HelpPanel.TAB_SKILLS)
 		"help_types":
 			open_help(HelpPanel.TAB_TYPES)
+		"help_money":
+			open_help(HelpPanel.TAB_MONEY)
 		"help_keys":
 			open_help(HelpPanel.TAB_KEYS)
 
