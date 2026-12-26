@@ -89,6 +89,11 @@ var _paper: PanelContainer
 var _paper_issue: Label
 var _paper_headline: Label
 var _paper_body: Label
+## The menu bar across the very top of the window: Game, View, Help.
+const MENU_BAR_HEIGHT := 30
+var _menus := {}  # menu title -> PopupMenu
+var _help_panel: HelpPanel
+var _paused_before_help := false
 
 
 func _ready() -> void:
@@ -102,6 +107,8 @@ func _ready() -> void:
 	# Top bar
 	var top := PanelContainer.new()
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.offset_top = MENU_BAR_HEIGHT
+	_top_extra = MENU_BAR_HEIGHT  # everything hung under the bar moves below the menu bar
 	top.add_theme_stylebox_override("panel", _panel_style())
 	root.add_child(top)
 	var rows := VBoxContainer.new()
@@ -125,7 +132,7 @@ func _ready() -> void:
 		rival_row = HBoxContainer.new()
 		rival_row.add_theme_constant_override("separation", 22)
 		rows.add_child(rival_row)
-		_top_extra = 26
+		_top_extra += 26
 	for f in others:
 		_rivals[f] = _label(rival_row, 16, GameData.FAMILY_COLORS[f].lightened(0.3))
 	# Screen buttons sit under the bar's right end so a full four-family
@@ -317,6 +324,7 @@ func _ready() -> void:
 	_build_territory(root)
 	_build_save_panel(root)
 	_build_newspaper(root)
+	_build_help_panel(root)
 
 	# Notifications and pause
 	_notice = _label(root, 20, Color(1.0, 0.92, 0.6))
@@ -349,8 +357,185 @@ func _ready() -> void:
 	for l in [_end_title, _end_reason]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
+	_build_menu_bar(root)
 	_refresh_key_hints()
 	Keys.changed.connect(_refresh_key_hints)
+
+
+# --- Menu bar ----------------------------------------------------------------------
+
+## [id, label, action for the key hint ("" = none)] per menu; id -1 = separator.
+const MENU_GAME := 0
+const MENU_VIEW := 1
+const MENU_HELP := 2
+const MENU_ITEMS := {
+	"Game": [
+		["pause", "Pause / resume", "pause"],
+		["saves", "Save / load...", "saves"],
+		["quick_save", "Quick save", "quick_save"],
+		["quick_load", "Quick load", "quick_load"],
+		["-", "", ""],
+		["controls", "Settings: controls...", ""],
+		["-", "", ""],
+		["quit", "Quit to menu", ""],
+	],
+	"View": [
+		["territory", "Territory screen", "territory"],
+		["hire_menu", "Show / hide the hire menu", "hire_menu"],
+		["home", "Camera to our HQ", "home"],
+		["boss", "Select the boss", "boss"],
+		["find_bank", "Camera to the next bank", "find_bank"],
+	],
+	"Help": [
+		["help_skills", "Skills explained...", "help"],
+		["help_types", "Gangster types...", ""],
+		["help_keys", "Keys and mouse...", ""],
+	],
+}
+
+
+func _build_menu_bar(root: Control) -> void:
+	var strip := PanelContainer.new()
+	strip.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	strip.offset_bottom = MENU_BAR_HEIGHT
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.13, 0.11, 0.09, 0.97)
+	sb.border_color = Color(0.55, 0.45, 0.25, 0.8)
+	sb.border_width_bottom = 1
+	sb.content_margin_left = 6
+	strip.add_theme_stylebox_override("panel", sb)
+	root.add_child(strip)
+	var bar := MenuBar.new()
+	bar.flat = true
+	bar.focus_mode = Control.FOCUS_NONE
+	strip.add_child(bar)
+	for title in MENU_ITEMS:
+		var pm := PopupMenu.new()
+		pm.name = title
+		pm.add_theme_font_size_override("font_size", 15)
+		pm.id_pressed.connect(_on_menu_item.bind(title))
+		pm.about_to_popup.connect(_refresh_menu.bind(title))
+		bar.add_child(pm)
+		_menus[title] = pm
+	_refresh_menu_labels()
+
+
+## Labels with the current keys; redone whenever keys change.
+func _refresh_menu_labels() -> void:
+	for title in _menus:
+		var pm: PopupMenu = _menus[title]
+		pm.clear()
+		var items: Array = MENU_ITEMS[title]
+		for i in items.size():
+			var it: Array = items[i]
+			if it[0] == "-":
+				pm.add_separator()
+				continue
+			var label: String = it[1]
+			if it[0] == "quit" and main.online:
+				label = "Leave the match"
+			if it[2] != "":
+				label += "    [%s]" % Keys.hint(it[2])
+			pm.add_item(label, i)
+
+
+## Grey out what can't be done right now, just before a menu opens.
+func _refresh_menu(title: String) -> void:
+	var pm: PopupMenu = _menus[title]
+	var items: Array = MENU_ITEMS[title]
+	for idx in pm.item_count:
+		var id := pm.get_item_id(idx)
+		if id < 0 or id >= items.size():
+			continue
+		var why := ""
+		match items[id][0]:
+			"pause":
+				why = "The match is over." if main.game_over else ""
+			"quick_save":
+				why = main.save_error()
+			"quick_load":
+				why = main.load_error("quick")
+			"boss":
+				why = "" if main.boss_of(main.local_family) != null else "Our boss is gone."
+		pm.set_item_disabled(idx, why != "")
+		pm.set_item_tooltip(idx, why)
+
+
+func _on_menu_item(id: int, title: String) -> void:
+	match MENU_ITEMS[title][id][0]:
+		"pause":
+			main.toggle_pause()
+		"saves":
+			toggle_save_panel()
+		"quick_save":
+			main.quick_save()
+		"quick_load":
+			main.load_from("quick")
+		"controls":
+			_open_controls()
+		"quit":
+			main.quit_to_menu()
+		"territory":
+			toggle_territory()
+		"hire_menu":
+			toggle_hire_menu()
+		"home":
+			main.center_camera(main.hqs[main.local_family].position)
+		"boss":
+			main.select_boss()
+		"find_bank":
+			main.find_next_bank()
+		"help_skills":
+			open_help(HelpPanel.TAB_SKILLS)
+		"help_types":
+			open_help(HelpPanel.TAB_TYPES)
+		"help_keys":
+			open_help(HelpPanel.TAB_KEYS)
+
+
+# --- Help window -------------------------------------------------------------------
+
+func _build_help_panel(root: Control) -> void:
+	_help_panel = HelpPanel.new()
+	_help_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_help_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_help_panel.visible = false
+	_help_panel.closed.connect(close_help)
+	root.add_child(_help_panel)
+
+
+func help_visible() -> bool:
+	return _help_panel.visible
+
+
+## Opening help pauses a single player match until it closes, like the save screen.
+func open_help(tab := HelpPanel.TAB_SKILLS) -> void:
+	_help_panel.show_tab(tab)
+	if _help_panel.visible:
+		return
+	_help_panel.visible = true
+	if not main.online:
+		_paused_before_help = main.get_tree().paused
+		main.get_tree().paused = true
+		set_paused(main.get_tree().paused and not main.game_over)
+
+
+func close_help() -> void:
+	if not _help_panel.visible:
+		return
+	_help_panel.visible = false
+	if not main.online:
+		if not main.game_over:
+			main.get_tree().paused = _paused_before_help
+		set_paused(main.get_tree().paused and not main.game_over)
+
+
+func toggle_help() -> void:
+	if _help_panel.visible:
+		close_help()
+	else:
+		open_help()
 
 
 ## Sets a button to "text  [key]" and keeps the key part up to date.
@@ -378,7 +563,9 @@ func _refresh_key_hints() -> void:
 		h.call("territory"), h.call("pause"), h.call("quick_save"), h.call("quick_load"), h.call("saves")]
 	if not main.allies_of(main.local_family).is_empty():
 		_help.text += "\nAllies: %s calls them to the mouse · %s gives the poorest ally $%d" % [h.call("ping"), h.call("gift"), GameData.GIFT_AMOUNT]
-	_help.text += "\nChange keys: pause menu > Settings"
+	_help.text += "\n%s: help (skills, gangster types) · Change keys: Game menu > Settings" % h.call("help")
+	_help_panel.set_keys_text(_help.text)
+	_refresh_menu_labels()
 	_gift_btn.tooltip_text = "Hand money to the ally who has the least. %s drops a call for help at the mouse that your allies see." % h.call("ping")
 
 
@@ -1047,7 +1234,7 @@ func notify(text: String) -> void:
 func set_paused(p: bool) -> void:
 	if not p or main.game_over:
 		_controls.visible = false  # someone else resumed the match
-	_paused.visible = p and not _save_panel.visible and not _controls.visible and not main.game_over
+	_paused.visible = p and not _save_panel.visible and not _controls.visible and not _help_panel.visible and not main.game_over
 	if not _paused.visible:
 		return
 	if main.online and main.paused_by >= 0:
