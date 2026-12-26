@@ -219,6 +219,27 @@ func is_alive() -> bool:
 	return hp > 0.0
 
 
+## What this gangster is doing right now, in words, for the info panel.
+func activity_text() -> String:
+	if in_hq:
+		return "Hiding in our headquarters"
+	if inside != null:
+		var where = inside.get("business_name")
+		return "Inside %s" % where if where != null else "Inside a building"
+	if hq_bound:
+		return "Heading home to the headquarters"
+	if enter_target != null:
+		var where = enter_target.get("business_name")
+		return "Walking to %s to go in" % where if where != null else "Walking to a door"
+	if has_attack_target():
+		var t = attack_target
+		var who: String = t.display_name() if t.has_method("display_name") else "a target"
+		return "Shooting at %s" % who
+	if has_move_order:
+		return "On the move, ready to fight" if attack_move else "On the move"
+	return "Standing by"
+
+
 func is_idle() -> bool:
 	return not has_move_order and not has_attack_target() and enter_target == null and inside == null and not in_hq and not hq_bound
 
