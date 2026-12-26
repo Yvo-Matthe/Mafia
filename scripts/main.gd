@@ -81,6 +81,7 @@ var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
+var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
 var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
 var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args()
 var _crowd: Dictionary = {}
@@ -1303,6 +1304,25 @@ func _start_bank_test() -> void:
 		print("AUTOPLAY: bank test: %s at %s: deal '%s', deposit '%s'; %s" % [GameData.FAMILY_SHORT[f], k.bank_name, errs[0], errs[1], save_summary()])
 
 
+## Test switch (--deselect-test): click a shop, a bank, a lot and our HQ
+## twice each; the second click must clear the selection.
+func _run_deselect_test() -> void:
+	_deselect_test = false
+	var spots := [["shop", businesses[0].center()], ["bank", banks[0].center()],
+			["lot", backlots[0].rect.get_center()], ["hq", hqs[local_family].position]]
+	for s in spots:
+		_finish_selection(s[1], false)
+		var first := _anything_selected()
+		_finish_selection(s[1], false)
+		print("AUTOPLAY: deselect test: %s first click selected=%s, second click selected=%s" % [s[0], first, _anything_selected()])
+	get_tree().quit()
+
+
+func _anything_selected() -> bool:
+	return hq_selected or selected_business != null or selected_bank != null or selected_lot != null \
+			or selected_precinct >= 0 or prison_selected or not selected.is_empty()
+
+
 ## Test switch (--hq-pick-test): 5 s in, our whole crew hides in the HQ,
 ## we pick two of them (click, Shift+click, Shift+click a third and again
 ## to unpick it) and send only those out. Also reports whether rival HQs
@@ -1710,6 +1730,8 @@ func _physics_process(delta: float) -> void:
 		_start_hitman_test()
 	if autoplay and _hq_pick_test and match_time >= 5.0:
 		_run_hq_pick_test()
+	if autoplay and _deselect_test and match_time >= 3.0:
+		_run_deselect_test()
 	if autoplay and _bank_test and match_time >= 10.0:
 		_start_bank_test()
 	if autoplay and _cop_intel_test and match_time >= 5.0:
@@ -3272,12 +3294,18 @@ func _handle_key(event: InputEventKey) -> void:
 					and selected_precinct < 0 and selected_lot == null and not prison_selected and selected_bank == null):
 				toggle_pause()  # Esc with nothing to close opens (or closes) the pause menu
 			else:
-				set_selection([])
-				select_business(null)
-				select_precinct(-1)
-				select_lot(null)
-				select_bank(null)
-				selected_cop = null
+				clear_selection()
+
+
+## Drop every selection: crew, HQ, building, lot, bank, station, prison, cop.
+func clear_selection() -> void:
+	set_selection([])
+	select_business(null)
+	select_precinct(-1)
+	select_lot(null)
+	select_bank(null)
+	prison_selected = false
+	selected_cop = null
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
@@ -3332,6 +3360,9 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 		if best != null:
 			picked.append(best)
 		elif not additive and hqs[local_family].covers(wp):
+			if hq_selected:
+				clear_selection()  # second click on the HQ: deselect it
+				return
 			set_selection([], true)
 			select_business(null)
 			select_precinct(-1)
@@ -3352,6 +3383,9 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 					selected_cop = c
 					return
 			if police.prison_at(wp):
+				if prison_selected:
+					clear_selection()
+					return
 				set_selection([])
 				select_precinct(-1)
 				select_business(null)
@@ -3360,11 +3394,17 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				return
 			var bank = bank_at(wp)
 			if bank != null:
+				if bank == selected_bank:
+					clear_selection()
+					return
 				set_selection([])
 				select_bank(bank)
 				return
 			var station := police.station_at(wp)
 			if station >= 0:
+				if station == selected_precinct:
+					clear_selection()
+					return
 				set_selection([])
 				select_precinct(station)
 				return
@@ -3372,11 +3412,17 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 			if b == null:
 				b = disguise_at(wp)
 			if b != null:
+				if b == selected_business:
+					clear_selection()
+					return
 				set_selection([])
 				select_business(b)
 				return
 			var l = lot_at(wp)
 			if l != null:
+				if l == selected_lot:
+					clear_selection()
+					return
 				set_selection([])
 				select_lot(l)
 				return
