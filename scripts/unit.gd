@@ -43,6 +43,14 @@ var hq_bound := false
 ## Street route to the current goal (see Nav.find_path) and when to re-plan.
 var _path := PackedVector2Array()
 var _repath := 0.0
+## Took a step of its own this frame, and which way.
+var walking := false
+var heading := Vector2.ZERO
+## Going round people standing in the way: which side (+1/-1) and for how
+## much longer; _detour keeps the road kerb open to it meanwhile.
+var _dodge_side := 0.0
+var _dodge_time := 0.0
+var _detour := 0.0
 
 var _auto_target := false
 var _auto_anchor := Vector2.ZERO
@@ -414,6 +422,7 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not main.is_authority:
 		return
+	walking = false  # set again below if it takes a step
 	_cooldown -= delta
 	_flash = maxf(_flash - delta, 0.0)
 	_shot_time = maxf(_shot_time - delta, 0.0)
@@ -513,9 +522,20 @@ func _physics_process(delta: float) -> void:
 			gain_xp(GameData.EYES, GameData.XP_PATROL * delta)
 
 	_after_step()
+	var off_path := not Nav.walkable(position)
+	if step == Vector2.ZERO and off_path:
+		step = _back_to_sidewalk(speed * delta)
+	walking = step.length() > 0.001
+	if walking:
+		heading = step.normalized()
+	_detour = maxf(_detour - delta, 0.0)
 	position += step + main.separation(self) * delta
 	position = position.clamp(Vector2(radius, radius), GameData.WORLD_SIZE - Vector2(radius, radius))
-	position = Nav.nearest_walkable(position)  # nobody walks through walls
+	if _detour > 0.0 or off_path:
+		# Stepped into the road to get past a crowd: allowed near the kerb.
+		position = Nav.clamp_loose(position, GameData.DETOUR_ROAD)
+	else:
+		position = Nav.nearest_walkable(position)  # nobody walks through walls
 	queue_redraw()
 
 
@@ -524,14 +544,94 @@ func _physics_process(delta: float) -> void:
 func _walk_toward(goal: Vector2, dist: float, delta: float) -> Vector2:
 	_repath -= delta
 	if _path.is_empty() or _repath <= 0.0 or _path[_path.size() - 1].distance_to(goal) > Nav.REPATH:
-		_path = Nav.find_path(position, goal)
+		# Plan from the sidewalk beside us if we stepped into the road.
+		_path = Nav.find_path(Nav.nearest_walkable(position), goal)
 		_repath = 1.0
 	while _path.size() > 1 and position.distance_to(_path[0]) <= maxf(6.0, dist):
 		_path.remove_at(0)
 	var to := _path[0] - position
-	if to.length() <= dist:
-		return to
-	return to.normalized() * dist
+	if to.length() > dist:
+		to = to.normalized() * dist
+	return _steer(to, dist, delta, goal)
+
+
+## The step `want`, bent round anyone standing in the way. A walker that
+## finds the sidewalk blocked steps out into the road beside the crowd,
+## walks past it and goes back onto the sidewalk as soon as there is room.
+## Standing people are only nudged, not shoved along (see Main.separation).
+func _steer(want: Vector2, dist: float, delta: float, goal: Vector2) -> Vector2:
+	if want.length() < 0.001:
+		return want
+	var dir := want.normalized()
+	_dodge_time = maxf(_dodge_time - delta, 0.0)
+	var kerb := Nav.nearest_walkable(position)
+	if kerb.distance_to(position) > 0.5:
+		# Out in the road: keep along the kerb rather than cutting back
+		# across the crowd, and step up onto the sidewalk ahead once there
+		# is room there.
+		_detour = 1.0
+		var out := (position - kerb).normalized()
+		var along := dir - out * dir.dot(out)
+		if along.length() > 0.3:
+			dir = along.normalized()
+			want = dir * dist
+		var spot := Nav.nearest_walkable(position + dir * radius * 2.0)
+		if main.crowd_count(spot, radius + 2.0, self) == 0:
+			_dodge_time = 0.0
+			return (spot - position).limit_length(dist) if spot.distance_to(position) < radius * 3.0 else (dir - out).normalized() * dist
+	if _blocked_ahead(dir, goal):
+		if _dodge_time <= 0.0:
+			_dodge_side = _pick_side(dir)
+		_dodge_time = GameData.DODGE_TIME
+	if _dodge_time > 0.0 and _dodge_side != 0.0:
+		_detour = 1.0
+		return (dir + dir.orthogonal() * _dodge_side * 1.2).normalized() * dist
+	return want
+
+
+## Someone standing (or coming the other way) right in front of us, who
+## isn't where we are going anyway.
+func _blocked_ahead(dir: Vector2, goal: Vector2) -> bool:
+	var to_goal := position.distance_to(goal)
+	for other in main.walkers():
+		if other == self or other == attack_target or other.is_inside():
+			continue
+		if other.walking and other.heading.dot(dir) > 0.5:
+			continue  # walking the same way: just follow
+		var rel: Vector2 = other.position - position
+		var along := rel.dot(dir)
+		var gap: float = radius + other.radius
+		if along <= 0.0 or along > gap + GameData.DODGE_LOOK or along + gap > to_goal:
+			continue
+		if absf(rel.cross(dir)) < gap:
+			return true
+	return false
+
+
+## Which side to go round on: +1 / -1 along dir.orthogonal(), whichever is
+## walkable (the road counts) and less crowded; 0 if neither is any good.
+func _pick_side(dir: Vector2) -> float:
+	var best := 0.0
+	var best_n := 1000000
+	for side in [1.0, -1.0]:
+		var pt: Vector2 = position + dir.orthogonal() * side * radius * 2.2 + dir * radius
+		if not Nav.walkable_loose(pt, GameData.DETOUR_ROAD):
+			continue
+		var n: int = main.crowd_count(pt, radius * 1.5, self)
+		if n < best_n and n == 0:
+			best_n = n
+			best = side
+	return best
+
+
+## Left standing out in the road: step back onto the sidewalk once there is
+## room for us there.
+func _back_to_sidewalk(dist: float) -> Vector2:
+	var spot := Nav.nearest_walkable(position)
+	if main.crowd_count(spot, radius + 2.0, self) > 0:
+		return Vector2.ZERO
+	var back := spot - position
+	return back if back.length() <= dist else back.normalized() * dist
 
 
 ## A rival gangster on his way in to take our building, or one we can see

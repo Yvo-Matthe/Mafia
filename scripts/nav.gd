@@ -108,6 +108,63 @@ static func _along(v: float, block: float) -> float:
 	return o if o >= 0.0 and o <= block else -1.0
 
 
+## How far `v` lies out in the road from the nearest block edge along one
+## axis, 0 when it is level with a block (on its sidewalk or in it).
+static func _road_depth(v: float, block: float) -> float:
+	var s := block + GameData.STREET
+	var o := fposmod(v - GameData.STREET / 2.0, s) - GameData.STREET / 2.0
+	if o < 0.0:
+		return -o
+	if o > block:
+		return o - block
+	return 0.0
+
+
+## Like walkable, but also allows the strip of road up to `margin` out from
+## the kerb: where someone steps off the sidewalk for a moment to get round
+## a crowd standing on it. Buildings stay solid.
+static func walkable_loose(p: Vector2, margin: float) -> bool:
+	if walkable(p):
+		return true
+	if p.x < 0.0 or p.y < 0.0 or p.x > GameData.WORLD_SIZE.x or p.y > GameData.WORLD_SIZE.y:
+		return false
+	var dx := _road_depth(p.x, GameData.BLOCK.x)
+	var dy := _road_depth(p.y, GameData.BLOCK.y)
+	if dx == 0.0 and dy == 0.0:
+		# Level with a block: fine at the kerb, not in the buildings.
+		var wall := GameData.SIDEWALK - WALL_EDGE
+		var ox := _along(p.x, GameData.BLOCK.x)
+		var oy := _along(p.y, GameData.BLOCK.y)
+		return not (ox > wall and ox < GameData.BLOCK.x - wall and oy > wall and oy < GameData.BLOCK.y - wall)
+	return maxf(dx, dy) <= margin
+
+
+## `p` if walkable_loose allows it; otherwise pulled back toward the kerb
+## until it does, or onto the sidewalk if it ended up in a building.
+static func clamp_loose(p: Vector2, margin: float) -> Vector2:
+	p = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)
+	if walkable_loose(p, margin):
+		return p
+	var q := p
+	q.x = _toward_kerb(q.x, GameData.BLOCK.x, margin)
+	q.y = _toward_kerb(q.y, GameData.BLOCK.y, margin)
+	if walkable_loose(q, margin):
+		return q
+	return nearest_walkable(p)
+
+
+## `v` moved toward the nearest block edge so it is at most `margin` out
+## in the road along this axis.
+static func _toward_kerb(v: float, block: float, margin: float) -> float:
+	var s := block + GameData.STREET
+	var o := fposmod(v - GameData.STREET / 2.0, s) - GameData.STREET / 2.0
+	if o < -margin:
+		return v + (-margin - o)
+	if o > block + margin:
+		return v - (o - block - margin)
+	return v
+
+
 ## `p` if it is walkable, otherwise the nearest sidewalk or crosswalk spot.
 static func nearest_walkable(p: Vector2) -> Vector2:
 	p = p.clamp(Vector2.ZERO, GameData.WORLD_SIZE)

@@ -82,6 +82,8 @@ var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
+var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args()
+var _crowd: Dictionary = {}
 var _save_test_at := 90.0
 ## True when this match was restored from a save.
 var loaded := false
@@ -705,14 +707,35 @@ func find_enemy_near(pos: Vector2, family: int, radius: float):
 	return best
 
 
-## Push-apart vector so crowds don't stack on one pixel.
+## Everyone out on the streets who takes up room: gangsters and cops.
+func walkers() -> Array:
+	return get_tree().get_nodes_in_group("units") + get_tree().get_nodes_in_group("cops")
+
+
+## How many people out on the street stand within `r` (plus their own size)
+## of `pos`, not counting `except`.
+func crowd_count(pos: Vector2, r: float, except = null) -> int:
+	var n := 0
+	for other in walkers():
+		if other != except and not other.is_inside() and other.position.distance_to(pos) < r + other.radius:
+			n += 1
+	return n
+
+
+## Push-apart vector so crowds don't stack on one pixel. Someone walking
+## past only nudges people who are standing still (they don't get shoved
+## along in front of him); the walker himself gets the full push, which
+## together with Unit._steer takes him round them.
 func separation(unit) -> Vector2:
 	var push := Vector2.ZERO
 	if unit.is_inside():
 		return push
-	for other in get_tree().get_nodes_in_group("units") + get_tree().get_nodes_in_group("cops"):
+	for other in walkers():
 		if other == unit or other.is_inside():
 			continue
+		var weight := 1.0
+		if other.walking and not unit.walking:
+			weight = GameData.PASSER_PUSH
 		var offset: Vector2 = unit.position - other.position
 		var min_dist: float = unit.radius + other.radius + 2.0
 		var dist := offset.length()
@@ -720,7 +743,7 @@ func separation(unit) -> Vector2:
 			if dist < 0.01:
 				offset = Vector2.RIGHT.rotated(randf() * TAU)
 				dist = 0.01
-			push += offset / dist * (min_dist - dist) * 8.0
+			push += offset / dist * (min_dist - dist) * 8.0 * weight
 	return push
 
 
@@ -1310,6 +1333,52 @@ func _run_hq_pick_test() -> void:
 				select_business(null)
 
 
+## Test switch (--crowd-test): eight gangsters stand bunched up on a
+## sidewalk and one more walks past them along it. Prints how long the walk
+## took, how far the crowd got pushed, how far into the road the walker went
+## and whether everybody ended up back on the sidewalk.
+func _run_crowd_test() -> void:
+	if _crowd.is_empty():
+		var f: int = active_families()[0]
+		var b := Nav.block_rect(GameData.COLS / 2, GameData.ROWS / 2)
+		var y: float = b.position.y + Nav.LANE
+		var mid := Vector2(b.position.x + b.size.x / 2.0, y)
+		var crowd := []
+		for i in 8:
+			var u = spawn_unit(f, "thug", Nav.nearest_walkable(mid + Vector2((i % 4) * 14.0 - 21.0, (i / 4) * 6.0)))
+			crowd.append(u)
+		var w = spawn_unit(f, "thug", mid - Vector2(130, 0))
+		_crowd = {"crowd": crowd, "start": [], "walker": w, "t0": match_time, "goal": mid + Vector2(130, 0), "depth": 0.0, "done": -1.0}
+		print("CROWD: walker sets off, 260 px along a sidewalk past 8 standing gangsters")
+		return
+	var w = _crowd["walker"]
+	var t: float = match_time - _crowd["t0"] - 1.0
+	if t < 0.0:
+		return  # let the crowd settle first
+	if _crowd["start"].is_empty():
+		_crowd["start"] = _crowd["crowd"].map(func(u): return u.position)
+		w.command_move(_crowd["goal"])
+	if not Nav.walkable(w.position):
+		_crowd["depth"] = maxf(_crowd["depth"], Nav._road_depth(w.position.y, GameData.BLOCK.y))
+	if _crowd["done"] < 0.0 and w.position.distance_to(_crowd["goal"]) < 6.0:
+		_crowd["done"] = t
+	if t >= 14.0 or (_crowd["done"] >= 0.0 and t >= _crowd["done"] + 3.0):
+		var moved := 0.0
+		var on_road := 0
+		for i in _crowd["crowd"].size():
+			var u = _crowd["crowd"][i]
+			moved = maxf(moved, u.position.distance_to(_crowd["start"][i]))
+			if not Nav.walkable(u.position):
+				on_road += 1
+		if not Nav.walkable(w.position):
+			on_road += 1
+		print("CROWD: walker arrived after %s (unhindered ~%.1f s); went %.0f px into the road; crowd pushed up to %.0f px; %d left on the road" % [
+			"%.1f s" % _crowd["done"] if _crowd["done"] >= 0.0 else "NEVER (14 s)", 260.0 / (w.stats["speed"] * GameData.MOVE_SPEED * w.pace()),
+			_crowd["depth"], moved, on_road])
+		_crowd_test = false
+		get_tree().quit()
+
+
 ## Test switch (--hitman-test): 20 s in, the first family hires its hitman
 ## off the HQ and sends him after the nearest police chief; the second
 ## family's hitman goes after the first family's boss.
@@ -1635,6 +1704,8 @@ func _physics_process(delta: float) -> void:
 
 	_update_extortion(delta)
 	_update_jail(delta)
+	if autoplay and _crowd_test and match_time >= 2.0:
+		_run_crowd_test()
 	if autoplay and _hitman_test and match_time >= 20.0:
 		_start_hitman_test()
 	if autoplay and _hq_pick_test and match_time >= 5.0:
