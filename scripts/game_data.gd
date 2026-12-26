@@ -192,6 +192,9 @@ const MOVE_SPEED := 0.52
 const COP_BEAT_PACE := 0.75
 const CHIEF_SPEED := 70.0 * MOVE_SPEED
 const BRIBE_REACH := 110.0  # one of our crew must be this close to the chief
+## One of our Lookouts this close to a cop (about a block away) can tell whose
+## payroll he is on. Further off, a bought cop looks like any other.
+const LOOKOUT_NEAR := 470.0
 const CHIEF_HP := 120.0
 const HEAT_PER_CHIEF_KILL := 4.0  # on top of being wanted for shooting at him
 const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office

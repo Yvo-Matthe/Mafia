@@ -1458,6 +1458,19 @@ func _run_cop_intel_test() -> void:
 	var lk = spawn_unit(lf, "lookout", theirs.position + Vector2(30, 0))
 	_update_sight()
 	print("AUTOPLAY: cop-intel rival cop shows %d after our lookout (%s) came by; expected %d" % [police.cop_owner_shown(theirs), lk.display_name(), rival])
+	lk.position = theirs.position + Vector2(GameData.LOOKOUT_NEAR * 3.0, 0)
+	_update_sight()
+	print("AUTOPLAY: cop-intel rival cop shows %d once our lookout walked off; expected -1" % police.cop_owner_shown(theirs))
+	# The info panel for a selected gangster, then for the cop.
+	lk.hp = lk.max_hp * 0.6
+	set_selection([lk])
+	hud._update_business_panel()
+	print("AUTOPLAY: unit-info panel: %s | %s" % [hud._biz_title.text, hud._biz_info.text.replace("\n", " / ")])
+	clear_selection()
+	selected_cop = theirs
+	hud._update_business_panel()
+	print("AUTOPLAY: cop-info panel: %s | %s" % [hud._biz_title.text, hud._biz_info.text.replace("\n", " / ")])
+	selected_cop = null
 
 
 ## Host side: a hitman took a long shot. Only contracts (a police chief or a
@@ -3121,6 +3134,13 @@ func set_selection(units: Array, select_hq := false) -> void:
 	selected = units.duplicate()
 	if not selected.is_empty() or select_hq:
 		selected_cop = null
+	if not selected.is_empty():
+		# Picking crew swaps the info panel from the building to them.
+		select_business(null)
+		select_precinct(-1)
+		select_lot(null)
+		select_bank(null)
+		prison_selected = false
 	for u in selected:
 		u.selected = true
 	hq_selected = select_hq

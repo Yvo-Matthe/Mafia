@@ -63,6 +63,8 @@ var _rackets: Label
 var _biz_panel: PanelContainer
 var _biz_title: Label
 var _biz_info: Label
+## Health bar in the info panel, shown for a selected gangster or cop.
+var _hp_bar: ProgressBar
 var _biz_button: Button
 var _renew_button: CheckButton
 var _lot_row: HBoxContainer
@@ -658,6 +660,16 @@ func _build_business_panel(root: Control) -> void:
 	var col := VBoxContainer.new()
 	_biz_panel.add_child(col)
 	_biz_title = _label(col, 20, Color(0.95, 0.85, 0.5))
+	_hp_bar = ProgressBar.new()
+	_hp_bar.show_percentage = false
+	_hp_bar.custom_minimum_size = Vector2(0, 10)
+	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.2, 0.2, 0.22)
+	_hp_bar.add_theme_stylebox_override("background", bg)
+	_hp_bar.add_theme_stylebox_override("fill", StyleBoxFlat.new())
+	_hp_bar.visible = false
+	col.add_child(_hp_bar)
 	_biz_info = _label(col, 14)
 	_biz_button = Button.new()
 	_biz_button.focus_mode = Control.FOCUS_NONE
@@ -987,6 +999,7 @@ func _update_cop_panel() -> void:
 	var pr: Dictionary = main.police.precincts[c.home]
 	_biz_title.text = c.display_name()
 	var task: int = c.current_task()
+	_set_hp_bar(c.hp / c.max_hp)
 	var lines := [
 		"%s, under %s" % [pr["name"], pr["chief"]],
 		"Right now: %s" % Cop.TASKS[task],
@@ -994,13 +1007,14 @@ func _update_cop_panel() -> void:
 	]
 	var payer: int = main.police.cop_owner_shown(c)
 	if payer == main.local_family:
-		lines.append("On our payroll: he leaves our crew alone in his precinct")
-	elif payer >= 0 and main.teams[payer] == main.teams[main.local_family]:
-		lines.append("On our ally %s's payroll" % GameData.FAMILY_SHORT[payer])
+		lines.append("Bribed by us: he leaves our crew alone in his precinct")
 	elif payer >= 0:
-		lines.append("On the %s payroll (as our lookouts last saw): he leaves their crew alone" % GameData.FAMILY_SHORT[payer])
+		lines.append("Bribed by the %ss (our Lookout nearby can tell): he leaves their crew alone" % GameData.FAMILY_SHORT[payer])
+	elif main.police.lookout_near(c):
+		lines.append("Nobody bribes him (our Lookout nearby would see it)")
 	else:
-		lines.append("Nobody's man, as far as we know. A Lookout near him can tell if he's been bought.")
+		lines.append("Not bribed by us. Whether someone else pays him only shows")
+		lines.append("while one of our Lookouts is in the neighbourhood.")
 	if task == 2:
 		lines.append("A raid squad: stop it before it searches the place, or the racket shuts.")
 		lines.append("Shooting a cop makes our gangster wanted at once.")
@@ -1010,6 +1024,64 @@ func _update_cop_panel() -> void:
 		lines.append("Cops only go after wanted gangsters and anyone who shoots at them.")
 	_biz_info.text = "\n".join(lines)
 	_biz_button.visible = false
+
+
+## Our selected crew: who they are, their health and what they're up to.
+func _update_unit_panel() -> void:
+	_biz_button.visible = false
+	var units: Array = main.selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
+	if units.is_empty():
+		_biz_title.text = "Nobody selected"
+		_biz_info.text = ""
+		return
+	var lines := []
+	if units.size() == 1:
+		var u = units[0]
+		_biz_title.text = u.display_name()
+		lines.append("%s of the %s family%s" % [u.stats["name"], GameData.FAMILY_SHORT[u.family], " (%s)" % GameData.SPECIALTIES[u.specialty]["name"] if u.specialty != "" else ""])
+		_set_hp_bar(u.hp / u.max_hp)
+		lines.append("Health %d / %d" % [ceili(u.hp), int(u.max_hp)])
+		lines.append("Right now: %s" % u.activity_text())
+		var sk := []
+		for k in GameData.SKILLS.size():
+			sk.append("%s %d" % [GameData.SKILL_NAMES[k], u.skill(k)])
+		lines.append(" · ".join(sk))
+		lines.append("Damage %d · Range %d · %d kills · wage $%d/day" % [roundi(u.stats["damage"]), roundi(u.attack_range()), u.kills, u.wage()])
+		if u.is_hunted():
+			lines.append("HUNTED: the police track him wherever he goes")
+		elif u.is_wanted():
+			lines.append("WANTED: the police search where he was last seen")
+		elif u.heat > 0.05:
+			lines.append("Police heat %.1f (wanted at %d), cooling off" % [u.heat, int(GameData.WANTED_HEAT)])
+		else:
+			lines.append("The police aren't after him")
+		if u.type_id == "boss":
+			lines.append("If he dies, the family is finished.")
+	else:
+		_biz_title.text = "%d of our crew selected" % units.size()
+		var total := 0.0
+		var top := 0.0
+		for u in units:
+			total += u.hp
+			top += u.max_hp
+		_set_hp_bar(total / top)
+		lines.append("Health together %d / %d" % [ceili(total), int(top)])
+		var shown := 0
+		for u in units:
+			if shown == 9 and units.size() > 10:
+				lines.append("... and %d more" % (units.size() - shown))
+				break
+			lines.append("%s, %s · %d / %d hp%s" % [u.display_name(), u.stats["name"], ceili(u.hp), int(u.max_hp), "  · WANTED" if u.is_wanted() else ""])
+			shown += 1
+	_biz_info.text = "\n".join(lines)
+
+
+## Fill the panel's health bar, green to red as health runs out.
+func _set_hp_bar(frac: float) -> void:
+	_hp_bar.value = clampf(frac, 0.0, 1.0) * 100.0
+	var fill := _hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill != null:
+		fill.bg_color = Color(0.85, 0.2, 0.15).lerp(Color(0.3, 0.8, 0.3), clampf(frac, 0.0, 1.0))
 
 
 func _update_precinct_panel() -> void:
@@ -1153,13 +1225,14 @@ func _update_business_panel() -> void:
 	# Hide only the rows the shown panel doesn't use. Hiding a button and showing it
 	# again in the same frame cancels a click in progress, so a row that stays on
 	# screen must never be switched off and back on here.
-	var showing := "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else "business"))))
+	var showing := "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
 	if showing != "lot":
 		_lot_row.visible = false
 	if showing != "bank":
 		_bank_row.visible = false
 	if showing != "precinct":
 		_renew_button.visible = false
+	_hp_bar.visible = showing == "unit" or showing == "cop"
 	if main.selected_bank != null:
 		_biz_panel.visible = true
 		_update_bank_panel()
@@ -1181,6 +1254,10 @@ func _update_business_panel() -> void:
 		_update_precinct_panel()
 		return
 	var b = main.selected_business
+	if b == null and not main.selected.is_empty():
+		_biz_panel.visible = true
+		_update_unit_panel()
+		return
 	_biz_panel.visible = b != null
 	if b == null:
 		return
