@@ -858,6 +858,8 @@ func _update_lot_panel() -> void:
 			for k in GameData.ILLEGAL_ORDER:
 				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
 				lines.append("%s: $%d per hour, %d%% raid risk each hour" % [info["name"], roundi(info["income"] * l.wealth), roundi(info["raid"] * 100.0)])
+			lines.append("Numbers and Gambling dens earn %d%% more with one of our Distilleries" % roundi((GameData.SUPPLIED_MULT - 1.0) * 100.0))
+			lines.append("behind them (each supplies %d dens), %d%% less without." % [GameData.DISTILLERY_SUPPLIES, roundi((1.0 - GameData.UNSUPPLIED_MULT) * 100.0)])
 			lines.append("Pay off the precinct chief and the cops won't raid it.")
 		else:
 			lines.append("Take over all %d businesses around this lot to open" % l.ring.size())
@@ -869,6 +871,12 @@ func _update_lot_panel() -> void:
 	else:
 		_biz_title.text = "%s in %s" % [l.type_name(), dname]
 		lines.append("Run by the %ss · $%d per hour" % [GameData.FAMILY_SHORT[l.owner_family], l.income_per_hour()])
+		if l.supply > 0:
+			lines.append("Gets its liquor from a %s Distillery: +%d%% income" % [GameData.FAMILY_SHORT[l.owner_family], roundi((GameData.SUPPLIED_MULT - 1.0) * 100.0)])
+		elif l.supply < 0:
+			lines.append("No Distillery supplies it: %d%% less income. Open one (each supplies %d dens)" % [roundi((1.0 - GameData.UNSUPPLIED_MULT) * 100.0), GameData.DISTILLERY_SUPPLIES])
+		elif l.kind == "distillery":
+			lines.append("Supplies up to %d of its family's Numbers and Gambling dens while it runs" % GameData.DISTILLERY_SUPPLIES)
 		if l.closed_hours > 0:
 			lines.append("Shut by a police raid for %d more hours" % l.closed_hours)
 		if l.holder() != l.owner_family:

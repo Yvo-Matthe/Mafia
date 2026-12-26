@@ -350,7 +350,9 @@ func _open_operation() -> void:
 	for l in main.backlots:
 		if l.holder() != family or l.kind != "":
 			continue
-		for k in ["gambling", "numbers", "distillery"]:
+		# A den nobody supplies earns less, so open a Distillery for it first.
+		var order := ["distillery", "gambling", "numbers"] if main.unsupplied_dens(family) > 0 or main.operations_of(family) == 0 else ["gambling", "numbers", "distillery"]
+		for k in order:
 			if l.build_error(family, k, cash) == "":
 				main._do_build(family, l.index, k)
 				return

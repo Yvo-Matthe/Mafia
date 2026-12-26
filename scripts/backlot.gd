@@ -29,6 +29,11 @@ var highlighted := false:
 			highlighted = v
 			queue_redraw()
 
+## For a Numbers or Gambling den: 1 while one of its family's Distilleries
+## supplies it, -1 while none does. 0 for anything else. Set by
+## Main.refresh_supply().
+var supply := 0
+
 var _holder := GameData.NEUTRAL
 
 
@@ -77,7 +82,26 @@ func recompute() -> bool:
 func income_per_hour() -> int:
 	if kind == "":
 		return 0
-	return roundi(GameData.ILLEGAL_TYPES[kind]["income"] * wealth)
+	return roundi(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult())
+
+
+## How a Distillery behind this den (or the lack of one) changes its income.
+func supply_mult() -> float:
+	if supply > 0:
+		return GameData.SUPPLIED_MULT
+	if supply < 0:
+		return GameData.UNSUPPLIED_MULT
+	return 1.0
+
+
+func needs_supply() -> bool:
+	return kind in GameData.SUPPLIED_TYPES
+
+
+func set_supply(v: int) -> void:
+	if v != supply:
+		supply = v
+		queue_redraw()
 
 
 ## What the operation pays family f this hour.
@@ -183,6 +207,9 @@ func _draw() -> void:
 		if raid_progress < 0.0 or closed_hours > 0:
 			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 12.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 26, neon.lightened(0.2))
 		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), "$%d/h" % income_per_hour(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, Color(0.95, 0.85, 0.4) if lit else Color(0.5, 0.5, 0.5))
+		if supply != 0:
+			draw_string(font, Vector2(rect.position.x, rect.end.y - 26.0), "SUPPLIED" if supply > 0 else "NO LIQUOR", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 10,
+				Color(0.62, 0.44, 0.22).lightened(0.35) if supply > 0 else Color(0.95, 0.5, 0.35))
 		draw_rect(rect, fc, false, 4.0)
 		if closed_hours > 0:
 			# Police tape across the door.

@@ -926,6 +926,40 @@ func best_talk_in_precinct(family: int, i: int) -> int:
 	return best
 
 
+## Which Numbers and Gambling dens get liquor from a Distillery of their own
+## family. Every running Distillery supplies GameData.DISTILLERY_SUPPLIES dens,
+## open dens first and the best paying ones first. Worked out from what every
+## peer already knows about the lots, so host and clients agree.
+func refresh_supply() -> void:
+	var stills := {}
+	var dens := []
+	for l in backlots:
+		if l.kind == "distillery" and l.is_running():
+			stills[l.owner_family] = stills.get(l.owner_family, 0) + GameData.DISTILLERY_SUPPLIES
+		elif l.needs_supply():
+			dens.append(l)
+		else:
+			l.set_supply(0)
+	dens.sort_custom(func(a, b):
+		if a.is_running() != b.is_running():
+			return a.is_running()
+		var ia: int = GameData.ILLEGAL_TYPES[a.kind]["income"]
+		var ib: int = GameData.ILLEGAL_TYPES[b.kind]["income"]
+		if ia != ib:
+			return ia > ib
+		return a.index < b.index)
+	for l in dens:
+		var left: int = stills.get(l.owner_family, 0)
+		l.set_supply(1 if left > 0 else -1)
+		if left > 0:
+			stills[l.owner_family] = left - 1
+
+
+## Dens of the family that no Distillery supplies.
+func unsupplied_dens(family: int) -> int:
+	return backlots.filter(func(l): return l.owner_family == family and l.supply < 0).size()
+
+
 ## Illegal operations the family runs (built, whether open or not).
 func operations_of(family: int) -> int:
 	return backlots.filter(func(l): return l.kind != "" and l.owner_family == family).size()
@@ -1603,6 +1637,7 @@ func _physics_process(delta: float) -> void:
 
 ## On the hour: rackets pay out and the police may raid an operation.
 func _on_hour() -> void:
+	refresh_supply()
 	for l in backlots:
 		l.tick_hour()
 		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
@@ -2979,6 +3014,7 @@ func _clamp_camera() -> void:
 
 
 func _process(delta: float) -> void:
+	refresh_supply()
 	if autoplay and _pause_test and match_time >= 15.0 and not get_tree().paused:
 		_run_pause_test()
 	selected = selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
