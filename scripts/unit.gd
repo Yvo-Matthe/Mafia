@@ -576,7 +576,7 @@ func _steer(want: Vector2, dist: float, delta: float, goal: Vector2) -> Vector2:
 			dir = along.normalized()
 			want = dir * dist
 		var spot := Nav.nearest_walkable(position + dir * radius * 2.0)
-		if main.crowd_count(spot, radius + 2.0, self) == 0:
+		if main.crowd_count(spot, radius + 2.0, self, dir) == 0:
 			_dodge_time = 0.0
 			return (spot - position).limit_length(dist) if spot.distance_to(position) < radius * 3.0 else (dir - out).normalized() * dist
 	if _blocked_ahead(dir, goal):
@@ -608,18 +608,22 @@ func _blocked_ahead(dir: Vector2, goal: Vector2) -> bool:
 	return false
 
 
-## Which side to go round on: +1 / -1 along dir.orthogonal(), whichever is
-## walkable (the road counts) and less crowded; 0 if neither is any good.
+## Which side to go round on: +1 / -1 along dir.orthogonal(). A side has
+## to be walkable (the kerb strip of road counts); the clear one wins, and
+## if both have people in the way, the road side, where there is more room.
+## Others walking the same way (a patrol in formation) don't count.
 func _pick_side(dir: Vector2) -> float:
 	var best := 0.0
-	var best_n := 1000000
+	var best_score := INF
 	for side in [1.0, -1.0]:
 		var pt: Vector2 = position + dir.orthogonal() * side * radius * 2.2 + dir * radius
 		if not Nav.walkable_loose(pt, GameData.DETOUR_ROAD):
 			continue
-		var n: int = main.crowd_count(pt, radius * 1.5, self)
-		if n < best_n and n == 0:
-			best_n = n
+		var score: float = main.crowd_count(pt, radius * 1.5, self, dir)
+		if Nav.walkable(pt):
+			score += 0.5  # the sidewalk side: only if it's clearer
+		if score < best_score:
+			best_score = score
 			best = side
 	return best
 

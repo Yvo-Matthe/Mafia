@@ -83,7 +83,7 @@ var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
 var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
-var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args()
+var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args() or "--crowd-test-cops" in OS.get_cmdline_user_args()
 var _crowd: Dictionary = {}
 var _save_test_at := 90.0
 ## True when this match was restored from a save.
@@ -714,12 +714,16 @@ func walkers() -> Array:
 
 
 ## How many people out on the street stand within `r` (plus their own size)
-## of `pos`, not counting `except`.
-func crowd_count(pos: Vector2, r: float, except = null) -> int:
+## of `pos`, not counting `except`, nor anyone walking along with `heading`
+## (the rest of a patrol or crew moving together doesn't block the way).
+func crowd_count(pos: Vector2, r: float, except = null, heading := Vector2.ZERO) -> int:
 	var n := 0
 	for other in walkers():
-		if other != except and not other.is_inside() and other.position.distance_to(pos) < r + other.radius:
-			n += 1
+		if other == except or other.is_inside() or other.position.distance_to(pos) >= r + other.radius:
+			continue
+		if heading != Vector2.ZERO and other.walking and other.heading.dot(heading) > 0.5:
+			continue
+		n += 1
 	return n
 
 
@@ -1354,9 +1358,10 @@ func _run_hq_pick_test() -> void:
 
 
 ## Test switch (--crowd-test): eight gangsters stand bunched up on a
-## sidewalk and one more walks past them along it. Prints how long the walk
-## took, how far the crowd got pushed, how far into the road the walker went
-## and whether everybody ended up back on the sidewalk.
+## sidewalk and one more walks past them along it (--crowd-test-cops: a
+## four-cop patrol in its usual formation does). Prints how long the walk
+## took, how far the crowd got pushed, how far into the road the walkers
+## went and whether everybody ended up back on the sidewalk.
 func _run_crowd_test() -> void:
 	if _crowd.is_empty():
 		var f: int = active_families()[0]
@@ -1367,20 +1372,38 @@ func _run_crowd_test() -> void:
 		for i in 8:
 			var u = spawn_unit(f, "thug", Nav.nearest_walkable(mid + Vector2((i % 4) * 14.0 - 21.0, (i / 4) * 6.0)))
 			crowd.append(u)
-		var w = spawn_unit(f, "thug", mid - Vector2(130, 0))
-		_crowd = {"crowd": crowd, "start": [], "walker": w, "t0": match_time, "goal": mid + Vector2(130, 0), "depth": 0.0, "done": -1.0}
-		print("CROWD: walker sets off, 260 px along a sidewalk past 8 standing gangsters")
+		var walkers := []
+		var goals := []
+		if "--crowd-test-cops" in OS.get_cmdline_user_args():
+			for k in 4:
+				var off := Vector2((k % 2) * 24.0 - 12.0, (k / 2) * 24.0 - 12.0)
+				walkers.append(spawn_unit(GameData.POLICE, "cop", Nav.nearest_walkable(mid - Vector2(130, 0) + off)))
+				goals.append(mid + Vector2(130, 0) + off)
+		else:
+			walkers.append(spawn_unit(f, "thug", mid - Vector2(130, 0)))
+			goals.append(mid + Vector2(130, 0))
+		_crowd = {"crowd": crowd, "start": [], "walkers": walkers, "goals": goals, "t0": match_time, "depth": 0.0, "done": -1.0}
+		print("CROWD: %d %s set off, 260 px along a sidewalk past 8 standing gangsters" % [walkers.size(), "cops" if walkers[0].family == GameData.POLICE else "gangster"])
 		return
-	var w = _crowd["walker"]
+	var ws: Array = _crowd["walkers"]
 	var t: float = match_time - _crowd["t0"] - 1.0
 	if t < 0.0:
 		return  # let the crowd settle first
 	if _crowd["start"].is_empty():
 		_crowd["start"] = _crowd["crowd"].map(func(u): return u.position)
-		w.command_move(_crowd["goal"])
-	if not Nav.walkable(w.position):
-		_crowd["depth"] = maxf(_crowd["depth"], Nav._road_depth(w.position.y, GameData.BLOCK.y))
-	if _crowd["done"] < 0.0 and w.position.distance_to(_crowd["goal"]) < 6.0:
+		for k in ws.size():
+			if ws[k].family == GameData.POLICE:
+				ws[k].command_attack_move(_crowd["goals"][k])  # as patrols are sent
+			else:
+				ws[k].command_move(_crowd["goals"][k])
+	var all_there := true
+	for k in ws.size():
+		var w = ws[k]
+		if not Nav.walkable(w.position):
+			_crowd["depth"] = maxf(_crowd["depth"], Nav._road_depth(w.position.y, GameData.BLOCK.y))
+		if w.position.x < _crowd["start"].reduce(func(m, q): return maxf(m, q.x), -INF) + 2.0 * w.radius + 10.0:
+			all_there = false  # not past the crowd yet
+	if _crowd["done"] < 0.0 and all_there:
 		_crowd["done"] = t
 	if t >= 14.0 or (_crowd["done"] >= 0.0 and t >= _crowd["done"] + 3.0):
 		var moved := 0.0
@@ -1390,10 +1413,12 @@ func _run_crowd_test() -> void:
 			moved = maxf(moved, u.position.distance_to(_crowd["start"][i]))
 			if not Nav.walkable(u.position):
 				on_road += 1
-		if not Nav.walkable(w.position):
-			on_road += 1
-		print("CROWD: walker arrived after %s (unhindered ~%.1f s); went %.0f px into the road; crowd pushed up to %.0f px; %d left on the road" % [
-			"%.1f s" % _crowd["done"] if _crowd["done"] >= 0.0 else "NEVER (14 s)", 260.0 / (w.stats["speed"] * GameData.MOVE_SPEED * w.pace()),
+		for w in ws:
+			if not Nav.walkable(w.position):
+				on_road += 1
+		var w0 = ws[0]
+		print("CROWD: walkers all past the crowd after %s (unhindered ~%.1f s to the goal); went %.0f px into the road; crowd pushed up to %.0f px; %d left on the road" % [
+			"%.1f s" % _crowd["done"] if _crowd["done"] >= 0.0 else "NEVER (14 s)", 260.0 / (w0.stats["speed"] * GameData.MOVE_SPEED * w0.pace()),
 			_crowd["depth"], moved, on_road])
 		_crowd_test = false
 		get_tree().quit()
