@@ -761,6 +761,13 @@ func _draw() -> void:
 			var blink := int(Time.get_ticks_msec() / 250) % 2 == 0
 			var ring := Color(0.95, 0.2, 0.2) if blink else Color(0.3, 0.5, 1.0)
 			draw_arc(Vector2.ZERO, radius + 8.0, 0.0, TAU, 24, ring, 3.0 if is_hunted() else 2.0)
+			# A tag over his head, so you can tell who is wanted without clicking.
+			var tag := "HUNTED" if is_hunted() else "WANTED"
+			var tf := ThemeDB.fallback_font
+			var tw := tf.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			var box := Rect2(Vector2(-tw / 2.0 - 3.0, -radius - 32.0), Vector2(tw + 6.0, 13.0))
+			draw_rect(box, Color(0.55, 0.05, 0.05, 0.9) if blink else Color(0.1, 0.15, 0.45, 0.9))
+			draw_string(tf, Vector2(-tw / 2.0, -radius - 22.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
 
 	if specialty != "" or type_id == "boss":
 		# A gold star marks the boss and the specialists.
