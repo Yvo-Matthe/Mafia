@@ -56,12 +56,12 @@ jobs:
           mkdir -p export/windows
           $godot --headless --export-release "Windows Desktop" export/windows/Mafia.exe
           test -s export/windows/Mafia.exe
-          cd export/windows && zip -9 ../Mafia-windows.zip Mafia.exe
+          cd export/windows && zip -9 ../Mafia.zip Mafia.exe
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Mafia-windows
+          name: Mafia
           path: export/windows/Mafia.exe
 
       - name: Publish the windows-latest release
@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete windows-latest --cleanup-tag --yes || true
-          gh release create windows-latest export/Mafia-windows.zip \
+          gh release create windows-latest export/Mafia.zip \
             --target "$GITHUB_SHA" --prerelease \
             --title "Mafia for Windows (latest main)" \
-            --notes "Built from ${GITHUB_SHA::7}. Download Mafia-windows.zip, unzip it and double-click Mafia.exe. No Godot install needed. Windows may show a SmartScreen warning because the file isn't signed: click More info, then Run anyway."
+            --notes "Built from ${GITHUB_SHA::7}. Download Mafia.zip, unzip it and double-click Mafia.exe. No Godot install needed. Windows may show a SmartScreen warning because the file isn't signed: click More info, then Run anyway."
