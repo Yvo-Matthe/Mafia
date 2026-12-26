@@ -512,6 +512,12 @@ func help_visible() -> bool:
 	return _help_panel.visible
 
 
+## True while a screen covers the map (help, saves, territory, newspaper,
+## controls): the mouse wheel and screen-edge scrolling then leave the map alone.
+func covers_map() -> bool:
+	return _help_panel.visible or _save_panel.visible or _territory.visible or _paper.visible or _controls.visible
+
+
 ## Opening help pauses a single player match until it closes, like the save screen.
 func open_help(tab := HelpPanel.TAB_SKILLS) -> void:
 	_help_panel.show_tab(tab)

@@ -3133,7 +3133,7 @@ func _process(delta: float) -> void:
 		dir.y -= 1
 	if Keys.is_held("camera_down"):
 		dir.y += 1
-	if not autoplay and DisplayServer.window_is_focused() and not _pan_drag:
+	if not autoplay and DisplayServer.window_is_focused() and not _pan_drag and not hud.covers_map():
 		var mp := get_viewport().get_mouse_position()
 		var vs := get_viewport_rect().size
 		if Rect2(Vector2.ZERO, vs).has_point(mp):
@@ -3284,7 +3284,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 	var wp := get_global_mouse_position()
 	match event.button_index:
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
-			if event.pressed:
+			if event.pressed and not hud.covers_map():  # the wheel scrolls the open screen, not the map
 				var factor := 1.1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1
 				var z := clampf(camera.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
 				camera.zoom = Vector2(z, z)
