@@ -796,6 +796,15 @@ func _update_cop_panel() -> void:
 		"Right now: %s" % Cop.TASKS[task],
 		"Health %d / %d · Shooting %d · Eyes %d" % [ceili(c.hp), int(c.max_hp), GameData.COP_SKILLS[GameData.SHOOTING], GameData.COP_SKILLS[GameData.EYES]],
 	]
+	var payer: int = main.police.cop_owner_shown(c)
+	if payer == main.local_family:
+		lines.append("On our payroll: he leaves our crew alone in his precinct")
+	elif payer >= 0 and main.teams[payer] == main.teams[main.local_family]:
+		lines.append("On our ally %s's payroll" % GameData.FAMILY_SHORT[payer])
+	elif payer >= 0:
+		lines.append("On the %s payroll (as our lookouts last saw): he leaves their crew alone" % GameData.FAMILY_SHORT[payer])
+	else:
+		lines.append("Nobody's man, as far as we know. A Lookout near him can tell if he's been bought.")
 	if task == 2:
 		lines.append("A raid squad: stop it before it searches the place, or the racket shuts.")
 		lines.append("Shooting a cop makes our gangster wanted at once.")
