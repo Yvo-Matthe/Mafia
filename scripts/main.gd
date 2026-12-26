@@ -3096,6 +3096,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				drag_active = true
 
 
+func quick_save() -> void:
+	var err := save_to("quick")
+	hud.notify(err if err != "" else "Game saved (quick save). %s loads it." % Keys.hint("quick_load"))
+
+
+func select_boss() -> void:
+	var boss = boss_of(local_family)
+	if boss != null:
+		set_selection([boss])
+		center_camera(boss.position)
+
+
 func _handle_key(event: InputEventKey) -> void:
 	var action: String = "" if event.keycode == KEY_ESCAPE else Keys.action_for(event)
 	if action == "quick_load":
@@ -3109,8 +3121,9 @@ func _handle_key(event: InputEventKey) -> void:
 		action = "escape"  # fixed, can't be rebound
 	match action:
 		"quick_save":
-			var err := save_to("quick")
-			hud.notify(err if err != "" else "Game saved (quick save). %s loads it." % Keys.hint("quick_load"))
+			quick_save()
+		"help":
+			hud.toggle_help()
 		"saves":
 			hud.toggle_save_panel()
 		"pause":
@@ -3126,10 +3139,7 @@ func _handle_key(event: InputEventKey) -> void:
 		"hire_hitman":
 			recruit(GameData.HITMAN_SLOT)
 		"boss":
-			var boss = boss_of(local_family)
-			if boss != null:
-				set_selection([boss])
-				center_camera(boss.position)
+			select_boss()
 		"boss_hq":
 			request_boss_hq()
 		"all_out":
@@ -3179,6 +3189,8 @@ func _handle_key(event: InputEventKey) -> void:
 		"escape":
 			if attack_move_armed:
 				attack_move_armed = false
+			elif hud.help_visible():
+				hud.close_help()
 			elif hud.save_panel_visible():
 				hud.toggle_save_panel()
 			elif hud.newspaper_visible():

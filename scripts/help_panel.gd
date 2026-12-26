@@ -1,0 +1,195 @@
+class_name HelpPanel
+extends PanelContainer
+## Help > Skills / Gangster types / Keys. Opened from the menu bar at the top
+## of the screen (or F1). Every number is read from GameData, so the help
+## stays true when the balance changes.
+
+signal closed
+
+var _tabs: TabContainer
+var _keys_text: RichTextLabel
+
+const GOLD := "#f2d880"
+const DIM := "#b0b0b0"
+const TAB_SKILLS := 0
+const TAB_TYPES := 1
+const TAB_KEYS := 2
+
+
+func _init() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS  # readable while the match is paused
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.09, 0.08, 0.97)
+	sb.border_color = Color(0.55, 0.45, 0.25)
+	sb.set_border_width_all(2)
+	sb.set_content_margin_all(16)
+	add_theme_stylebox_override("panel", sb)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	add_child(box)
+	var title := Label.new()
+	title.text = "Help"
+	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_color_override("font_color", Color(0.95, 0.85, 0.5))
+	box.add_child(title)
+
+	_tabs = TabContainer.new()
+	_tabs.custom_minimum_size = Vector2(860, 560)
+	box.add_child(_tabs)
+	_page("Skills", skills_text())
+	_page("Gangster types", types_text())
+	_keys_text = _page("Keys", "")
+
+	var close := Button.new()
+	close.text = "Close  [Esc]"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func(): closed.emit())
+	box.add_child(close)
+
+
+func _page(title: String, text: String) -> RichTextLabel:
+	var r := RichTextLabel.new()
+	r.name = title
+	r.bbcode_enabled = true
+	r.scroll_active = true
+	r.selection_enabled = false
+	r.add_theme_font_size_override("normal_font_size", 15)
+	r.add_theme_font_size_override("bold_font_size", 15)
+	r.add_theme_constant_override("table_h_separation", 18)
+	r.add_theme_constant_override("table_v_separation", 3)
+	r.text = text
+	_tabs.add_child(r)
+	return r
+
+
+func show_tab(i: int) -> void:
+	_tabs.current_tab = clampi(i, 0, _tabs.get_tab_count() - 1)
+
+
+func set_keys_text(text: String) -> void:
+	_keys_text.text = "[color=%s]Every key can be changed in Game > Settings: controls.[/color]\n\n%s" % [DIM, text.replace(" · ", "\n")]
+
+
+# --- Texts -----------------------------------------------------------------------
+
+static func _h(text: String) -> String:
+	return "[font_size=20][color=%s]%s[/color][/font_size]\n" % [GOLD, text]
+
+
+static func _pct(x: float) -> String:
+	return "%d%%" % roundi(x * 100.0)
+
+
+static func _x(x: float) -> String:
+	return "%.2fx" % x
+
+
+## A table: one header column, then one column per skill level.
+static func _table(levels: Array, rows: Array) -> String:
+	var s := "[table=%d]" % (levels.size() + 1)
+	s += "[cell][color=%s]Level[/color][/cell]" % DIM
+	for l in levels:
+		s += "[cell][b]%s[/b][/cell]" % ("%d (specialist)" % l if l > GameData.SKILL_MAX else str(l))
+	for row in rows:
+		s += "[cell][color=%s]%s[/color][/cell]" % [DIM, row[0]]
+		for l in levels:
+			s += "[cell]%s[/cell]" % row[1].call(l)
+	return s + "[/table]\n"
+
+
+static func skills_text() -> String:
+	var lv := [1, 2, 3, 4, 5, GameData.SPECIAL_LEVEL]
+	var t := ""
+	t += "Every gangster has four skills from 1 (green) to %d (the best on the street). Hover a recruit or select a gangster to see his.\n" % GameData.SKILL_MAX
+	t += "Skills grow slowly by doing the job, and a veteran can be promoted into a specialist whose one skill goes to %d.\n\n" % GameData.SPECIAL_LEVEL
+
+	t += _h("Eyes: seeing and spotting")
+	t += "How far he sees through the fog, and from how far he picks rival gangsters out of the crowd (rivals look like ordinary people until someone spots them). Also how far off he notices enemies and joins a fight on his own.\n"
+	t += _table(lv, [
+		["Sees as far as", func(l): return str(int(GameData.sight_range(l)))],
+		["Spots rivals (x type range)", func(l): return _x(GameData.spot_mult(l))],
+		["Recognises Stealth 3 at", func(l): return str(int(GameData.recognise_range(l, 3)))],
+	])
+	t += "[color=%s]Grows by walking the streets and by spotting rivals himself. Lookouts are often born with good Eyes.[/color]\n\n" % DIM
+
+	t += _h("Shooting: hitting hard")
+	t += "How much damage each shot does. For the Hitman it is also how often his long shots land.\n"
+	t += _table(lv, [
+		["Damage", func(l): return _x(GameData.damage_mult(l))],
+		["Hitman: up close", func(l): return _pct(GameData.hit_chance(l, 0.0, 1.0))],
+		["Hitman: full range", func(l): return _pct(GameData.hit_chance(l, 1.0, 1.0))],
+	])
+	t += "[color=%s]Grows with every hit and kill. Enforcers, Gunmen and Hitmen are often good shots.[/color]\n\n" % DIM
+
+	t += _h("Stealth: staying unseen")
+	t += "How close rivals and cops must come before they know who he is, and how much police heat a kill adds. At heat 3 the police want him, at 5 they hunt him.\n"
+	t += _table(lv, [
+		["Rivals must come within", func(l): return _x(GameData.hidden_mult(l))],
+		["Heat from a kill", func(l): return _pct(GameData.heat_mult(l))],
+		["Wanted: cops see him at", func(l): return str(int(GameData.cop_sight_vs(l)))],
+	])
+	t += "[color=%s]Grows with kills that don't make him wanted, and when he shakes off the police. Gunmen and Hitmen are often stealthy.[/color]\n\n" % DIM
+
+	t += _h("Talk: rackets and bribes")
+	t += "Talk does nothing in a fight. It makes a gangster better at taking over businesses and at bribing police chiefs.\n"
+	t += _table(lv, [
+		["Pressure on a business", func(l): return _x(GameData.extort_mult(l))],
+		["Chief's bribe price", func(l): return _pct(GameData.bribe_mult(l))],
+		["Bribe lasts (game hours)", func(l): return str(int(minf(GameData.BRIBE_HOURS + GameData.BRIBE_HOURS_PER_TALK * l, GameData.BRIBE_HOURS_MAX)))],
+	])
+	t += "Businesses: the whole crew inside leans on it, each by his own Talk, so good talkers take it faster.\n"
+	t += "Bribes: only your best talker inside that precinct counts, so bring one good talker along.\n"
+	t += "[color=%s]Grows while leaning on a business. Thugs are often good talkers.[/color]\n\n" % DIM
+
+	t += _h("Hiring, wages and growing")
+	t += "- Better skills cost more: each skill adds %s to the price for level 1 to 5. One 5 costs far more than two 3s.\n" % ", ".join(GameData.SKILL_PRICE.slice(1).map(func(p): return "$%d" % p))
+	t += "- Wages: once a game day every gangster (not the boss) is paid %s of what he would cost to hire now, so trained gangsters cost more to keep.\n" % _pct(GameData.WAGE_SHARE)
+	t += "- Reputation (a point per business, %d per district) brings better recruits: best skill on offer is 3, then 4 at %d, then 5 at %d.\n" % [GameData.REP_PER_DISTRICT, GameData.REP_TIERS[1], GameData.REP_TIERS[2]]
+	t += "- Each type has talents: it rolls those skills twice and keeps the better one. Every recruit is different, so check the numbers before you hire.\n\n"
+
+	t += _h("Specialists")
+	t += "A gangster whose four skills add up to %d or more can be promoted once for $%d (at most %d per family). One skill jumps to %d, he gets %s more health and draws %s the wage.\n" % [
+		GameData.VETERAN_TOTAL, GameData.PROMOTE_COST, GameData.MAX_SPECIALISTS, GameData.SPECIAL_LEVEL,
+		_pct(GameData.SPECIALIST_HP - 1.0), _x(GameData.SPECIALIST_WAGE)]
+	for k in GameData.SPECIALTY_ORDER:
+		var s: Dictionary = GameData.SPECIALTIES[k]
+		t += "- [b]%s[/b] (%s): %s\n" % [s["name"], GameData.SKILL_NAMES[s["skill"]], s["blurb"]]
+	return t
+
+
+static func types_text() -> String:
+	var t := "Recruits wait at your headquarters. Each type has its own strengths; on top of that every recruit rolls his own skills.\n\n"
+	var order: Array = GameData.UNIT_ORDER.duplicate()
+	order.append("hitman")
+	order.append("boss")
+	var uses := {
+		"lookout": "Send ahead of your crew to spot rivals before they spot you, find rival headquarters, and watch a chief's cops. Keep him out of fights.",
+		"thug": "Fill a crew that takes over businesses. Cheap enough to lose. A Thug with good Talk is your racket man and your bribe man.",
+		"enforcer": "Goes in front and soaks up the shots. Guards the HQ, the boss and businesses you just took.",
+		"gunman": "Stands behind the Enforcers and does the killing. Fragile, keep him out of close range.",
+		"hitman": "One per family, from his own spot on the hire menu. Kills police chiefs and rival bosses from far away (his hits on them do %s damage). Misses more the further he shoots. Very expensive to hire and to keep (%s wage)." % [_x(GameData.CONTRACT_DAMAGE), _x(GameData.HITMAN_WAGE)],
+		"boss": "Your family's head. Never hired: if he is killed your family is out of the game. Keep him safe in the HQ when things get hot.",
+	}
+	var talent_names := func(id: String) -> String:
+		var ks: Array = GameData.TYPE_TALENTS.get(id, [])
+		return ", ".join(ks.map(func(k): return GameData.SKILL_NAMES[k])) if not ks.is_empty() else "-"
+	t += "[table=7]"
+	for h in ["Type", "Price", "Health", "Damage / shot", "Range", "Speed", "Talents"]:
+		t += "[cell][color=%s]%s[/color][/cell]" % [DIM, h]
+	for id in order:
+		var u: Dictionary = GameData.UNIT_TYPES[id]
+		t += "[cell][b]%s[/b][/cell]" % u["name"]
+		t += "[cell]%s[/cell]" % ("from $%d" % u["cost"] if u["cost"] > 0 else "-")
+		t += "[cell]%d[/cell][cell]%d every %.1f s[/cell]" % [int(u["hp"]), int(u["damage"]), u["cooldown"]]
+		t += "[cell]%d[/cell][cell]%d[/cell]" % [int(u["range"]), int(u["speed"])]
+		t += "[cell]%s[/cell]" % ("all %d" % GameData.BOSS_SKILLS[0] if id == "boss" else talent_names.call(id))
+	t += "[/table]\n[color=%s]Price is with the weakest skills; better recruits cost more. Damage is before the Shooting skill.[/color]\n\n" % DIM
+	for id in order:
+		var u: Dictionary = GameData.UNIT_TYPES[id]
+		t += _h(u["name"])
+		if u.has("blurb"):
+			t += "%s\n" % u["blurb"]
+		t += "[color=%s]Use it to:[/color] %s\n\n" % [GOLD, uses[id]]
+	t += "[color=%s]The Hitman always comes with every skill at least %d and Shooting at least %d.[/color]\n" % [DIM, GameData.HITMAN_MIN_SKILL, GameData.HITMAN_MIN_SHOOTING]
+	return t
