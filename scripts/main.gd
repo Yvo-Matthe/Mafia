@@ -1305,7 +1305,8 @@ func _start_bank_test() -> void:
 
 
 ## Test switch (--deselect-test): click a shop, a bank, a lot and our HQ
-## twice each; the second click must clear the selection.
+## twice each; the second click must clear the selection. Then select each
+## again and click the empty street: that must clear it too.
 func _run_deselect_test() -> void:
 	_deselect_test = false
 	var spots := [["shop", businesses[0].center()], ["bank", banks[0].center()],
@@ -1315,6 +1316,12 @@ func _run_deselect_test() -> void:
 		var first := _anything_selected()
 		_finish_selection(s[1], false)
 		print("AUTOPLAY: deselect test: %s first click selected=%s, second click selected=%s" % [s[0], first, _anything_selected()])
+	var street := Vector2(GameData.STREET / 2.0, GameData.STREET / 2.0)
+	for s in spots:
+		_finish_selection(s[1], false)
+		var first := _anything_selected()
+		_finish_selection(street, false)
+		print("AUTOPLAY: deselect test: %s selected=%s, after street click selected=%s" % [s[0], first, _anything_selected()])
 	get_tree().quit()
 
 
@@ -3426,6 +3433,9 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				set_selection([])
 				select_lot(l)
 				return
+	if picked.is_empty() and not additive:
+		clear_selection()  # a click on the street or empty ground drops whatever was selected
+		return
 	if additive:
 		for u in selected:
 			if not picked.has(u):
