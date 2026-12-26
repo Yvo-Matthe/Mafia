@@ -13,7 +13,8 @@ const GOLD := "#f2d880"
 const DIM := "#b0b0b0"
 const TAB_SKILLS := 0
 const TAB_TYPES := 1
-const TAB_KEYS := 2
+const TAB_MONEY := 2
+const TAB_KEYS := 3
 
 
 func _init() -> void:
@@ -39,6 +40,7 @@ func _init() -> void:
 	box.add_child(_tabs)
 	_page("Skills", skills_text())
 	_page("Gangster types", types_text())
+	_page("Money", money_text())
 	_keys_text = _page("Keys", "")
 
 	var close := Button.new()
@@ -155,6 +157,53 @@ static func skills_text() -> String:
 	for k in GameData.SPECIALTY_ORDER:
 		var s: Dictionary = GameData.SPECIALTIES[k]
 		t += "- [b]%s[/b] (%s): %s\n" % [s["name"], GameData.SKILL_NAMES[s["skill"]], s["blurb"]]
+	return t
+
+
+static func _m(v: float) -> String:
+	return "$" + GameData.money_text(int(v))
+
+
+static func money_text() -> String:
+	var t := "Your family has three kinds of money, shown in the top bar: [b]clean[/b] cash, [b]dirty[/b] cash and money in the [b]bank[/b].\n\n"
+
+	t += _h("Where it comes from")
+	t += "- [b]Clean:[/b] the takings of businesses you own outright (bought out), and dirty money you have laundered.\n"
+	t += "- [b]Dirty:[/b] protection money from businesses you only lean on, your illegal rackets (distillery, numbers, gambling) and the Hitman's contracts.\n"
+	t += "- [b]Bank:[/b] clean money you deposit, interest, and dirty money a bought bank manager washes for you.\n\n"
+
+	t += _h("What each can pay for")
+	var yes := "[color=#8fd48f]Yes[/color]"
+	var no := "[color=#e08080]No[/color]"
+	t += "[table=4]"
+	for h in ["", "Dirty", "Clean", "Bank"]:
+		t += "[cell][color=%s]%s[/color][/cell]" % [DIM, h]
+	var rows := [
+		["Hiring, wages and promotions", yes, yes, no],
+		["Bribing chiefs, bail, bank managers", yes, yes, no],
+		["Starting rackets, repairing the HQ", yes, yes, no],
+		["Giving money to allies", yes, yes, no],
+		["Buying out a business", no, yes, yes],
+		["Counts for the Fortune and Godfather wins", no, yes, yes],
+	]
+	for r in rows:
+		for c in r:
+			t += "[cell]%s[/cell]" % c
+	t += "[/table]\n"
+	t += "Street costs always take dirty money first, so your clean money is kept for buying businesses. Buying a business takes clean cash first, then the rest straight from your bank account.\n\n"
+
+	t += _h("The bank")
+	t += "- Send one of your crew to a bank's door (the Banks button finds one), then deposit or withdraw %s at a time.\n" % _m(GameData.BANK_MOVE)
+	t += "- Only clean money goes in. Every game day the bank pays [b]%s interest[/b]: %s in the bank earns %s a day.\n" % [_pct(GameData.BANK_INTEREST), _m(10000), _m(10000 * GameData.BANK_INTEREST)]
+	t += "- Money in the bank can't be spent on the street: withdraw it first for wages, hiring or bribes.\n"
+	t += "- Clean cash is never seized, so the interest is the main reason to deposit.\n\n"
+
+	t += _h("Laundering: turning dirty into clean")
+	t += "- Your HQ washes %s an hour, and every business you own outright %s more. They keep %s.\n" % [_m(GameData.HQ_LAUNDER), _m(GameData.FRONT_LAUNDER), _pct(GameData.FRONT_LAUNDER_CUT)]
+	t += "- Buy a bank's manager for %s and he washes %s an hour straight into your account there, keeping %s. A rival who wants him must pay %s.\n\n" % [_m(GameData.BANK_DEAL_COST), _m(GameData.BANK_LAUNDER), _pct(GameData.BANK_LAUNDER_CUT), _m(GameData.BANK_DEAL_COST * GameData.BANK_STEAL_FACTOR)]
+
+	t += _h("The Treasury")
+	t += "Holding more than %s of dirty cash is risky: every game hour there is a %s chance that Treasury agents seize %s of it. Paying the police chief of your HQ's precinct keeps them away. Launder it or spend it before it piles up.\n" % [_m(GameData.DIRTY_SAFE), _pct(GameData.SEIZE_CHANCE), _pct(GameData.SEIZE_SHARE)]
 	return t
 
 
