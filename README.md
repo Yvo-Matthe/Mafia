@@ -15,7 +15,7 @@ engine or assets; everything is drawn in code).
 
 ## Play it
 
-**On Windows, no install:** download `Mafia-windows.zip` from the
+**On Windows, no install:** download `Mafia.zip` from the
 [windows-latest release](https://github.com/Yvo-Matthe/Mafia/releases/tag/windows-latest),
 unzip it and double-click `Mafia.exe`. It is rebuilt automatically every time
 `main` changes (see `.github/workflows/windows-build.yml`). Windows may show a
