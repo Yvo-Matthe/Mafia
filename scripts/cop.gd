@@ -89,7 +89,11 @@ func _draw() -> void:
 	if current_task() == 2:
 		# Raid squads wear a red armband so you can tell them from the beat.
 		draw_arc(Vector2.ZERO, radius + 2.5, 0.0, TAU, 20, Color(0.95, 0.3, 0.25), 2.5)
+	var payer: int = main.police.cop_owner_shown(self)
+	if payer >= 0:
+		# On a family's payroll (as far as we can tell): a ring in its colour.
+		draw_arc(Vector2.ZERO, radius + 4.5, 0.0, TAU, 20, GameData.FAMILY_COLORS[payer], 2.0)
 	super._draw()
-	# Peaked cap and a little gold badge.
+	# Peaked cap and a little badge: gold, or the paying family's colour.
 	draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.35), Color(0.06, 0.08, 0.16))
-	draw_circle(Vector2(0, -radius * 0.58), 2.2, Color(0.95, 0.8, 0.3))
+	draw_circle(Vector2(0, -radius * 0.58), 2.6 if payer >= 0 else 2.2, GameData.FAMILY_COLORS[payer] if payer >= 0 else Color(0.95, 0.8, 0.3))

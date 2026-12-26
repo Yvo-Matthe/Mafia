@@ -101,6 +101,62 @@ func shown_payroll(i: int) -> int:
 	return GameData.NEUTRAL
 
 
+## What this screen's lookouts last saw of each precinct's cops: the family
+## whose deal they were working under, or -1 (no deal, or never looked).
+var cop_intel: Array = []
+
+
+## A gangster that can tell a bought cop from an honest one: a Lookout, or
+## anyone promoted to the Lookout specialty.
+static func is_lookout(u) -> bool:
+	return u.type_id == "lookout" or u.specialty == "lookout"
+
+
+## Which family's payroll this cop is on, as this screen can tell. Our own
+## team's deals always show; another family's only once one of our lookouts
+## has had a good look at that precinct's cops (and as last seen since).
+func cop_owner_shown(c) -> int:
+	var payer: int = precincts[c.home]["payroll"]
+	if payer >= 0 and main.teams[payer] == main.teams[main.local_family]:
+		return payer
+	if cop_intel.size() != precincts.size():
+		return GameData.NEUTRAL
+	var seen: int = cop_intel[c.home]
+	# Never show a stale mark that names our own side.
+	if seen >= 0 and main.teams[seen] == main.teams[main.local_family]:
+		return GameData.NEUTRAL
+	return seen
+
+
+## Called with the sight pass on every machine: our lookouts (and our
+## allies') close enough to a cop learn whose payroll its precinct is on.
+func update_cop_intel(sight: float) -> void:
+	if cop_intel.size() != precincts.size():
+		cop_intel.resize(precincts.size())
+		cop_intel.fill(GameData.NEUTRAL)
+	var lf: int = main.local_family
+	if lf < 0 or lf >= main.teams.size():
+		return
+	var eyes := []
+	for u in main.get_units():
+		if is_lookout(u) and main.teams[u.family] == main.teams[lf] and not u.is_inside():
+			eyes.append(u)
+	if eyes.is_empty():
+		return
+	for c in cops():
+		for u in eyes:
+			var reach: float = u.spot_range() * sight
+			if u.position.distance_squared_to(c.position) <= reach * reach:
+				var payer: int = precincts[c.home]["payroll"]
+				if cop_intel[c.home] != payer and payer >= 0 and main.teams[payer] != main.teams[lf] and main._city_ready:
+					if main.autoplay:
+						print("AUTOPLAY: lookout saw %s cops on the %s payroll at %.0fs" % [precincts[c.home]["name"], GameData.FAMILY_SHORT[payer], main.match_time])
+					else:
+						main.hud.notify("Our lookout spotted that the %s cops are on the %s payroll" % [precincts[c.home]["name"], GameData.FAMILY_SHORT[payer]])
+				cop_intel[c.home] = payer
+				break
+
+
 ## Whether this screen can see who pays the chief right now.
 func payroll_visible(i: int) -> bool:
 	return precincts[i]["payroll"] < 0 or shown_payroll(i) >= 0

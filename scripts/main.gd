@@ -81,6 +81,7 @@ var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
+var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
 var _save_test_at := 90.0
 ## True when this match was restored from a save.
 var loaded := false
@@ -477,6 +478,7 @@ func _update_sight() -> void:
 			if (known_hqs[u.family] >> h.family) & 1 == 0 and u.position.distance_to(h.position) <= GameData.HQ_REVEAL * sight:
 				discover_hq(u.family, h.family)
 	_update_business_view(units, sight)
+	police.update_cop_intel(sight)
 
 
 ## What this screen's family sees of the rackets: businesses near our crew
@@ -1340,6 +1342,35 @@ func _start_hitman_test() -> void:
 		u.command_attack(target)
 
 
+## Test switch --cop-intel-test: we pay one precinct, a rival another, and
+## a Lookout of ours walks up to one of the rival's cops.
+func _run_cop_intel_test() -> void:
+	_cop_intel_test = false
+	var lf := local_family
+	var rival: int = -1
+	for f in active_families():
+		if teams[f] != teams[lf]:
+			rival = f
+			break
+	var all_cops: Array = police.cops()
+	var ours = all_cops[0]
+	var theirs = null
+	for c in all_cops:
+		if c.home != ours.home:
+			theirs = c
+			break
+	police._set_payroll(ours.home, lf)
+	police._set_payroll(theirs.home, rival)
+	police.precincts[ours.home]["time_left"] = 48.0
+	police.precincts[theirs.home]["time_left"] = 48.0
+	_update_sight()
+	print("AUTOPLAY: cop-intel our cop (%s) shows %d, rival cop (%s) shows %d before a lookout" % [
+		police.precincts[ours.home]["name"], police.cop_owner_shown(ours), police.precincts[theirs.home]["name"], police.cop_owner_shown(theirs)])
+	var lk = spawn_unit(lf, "lookout", theirs.position + Vector2(30, 0))
+	_update_sight()
+	print("AUTOPLAY: cop-intel rival cop shows %d after our lookout (%s) came by; expected %d" % [police.cop_owner_shown(theirs), lk.display_name(), rival])
+
+
 ## Host side: a hitman took a long shot. Only contracts (a police chief or a
 ## boss) make the news, so a hitman picking off street crew stays quiet.
 func on_sniper_shot(u, victim, hit: bool) -> void:
@@ -1610,6 +1641,8 @@ func _physics_process(delta: float) -> void:
 		_run_hq_pick_test()
 	if autoplay and _bank_test and match_time >= 10.0:
 		_start_bank_test()
+	if autoplay and _cop_intel_test and match_time >= 5.0:
+		_run_cop_intel_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
 		# Test switch: put every gangster on the run once to exercise the police.
 		_wanted_test = false
@@ -2012,7 +2045,8 @@ func _pack_units() -> PackedByteArray:
 		buf.put_8(clampi(int(shot.y), -127, 127))
 		# Cops have no heat; their byte says what they're doing instead.
 		buf.put_u8(u.current_task() if u.type_id == "cop" else clampi(int(u.heat * 20.0), 0, 255))
-		buf.put_u16(u.pack_skills())
+		# Cops have no skills to send; that slot carries their precinct.
+		buf.put_u16(u.home if u.type_id == "cop" else u.pack_skills())
 		buf.put_u16(u.name_id & 0xFFFF)
 	return buf.data_array
 
@@ -2060,6 +2094,7 @@ func _receive_units(data: PackedByteArray) -> void:
 			u.unpack_skills(skill_bits, name_id)
 		else:
 			u.task_code = int(heat * 20.0 + 0.5)
+			u.home = clampi(skill_bits, 0, police.precincts.size() - 1)
 			heat = 0.0
 		u.apply_net(pos, hp_frac * u.max_hp, shots, shot_to, heat, is_in)
 	for id in _units_by_id.keys():
