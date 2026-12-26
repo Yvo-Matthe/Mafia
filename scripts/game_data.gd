@@ -7,6 +7,16 @@ extends RefCounted
 const BLOCK := Vector2(360, 360)
 const STREET := 110.0  # road width, kept free for traffic; people use the sidewalks
 const SIDEWALK := 22.0  # walkway round the edge of every block
+# Getting past a crowd that blocks the sidewalk: a walker steps out up to
+# this far into the road beside it, then back onto the sidewalk when there
+# is room. Looks this far (beyond touching) ahead for people in the way, and
+# keeps to the side it picked for at least DODGE_TIME seconds.
+const DETOUR_ROAD := 26.0
+const DODGE_LOOK := 18.0
+const DODGE_TIME := 0.5
+# How hard someone walking past pushes people standing still (1 = as hard
+# as they push him). Low, so standing crews aren't shoved along the street.
+const PASSER_PUSH := 0.25
 ## Map sizes picked in the lobby. Each is cut from (or, for Extra large,
 ## grown around) the Large city: `offset` is where the Large map's first
 ## district sits on this map, so the rich middle of town is the same on
