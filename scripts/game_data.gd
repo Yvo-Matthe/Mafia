@@ -477,12 +477,20 @@ static func map_size_name(i: int) -> String:
 const ILLEGAL_ORDER := ["distillery", "numbers", "gambling"]
 const ILLEGAL_TYPES := {
 	"distillery": {"name": "Distillery", "letter": "Ds", "cost": 1200, "income": 280, "raid": 0.04,
-		"color": Color(0.62, 0.44, 0.22), "blurb": "Bathtub gin for every bar in town"},
+		"color": Color(0.62, 0.44, 0.22), "blurb": "Bathtub gin for every bar in town, and liquor for our numbers and gambling dens"},
 	"numbers": {"name": "Numbers Den", "letter": "Nm", "cost": 1600, "income": 380, "raid": 0.07,
 		"color": Color(0.36, 0.62, 0.52), "blurb": "A daily lottery the whole block plays"},
 	"gambling": {"name": "Gambling Den", "letter": "Gd", "cost": 2200, "income": 520, "raid": 0.10,
 		"color": Color(0.86, 0.26, 0.34), "blurb": "Dice, cards and roulette behind a locked door"},
 }
+# A running Distillery supplies the liquor for its family's Numbers and
+# Gambling dens. A supplied den earns more than its listed income, a den
+# without a Distillery behind it earns less. Each Distillery supplies a few
+# dens, the best paying ones first.
+const SUPPLIED_TYPES := ["numbers", "gambling"]
+const DISTILLERY_SUPPLIES := 2  # dens one running Distillery can supply
+const SUPPLIED_MULT := 1.25  # income of a den with a Distillery behind it
+const UNSUPPLIED_MULT := 0.7  # income of a den with no Distillery behind it
 const RAID_CLOSED_HOURS := 4  # a raided operation stays shut this long
 # A raid is a squad of cops that walks from the precinct station to the
 # racket. Once enough of them stand outside it long enough, the place is
