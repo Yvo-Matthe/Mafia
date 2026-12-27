@@ -104,6 +104,7 @@ func take_damage(amount: float, from: Node2D) -> void:
 	hp = maxf(hp - amount, 0.0)
 	_flash = 0.12
 	if hp <= 0.0:
+		main.add_kill_mark(global_position)
 		if from is Unit and is_instance_valid(from):
 			from.add_heat(GameData.HEAT_PER_CHIEF_KILL)
 		police.on_chief_killed(precinct, from.family if from is Unit and is_instance_valid(from) else GameData.NEUTRAL)

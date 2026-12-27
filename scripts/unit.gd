@@ -324,6 +324,7 @@ func take_damage(amount: float, from: Node2D) -> void:
 	hp -= amount
 	_flash = 0.12
 	if hp <= 0.0:
+		main.add_kill_mark(position)
 		_die()
 		return
 	if is_idle() and _is_valid_target(from):

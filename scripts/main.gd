@@ -134,6 +134,10 @@ var markers: Array = []  # {pos, age, attack}
 ## Pings allies dropped on the map for each other: {pos, family, age}. Shown
 ## only to the pinging family's team; computer allies answer them.
 var pings: Array = []
+## Where people were killed: [{"pos": Vector2, "at": total_hours()}], oldest
+## first. Kept for GameData.KILL_MARK_HOURS on the city clock.
+var kill_marks: Array = []
+var kill_layer: Node2D
 var _ping_cooldown := [0.0, 0.0, 0.0, 0.0]
 ## A family asked its allies for help at a spot (raised where the match is
 ## simulated, so computer allies can answer).
@@ -227,6 +231,11 @@ func _ready() -> void:
 		var z := clampf(float(save["camera_zoom"]), ZOOM_MIN, ZOOM_MAX)
 		camera.zoom = Vector2(z, z)
 		center_camera(SaveGame.to_vec(save["camera"]))
+
+	kill_layer = preload("res://scripts/kill_marks.gd").new()
+	kill_layer.main = self
+	kill_layer.z_index = 1  # on the ground: over streets and lots, under people
+	add_child(kill_layer)
 
 	overlay = preload("res://scripts/overlay.gd").new()
 	overlay.main = self
@@ -1275,6 +1284,32 @@ func _net_boss_hq() -> void:
 		_do_boss_hq(f)
 
 
+## Someone was killed at `p` (host only): leave a mark there for everyone.
+func add_kill_mark(p: Vector2) -> void:
+	if not is_authority:
+		return
+	_put_kill_mark(p, total_hours())
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
+		_net_kill_mark.rpc(p, total_hours())
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_kill_mark(p: Vector2, at: float) -> void:
+	_put_kill_mark(p, at)
+
+
+func _put_kill_mark(p: Vector2, at: float) -> void:
+	kill_marks.append({"pos": p, "at": at})
+	if kill_layer != null:
+		kill_layer.queue_redraw()
+
+
+func _prune_kill_marks() -> void:
+	var now := total_hours()
+	while not kill_marks.is_empty() and now - float(kill_marks[0]["at"]) >= GameData.KILL_MARK_HOURS:
+		kill_marks.pop_front()
+
+
 func on_unit_died(u) -> void:
 	if is_authority and not week.is_empty():
 		if u.family == GameData.POLICE:
@@ -1809,6 +1844,9 @@ func _physics_process(delta: float) -> void:
 ## On the hour: rackets pay out and the police may raid an operation.
 func _on_hour() -> void:
 	refresh_supply()
+	_prune_kill_marks()
+	if autoplay and is_authority:
+		print("AUTOPLAY: kill marks on the ground at hour %d: %d" % [int(clock_hours()), kill_marks.size()])
 	for l in backlots:
 		l.tick_hour()
 		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
@@ -2939,6 +2977,7 @@ func make_save() -> Dictionary:
 		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"], p["renew"]])
 	return {
 		"local_family": local_family,
+		"kill_marks": kill_marks.map(func(m): return [m["pos"].x, m["pos"].y, m["at"]]),
 		"seed": Net.match_seed,
 		"kinds": Net.slots.map(func(s): return s["kind"]),
 		"slot_teams": Net.slots.map(func(s): return s["team"]),
@@ -2994,6 +3033,9 @@ func _apply_save(s: Dictionary) -> void:
 		for i in banks.size():
 			banks[i].set_launderer(int(bank_owners[i]))
 	payday_in = float(s.get("payday_in", day_seconds))
+	kill_marks.clear()
+	for m in s.get("kill_marks", []):
+		kill_marks.append({"pos": Vector2(float(m[0]), float(m[1])), "at": float(m[2])})
 	paydays = int(s.get("paydays", 0))
 	var known: Array = s.get("known_hqs", known_hqs)
 	for f in GameData.MAX_FAMILIES:
