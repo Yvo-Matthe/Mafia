@@ -932,3 +932,10 @@ static func money_text(value: int) -> String:
 		out = "," + s.right(3) + out
 		s = s.left(s.length() - 3)
 	return ("-" if value < 0 else "") + s + out
+
+
+## Kill marks. Where someone dies, a white circle stays on the ground for a
+## day on the city clock, fading as it gets older, so you can see where the
+## fighting is. Everyone sees every mark (bodies get found).
+const KILL_MARK_HOURS := 24.0  # in-game hours a mark stays on the ground
+const KILL_MARK_RADIUS := 12.0
