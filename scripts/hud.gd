@@ -8,6 +8,8 @@ var main: Node
 var _clock: Label
 ## Top left, under the bar: the ways to win this match and how close we are.
 var _goals: Label
+## Red line under the goals naming our crew the police are after.
+var _wanted: Label
 var _money: Label
 var _income: Label
 var _districts: Label
@@ -200,6 +202,12 @@ func _ready() -> void:
 	_goals.offset_left = 12
 	_goals.add_theme_color_override("font_outline_color", Color.BLACK)
 	_goals.add_theme_constant_override("outline_size", 4)
+	_wanted = _label(root, 15, Color(1.0, 0.4, 0.35))
+	_wanted.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_wanted.offset_top = 80 + _top_extra
+	_wanted.offset_left = 12
+	_wanted.add_theme_color_override("font_outline_color", Color.BLACK)
+	_wanted.add_theme_constant_override("outline_size", 4)
 
 	# Recruit panel (bottom-left). It has a fixed place and size so the hire
 	# buttons never move: the queue, selection and help text below them
@@ -1037,7 +1045,7 @@ func _update_unit_panel() -> void:
 	var lines := []
 	if units.size() == 1:
 		var u = units[0]
-		_biz_title.text = u.display_name()
+		_biz_title.text = u.display_name() + ("  ·  HUNTED" if u.is_hunted() else ("  ·  WANTED" if u.is_wanted() else ""))
 		lines.append("%s of the %s family%s" % [u.stats["name"], GameData.FAMILY_SHORT[u.family], " (%s)" % GameData.SPECIALTIES[u.specialty]["name"] if u.specialty != "" else ""])
 		_set_hp_bar(u.hp / u.max_hp)
 		lines.append("Health %d / %d" % [ceili(u.hp), int(u.max_hp)])
@@ -1048,13 +1056,16 @@ func _update_unit_panel() -> void:
 		lines.append(" · ".join(sk))
 		lines.append("Damage %d · Range %d · %d kills · wage $%d/day" % [roundi(u.stats["damage"]), roundi(u.attack_range()), u.kills, u.wage()])
 		if u.is_hunted():
-			lines.append("HUNTED: the police track him wherever he goes")
+			lines.append("HUNTED BY THE POLICE: they track him wherever he goes")
 		elif u.is_wanted():
-			lines.append("WANTED: the police search where he was last seen")
+			lines.append("WANTED BY THE POLICE: cops search where he was last seen")
 		elif u.heat > 0.05:
-			lines.append("Police heat %.1f (wanted at %d), cooling off" % [u.heat, int(GameData.WANTED_HEAT)])
+			lines.append("Not wanted. Police heat %.1f, wanted at %d, cooling off" % [u.heat, int(GameData.WANTED_HEAT)])
 		else:
-			lines.append("The police aren't after him")
+			lines.append("Not wanted by the police")
+		if u.is_wanted():
+			lines.append("Wanted for about %d more seconds if he lies low. Cops arrest him on" % ceili(wanted_seconds(u)))
+			lines.append("sight unless their precinct chief is on our payroll.")
 		if u.type_id == "boss":
 			lines.append("If he dies, the family is finished.")
 	else:
@@ -1387,6 +1398,7 @@ func _process(delta: float) -> void:
 	var p: int = main.local_family
 	_goals.text = goals_text()
 	var units: Array = main.get_units(p)
+	_wanted.text = wanted_text(units)
 	_money.text = "%s  $%d · dirty $%d · bank $%d" % [GameData.FAMILY_SHORT[p], main.money[p], main.dirty[p], main.savings[p]]
 	_money.tooltip_text = "Clean money is legal: it buys businesses and counts toward a fortune.\nDirty money from the street pays crew, bribes, bail and rackets.\nOur fronts and bought banks launder $%d of it an hour.%s" % [
 		main.launder_capacity(p), "\nOver $%d dirty at home draws the Treasury!" % GameData.DIRTY_SAFE if main.dirty[p] > GameData.DIRTY_SAFE else ""]
@@ -1537,6 +1549,30 @@ func _process(delta: float) -> void:
 	_minimap.queue_redraw()
 	var zi: int = main.police.hovered if main.police.hovered >= 0 else main.police.precinct_at(main.camera.position)
 	_zone.text = "%s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi)]
+
+
+## "Wanted by the police: ..." naming our wanted crew, or "" if none.
+func wanted_text(units: Array) -> String:
+	var hot: Array = units.filter(func(u): return u.is_wanted())
+	if hot.is_empty():
+		return ""
+	hot.sort_custom(func(a, b): return a.heat > b.heat)
+	var parts := []
+	for u in hot.slice(0, 4):
+		var tag := "HUNTED" if u.is_hunted() else "wanted"
+		var where := ""
+		if u.in_hq:
+			where = ", in our HQ"
+		elif u.inside != null:
+			where = ", inside"
+		parts.append("%s (%s %ds%s)" % [u.display_name(), tag, ceili(wanted_seconds(u)), where])
+	var more := "  and %d more" % (hot.size() - 4) if hot.size() > 4 else ""
+	return "Wanted by the police: " + ", ".join(parts) + more
+
+
+## Seconds until this gangster's heat drops below wanted, if he kills no one.
+static func wanted_seconds(u) -> float:
+	return maxf(u.heat - GameData.WANTED_HEAT, 0.0) / GameData.HEAT_DECAY
 
 
 ## "To win: ..." with our progress on every goal that is on.
