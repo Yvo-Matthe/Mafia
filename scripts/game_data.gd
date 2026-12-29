@@ -6,7 +6,7 @@ extends RefCounted
 # A block is 3 x 3 lots: eight buildings around an empty lot in the middle.
 const BLOCK := Vector2(360, 360)
 const STREET := 110.0  # road width, kept free for traffic; people use the sidewalks
-const SIDEWALK := 22.0  # walkway round the edge of every block
+const SIDEWALK := 34.0  # walkway round the edge of every block (room for two people side by side)
 # Getting past a crowd that blocks the sidewalk: a walker steps out up to
 # this far into the road beside it, then back onto the sidewalk when there
 # is room. Looks this far (beyond touching) ahead for people in the way, and
