@@ -93,6 +93,7 @@ host leaves, the match ends. Online matches can't be paused.
 | P | Pause (single player only) |
 | F5 / F9 | Quick save / quick load |
 | F10 | Save / load screen: a quick save and three slots |
+| F8 | Sound on / off |
 | R | After a match: play again (single player) or back to the menu (online) |
 
 **Hidden families.** Nobody sees the whole board. Every headquarters stands
@@ -265,6 +266,26 @@ best racket it can afford in every whole block it holds, spends spare cash
 buying out the businesses it protects, and after six minutes launches an all-out assault on the
 nearest enemy HQ once it has 22 men.
 
+## Sound
+
+Click one of your gangsters and he answers ("Yeah, boss?"); give him an order
+and he confirms it ("On my way.", "Let 'em have it!", "Let's have a word with
+the owner."). Each gangster keeps one of four voices; the boss has his own deep
+voice, cops tell you to move along and chiefs ask what you want. Clicking a
+building plays its own sound: a shop bell, the bank's till, a police whistle at
+a station, the clank of the prison gate, a crate on a back lot and a knock on
+your HQ door. Under it all the city hums: traffic, chatter, horns and tram
+bells by day, crickets, dogs and the odd far-off siren at night.
+
+**Game > Settings: controls and sound** has a slider for all sound, crew
+voices, building clicks and street noise; **F8** (or **Game > Sound on / off**)
+mutes everything. The choice is kept in `settings.cfg`.
+
+Every sound is made by `tools/make_sounds.py`, no recordings: voices are spoken
+by espeak-ng with the MBROLA voices and given an old-radio tone, the rest is
+synthesised. Edit its `LINES` table to change what the crew say and run it
+again (it lists the packages it needs at the top).
+
 ## Saving and loading
 
 Press **F10** (or the **Save / Load** button at the top right) to save the
@@ -312,6 +333,8 @@ scripts/save_game.gd   Save slots on disk and starting a saved match
 scripts/game_paths.gd  Where saves and settings live (the game folder)
 scripts/hud.gd         Top bar, recruit panel, business panel, territory screen, end screen
 scripts/minimap.gd     Clickable city overview
+scripts/sfx.gd         Autoload: crew voices, building clicks, street noise, volume settings
+sounds/                The sound files, made by tools/make_sounds.py
 scripts/overlay.gd     Selection box and order markers
 ```
 
@@ -336,6 +359,10 @@ godot --headless --fixed-fps 60 --path . -- --autoplay
 `--win=last,control=60,fortune=100000,godfather=2` switches on only the named
 ways to win, with any target (for example `--win=fortune=30000
 --clock-speed=20` ends with `AUTOPLAY RESULT: ... made a fortune`).
+
+Add `--sound-test` to click a gangster, the boss and each kind of building and
+give a few orders 3 seconds in, printing the sound each one played
+(`AUTOPLAY: sound test: order move -> res://sounds/voices/v4/move_2.ogg`).
 
 Add `--wanted-test` to make every gangster hunted two minutes in, which
 exercises the police and arrests (`AUTOPLAY: police arrested ...`).

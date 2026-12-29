@@ -83,7 +83,7 @@ func _build() -> void:
 	_label(_main_box, "Take the city, one district at a time.", 16, Color(0.75, 0.75, 0.75))
 	_buttons.append(_button(_main_box, "Play against the computer", _on_single))
 	_buttons.append(_button(_main_box, "Load a saved game", _show_load.bind(true)))
-	_buttons.append(_button(_main_box, "Settings: controls", _show_controls))
+	_buttons.append(_button(_main_box, "Settings: controls and sound", _show_controls))
 
 	_label(_main_box, "Online, up to 4 players", 20, Color(0.92, 0.92, 0.92))
 	var host_row := HBoxContainer.new()

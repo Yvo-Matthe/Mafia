@@ -70,7 +70,7 @@ func show_tab(i: int) -> void:
 
 
 func set_keys_text(text: String) -> void:
-	_keys_text.text = "[color=%s]Every key can be changed in Game > Settings: controls.[/color]\n\n%s" % [DIM, text.replace(" · ", "\n")]
+	_keys_text.text = "[color=%s]Every key can be changed in Game > Settings: controls and sound.[/color]\n\n%s" % [DIM, text.replace(" · ", "\n")]
 
 
 # --- Texts -----------------------------------------------------------------------
