@@ -10,6 +10,8 @@ var _rows: Dictionary = {}  # action -> [Button, Button]
 var _waiting_action := ""
 var _waiting_slot := -1
 var _status: Label
+var _sliders := {}  # sound group -> HSlider
+var _mute: CheckBox
 
 
 func _init() -> void:
@@ -25,7 +27,7 @@ func _init() -> void:
 	box.add_theme_constant_override("separation", 10)
 	add_child(box)
 	var title := Label.new()
-	title.text = "Settings: Controls"
+	title.text = "Settings: Controls and sound"
 	title.add_theme_font_size_override("font_size", 28)
 	title.add_theme_color_override("font_color", Color(0.95, 0.85, 0.5))
 	box.add_child(title)
@@ -34,9 +36,10 @@ func _init() -> void:
 	tip.add_theme_font_size_override("font_size", 14)
 	tip.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
 	box.add_child(tip)
+	_add_sound(box)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(560, 440)
+	scroll.custom_minimum_size = Vector2(560, 330)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	box.add_child(scroll)
 	var grid := GridContainer.new()
@@ -84,6 +87,50 @@ func _init() -> void:
 	back.pressed.connect(close)
 	buttons.add_child(back)
 	_refresh()
+
+
+## One slider per sound group (see Sfx.GROUPS) and a mute box. Changes are
+## heard and saved straight away.
+func _add_sound(box: VBoxContainer) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 12)
+	box.add_child(grid)
+	for g in Sfx.GROUPS:
+		var l := Label.new()
+		l.text = Sfx.LABELS[g]
+		l.custom_minimum_size.x = 170
+		grid.add_child(l)
+		var sl := HSlider.new()
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.custom_minimum_size = Vector2(260, 24)
+		sl.focus_mode = Control.FOCUS_NONE  # arrow keys keep scrolling the map
+		grid.add_child(sl)
+		var pct := Label.new()
+		pct.custom_minimum_size.x = 50
+		grid.add_child(pct)
+		sl.value_changed.connect(func(v):
+			pct.text = "%d%%" % roundi(v * 100.0)
+			if not is_equal_approx(Sfx.volume[g], v):
+				Sfx.set_volume(g, v))
+		_sliders[g] = sl
+	_mute = CheckBox.new()
+	_mute.text = "Sound off"
+	_mute.focus_mode = Control.FOCUS_NONE
+	_mute.toggled.connect(func(on):
+		if on != Sfx.muted:
+			Sfx.toggle_mute())
+	box.add_child(_mute)
+	_sync_sound()
+	Sfx.changed.connect(_sync_sound)
+
+
+func _sync_sound() -> void:
+	for g in _sliders:
+		_sliders[g].value = Sfx.volume[g]
+	_mute.set_pressed_no_signal(Sfx.muted)
 
 
 func open() -> void:

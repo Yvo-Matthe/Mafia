@@ -63,6 +63,7 @@ const ACTIONS := [
 	["quick_load", "Quick load", ["F9"]],
 	["saves", "Save / load screen", ["F10"]],
 	["help", "Help: skills, gangster types, keys", ["F1"]],
+	["mute", "Sound on / off", ["F8"]],
 	["restart", "Play again (after a match)", ["R"]],
 ]
 

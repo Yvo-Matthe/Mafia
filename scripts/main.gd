@@ -82,6 +82,7 @@ var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
+var _sound_test := "--sound-test" in OS.get_cmdline_user_args()
 var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
 var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args() or "--crowd-test-cops" in OS.get_cmdline_user_args()
 var _crowd: Dictionary = {}
@@ -166,6 +167,7 @@ const GRID_CELL := 200.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	Sfx.start_street(self)
 	autoplay = Net.autoplay
 	if not Net.is_online():
 		Net.match_seed = randi()  # new HQ spots every single-player match
@@ -1364,6 +1366,39 @@ func _run_deselect_test() -> void:
 	get_tree().quit()
 
 
+## Test switch (--sound-test): click a gangster, the boss, give orders and
+## click each kind of building; print which sound each one played.
+func _run_sound_test() -> void:
+	_sound_test = false
+	var crew = null
+	for u in get_units(local_family):
+		if u.type_id != "boss" and not u.is_inside():
+			crew = u
+			break
+	var boss = boss_of(local_family)
+	var steps := []
+	if crew != null:
+		steps.append(["click gangster", func(): _finish_selection(crew.position, false)])
+		steps.append(["order move", func(): _order_at(crew.position + Vector2(40, 0), false)])
+		steps.append(["order attack-move", func(): _order_at(crew.position + Vector2(40, 0), true)])
+		steps.append(["order into a shop", func(): _order_at(businesses[0].center(), false)])
+		steps.append(["order home", func(): _order_at(hqs[local_family].position, false)])
+	if boss != null:
+		steps.append(["select boss", func(): select_boss()])
+		steps.append(["boss move", func(): _order_at(boss.position + Vector2(30, 0), false)])
+	steps.append(["click shop", func(): clear_selection(); _finish_selection(businesses[3].center(), false)])
+	steps.append(["click bank", func(): clear_selection(); _finish_selection(banks[0].center(), false)])
+	steps.append(["click lot", func(): clear_selection(); _finish_selection(backlots[0].rect.get_center(), false)])
+	steps.append(["click our HQ", func(): clear_selection(); _finish_selection(hqs[local_family].position, false)])
+	for s in steps:
+		Sfx.last_played = ""
+		Sfx._voice_at = -10.0
+		s[1].call()
+		print("AUTOPLAY: sound test: %s -> %s" % [s[0], Sfx.last_played if Sfx.last_played != "" else "(silent)"])
+	print("AUTOPLAY: sound test: street running=%s darkness=%.2f" % [Sfx.street_running(), darkness()])
+	get_tree().quit()
+
+
 func _anything_selected() -> bool:
 	return hq_selected or selected_business != null or selected_bank != null or selected_lot != null \
 			or selected_precinct >= 0 or prison_selected or not selected.is_empty()
@@ -1812,6 +1847,8 @@ func _physics_process(delta: float) -> void:
 		_run_hq_pick_test()
 	if autoplay and _deselect_test and match_time >= 3.0:
 		_run_deselect_test()
+	if autoplay and _sound_test and match_time >= 3.0:
+		_run_sound_test()
 	if autoplay and _bank_test and match_time >= 10.0:
 		_start_bank_test()
 	if autoplay and _cop_intel_test and match_time >= 5.0:
@@ -3186,6 +3223,8 @@ func select_group(n: int) -> void:
 		return
 	var out := units.filter(func(u): return u.visible)
 	set_selection(out)
+	if not out.is_empty():
+		Sfx.unit_selected(out[0])
 	for u in units:
 		if not u.visible:
 			u.reselect = true  # inside a building: joins when he comes out
@@ -3292,6 +3331,7 @@ func select_boss() -> void:
 	var boss = boss_of(local_family)
 	if boss != null:
 		set_selection([boss])
+		Sfx.unit_selected(boss)
 		center_camera(boss.position)
 
 
@@ -3311,6 +3351,9 @@ func _handle_key(event: InputEventKey) -> void:
 			quick_save()
 		"help":
 			hud.toggle_help()
+		"mute":
+			Sfx.toggle_mute()
+			hud.notify("Sound off" if Sfx.muted else "Sound on")
 		"saves":
 			hud.toggle_save_panel()
 		"pause":
@@ -3342,6 +3385,8 @@ func _handle_key(event: InputEventKey) -> void:
 			request_stop(selected)
 		"select_all":
 			set_selection(get_units(local_family))
+			if not selected.is_empty():
+				Sfx.unit_selected(selected[0])
 		"home":
 			center_camera(hqs[local_family].position)
 		"takeover":
@@ -3460,12 +3505,14 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 			set_selection([], true)
 			select_business(null)
 			select_precinct(-1)
+			Sfx.building_selected("hq")
 			return
 		elif not additive:
 			for c in police.chiefs:
 				if c.hp > 0.0 and wp.distance_to(c.position) < c.radius + 6.0:
 					set_selection([])
 					select_precinct(c.precinct)
+					Sfx.chief_selected()
 					return
 			for c in police.cops():
 				if wp.distance_to(c.position) < c.radius + 6.0:
@@ -3475,6 +3522,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 					select_lot(null)
 					select_bank(null)
 					selected_cop = c
+					Sfx.cop_selected()
 					return
 			if police.prison_at(wp):
 				if prison_selected:
@@ -3485,6 +3533,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 				select_business(null)
 				select_bank(null)
 				prison_selected = true
+				Sfx.building_selected("prison")
 				return
 			var bank = bank_at(wp)
 			if bank != null:
@@ -3493,6 +3542,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 					return
 				set_selection([])
 				select_bank(bank)
+				Sfx.building_selected("bank")
 				return
 			var station := police.station_at(wp)
 			if station >= 0:
@@ -3501,6 +3551,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 					return
 				set_selection([])
 				select_precinct(station)
+				Sfx.building_selected("station")
 				return
 			var b = business_at(wp, 0.0)
 			if b == null:
@@ -3511,6 +3562,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 					return
 				set_selection([])
 				select_business(b)
+				Sfx.building_selected("shop")
 				return
 			var l = lot_at(wp)
 			if l != null:
@@ -3519,6 +3571,7 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 					return
 				set_selection([])
 				select_lot(l)
+				Sfx.building_selected("lot")
 				return
 	if picked.is_empty() and not additive:
 		clear_selection()  # a click on the street or empty ground drops whatever was selected
@@ -3528,6 +3581,8 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 			if not picked.has(u):
 				picked.append(u)
 	set_selection(picked)
+	if not picked.is_empty():
+		Sfx.unit_selected(picked[0])
 
 
 func _order_at(wp: Vector2, attack_move: bool) -> void:
@@ -3542,12 +3597,14 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 				target = c
 	if target != null:
 		request_attack(selected, target)
+		Sfx.unit_ordered(selected, "attack")
 		markers.append({"pos": target.position, "age": 0.0, "attack": true})
 		return
 	var own_hq = hqs[local_family]
 	if own_hq != null and own_hq.hp > 0.0 and own_hq.covers(wp):
 		# Into our own headquarters, out of harm's way.
 		request_enter_hq(selected)
+		Sfx.unit_ordered(selected, "home")
 		markers.append({"pos": own_hq.door(), "age": 0.0, "attack": false})
 		return
 	var b = business_at(wp, 0.0)
@@ -3556,6 +3613,7 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		if b.is_secured_by(local_family) and not b.contested:
 			hud.notify("%s is already ours" % b.business_name)
 		request_enter(selected, b)
+		Sfx.unit_ordered(selected, "enter")
 		select_business(b)
 		markers.append({"pos": b.door(), "age": 0.0, "attack": false})
 		return
@@ -3564,10 +3622,12 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		# A rival HQ posing as a shop: the crew head for its door like any
 		# other, and find out what it is once they get close.
 		request_move(selected, fake.door() + fake.get_parent().position, false)
+		Sfx.unit_ordered(selected, "enter")
 		select_business(fake)
 		markers.append({"pos": fake.door() + fake.get_parent().position, "age": 0.0, "attack": false})
 		return
 	request_move(selected, wp, attack_move)
+	Sfx.unit_ordered(selected, "attack" if attack_move else "move")
 	markers.append({"pos": wp, "age": 0.0, "attack": attack_move})
 
 

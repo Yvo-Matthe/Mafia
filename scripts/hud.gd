@@ -385,7 +385,8 @@ const MENU_ITEMS := {
 		["quick_save", "Quick save", "quick_save"],
 		["quick_load", "Quick load", "quick_load"],
 		["-", "", ""],
-		["controls", "Settings: controls...", ""],
+		["mute", "Sound on / off", "mute"],
+		["controls", "Settings: controls and sound...", ""],
 		["-", "", ""],
 		["quit", "Quit to menu", ""],
 	],
@@ -482,6 +483,9 @@ func _on_menu_item(id: int, title: String) -> void:
 			main.quick_save()
 		"quick_load":
 			main.load_from("quick")
+		"mute":
+			Sfx.toggle_mute()
+			notify("Sound off" if Sfx.muted else "Sound on")
 		"controls":
 			_open_controls()
 		"quit":
@@ -631,7 +635,7 @@ func _build_pause_menu(root: Control) -> void:
 	_paused_save.pressed.connect(toggle_save_panel)
 	box.add_child(_paused_save)
 	var settings := Button.new()
-	settings.text = "Settings: controls"
+	settings.text = "Settings: controls and sound"
 	settings.tooltip_text = "Change which key does what."
 	settings.focus_mode = Control.FOCUS_NONE
 	settings.pressed.connect(_open_controls)
