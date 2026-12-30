@@ -172,15 +172,27 @@ const CIVILIANS := 2000  # passers-by at the busiest hour (drawn locally)
 
 # --- Day and night ----------------------------------------------------------------
 # The city clock runs at the clock speed picked in the lobby, in game minutes
-# per real second: at 1 an hour takes a real minute and a day 24 minutes; at
-# 2 an hour takes 30 seconds; at 0.5 two minutes. Matches start in the
-# morning. At night everyone sees less far, and the streets empty out. Every
+# per real second: at 10 (the default) an hour takes 6 real seconds and a day
+# 2 min 24 s; at 1 an hour takes a real minute and a day 24 minutes. The
+# speed can be changed during the match from the Game menu. Matches start in
+# the morning. At night everyone sees less far, and the streets empty out. Every
 # Sunday at midnight the newspaper sums up the week.
-const CLOCK_SPEEDS := [0.5, 1.0, 2.0]
-const DEFAULT_CLOCK_SPEED := 1
+const CLOCK_SPEEDS := [0.5, 1.0, 2.0, 5.0, 10.0]
+const DEFAULT_CLOCK_SPEED := 4  # index: 10 game minutes per real second
+## Chiefs walk to work and home at most this many game hours; on a fast clock
+## they hurry (otherwise a long walk would eat the whole working day).
+const CHIEF_WALK_HOURS_MAX := 2.0
 const WEEKDAYS := ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const NEWSPAPER := "The City Gazette"
 const START_HOUR := 8.0
+
+
+## How long one game hour takes in real time at this clock speed: "6 s", "1 min".
+static func clock_hour_text(speed: float) -> String:
+	var secs := 60.0 / speed
+	if secs < 60.0:
+		return "%d s" % roundi(secs)
+	return "%d min" % roundi(secs / 60.0)
 const NIGHT_SIGHT := 0.65  # spot ranges are this much shorter at night
 const CHIEF_OFFICE_HOURS := Vector2(7.0, 19.0)  # leaves home, leaves the office
 ## Everyone on foot walks at this share of the speeds listed here (gangster

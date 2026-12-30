@@ -385,6 +385,14 @@ const MENU_ITEMS := {
 		["quick_save", "Quick save", "quick_save"],
 		["quick_load", "Quick load", "quick_load"],
 		["-", "", ""],
+		["clock_faster", "City clock faster", "clock_faster"],
+		["clock_slower", "City clock slower", "clock_slower"],
+		["clock_0", "", ""],
+		["clock_1", "", ""],
+		["clock_2", "", ""],
+		["clock_3", "", ""],
+		["clock_4", "", ""],
+		["-", "", ""],
 		["mute", "Sound on / off", "mute"],
 		["controls", "Settings: controls and sound...", ""],
 		["-", "", ""],
@@ -448,6 +456,10 @@ func _refresh_menu_labels() -> void:
 				label = "Leave the match"
 			if it[2] != "":
 				label += "    [%s]" % Keys.hint(it[2])
+			if it[0].begins_with("clock_") and it[0].substr(6).is_valid_int():
+				var sp: float = GameData.CLOCK_SPEEDS[int(it[0].substr(6))]
+				pm.add_radio_check_item("    Clock: 1 hour = %s  (%s game min per second)" % [GameData.clock_hour_text(sp), str(sp)], i)
+				continue
 			pm.add_item(label, i)
 
 
@@ -469,11 +481,21 @@ func _refresh_menu(title: String) -> void:
 				why = main.load_error("quick")
 			"boss":
 				why = "" if main.boss_of(main.local_family) != null else "Our boss is gone."
+			"clock_faster":
+				why = "The clock is already at its fastest." if main.clock_speed_index() == GameData.CLOCK_SPEEDS.size() - 1 else ""
+			"clock_slower":
+				why = "The clock is already at its slowest." if main.clock_speed_index() == 0 else ""
+		if items[id][0].begins_with("clock_") and items[id][0].substr(6).is_valid_int():
+			pm.set_item_checked(idx, int(items[id][0].substr(6)) == main.clock_speed_index())
 		pm.set_item_disabled(idx, why != "")
 		pm.set_item_tooltip(idx, why)
 
 
 func _on_menu_item(id: int, title: String) -> void:
+	var cmd: String = MENU_ITEMS[title][id][0]
+	if cmd.begins_with("clock_") and cmd.substr(6).is_valid_int():
+		main.set_clock_speed(GameData.CLOCK_SPEEDS[int(cmd.substr(6))])
+		return
 	match MENU_ITEMS[title][id][0]:
 		"pause":
 			main.toggle_pause()
@@ -483,6 +505,10 @@ func _on_menu_item(id: int, title: String) -> void:
 			main.quick_save()
 		"quick_load":
 			main.load_from("quick")
+		"clock_faster":
+			main.step_clock_speed(1)
+		"clock_slower":
+			main.step_clock_speed(-1)
 		"mute":
 			Sfx.toggle_mute()
 			notify("Sound off" if Sfx.muted else "Sound on")

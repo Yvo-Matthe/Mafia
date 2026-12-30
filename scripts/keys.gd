@@ -59,6 +59,8 @@ const ACTIONS := [
 	["gift", "Give money to an ally", ["M"]],
 	["territory", "Territory screen", ["Tab"]],
 	["pause", "Pause", ["P", "Pause"]],
+	["clock_faster", "City clock faster", ["Equal", "Kp Add"]],
+	["clock_slower", "City clock slower", ["Minus", "Kp Subtract"]],
 	["quick_save", "Quick save", ["F5"]],
 	["quick_load", "Quick load", ["F9"]],
 	["saves", "Save / load screen", ["F10"]],
