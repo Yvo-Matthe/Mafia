@@ -1350,6 +1350,10 @@ func _update_business_panel() -> void:
 		lines.append("Inside: " + ", ".join(ins))
 	var lot = main.backlots[b.block]
 	lines.append("Block: we hold %d of %d%s" % [lot.held_count(p), lot.ring.size(), "  (the middle lot is open to us)" if lot.holder() == p else ""])
+	var allys: bool = b.is_allys(p)
+	if allys:
+		lines.append("Our allies the %ss hold it. Send crew inside, then take it over for free" % GameData.FAMILY_SHORT[b.owner_family])
+	elif b.owner_family != p:
 	var ours: bool = b.owner_family >= 0 and main.teams[b.owner_family] == main.teams[p]
 	var crew_in: int = b.inside[p] - (b.guards if b.owner_family == p else 0)
 	if not ours:
@@ -1366,6 +1370,13 @@ func _update_business_panel() -> void:
 		else:
 			lines.append("Hire guards, or right-click it with crew to post them inside")
 	_biz_info.text = "\n".join(lines)
+	if allys:
+		var ally_err: String = b.ally_takeover_error(p)
+		_biz_button.visible = true
+		_biz_button.disabled = ally_err != ""
+		_biz_button.text = "Take it over from the %ss  [%s]" % [GameData.FAMILY_SHORT[b.owner_family], Keys.hint("takeover")]
+		_biz_button.tooltip_text = ally_err if ally_err != "" else "It becomes ours as it is; the %ss lose it" % GameData.FAMILY_SHORT[b.owner_family]
+		return
 	var err: String = b.takeover_error(p, main.legal_cash(p))
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""

@@ -182,6 +182,33 @@ func take_over(f: int) -> String:
 	return ""
 
 
+## Whether the business belongs to another family on f's team.
+func is_allys(f: int) -> bool:
+	return owner_family >= 0 and owner_family != f and f >= 0 and main.teams[owner_family] == main.teams[f]
+
+
+## "" if family f could take this business over from its ally now: it is
+## free, but our own crew must be inside and nobody may be fighting over it.
+func ally_takeover_error(f: int) -> String:
+	if not is_allys(f):
+		return "%s doesn't belong to an ally" % business_name
+	if contested:
+		return "Rival crews are fighting over %s" % business_name
+	if inside.size() <= f or inside[f] <= 0:
+		return "Send our crew inside %s first, then take it over" % business_name
+	return ""
+
+
+## Host side: the business changes hands between allies as it is, bought
+## out or not, with the meter full.
+func hand_over(f: int) -> String:
+	var err := ally_takeover_error(f)
+	if err != "":
+		return err
+	set_owner_family(f, status)
+	return ""
+
+
 ## "" if `f` with `money` (clean cash plus the bank) could buy this business out now.
 func takeover_error(f: int, money: float) -> String:
 	if owner_family != f:

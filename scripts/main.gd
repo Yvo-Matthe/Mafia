@@ -91,6 +91,8 @@ var _guard_test := -1
 var _hired_guards := 0  # --hired-guards=N: the guard test hires N guards too
 var _guard_test_state := {}
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
+var _ally_test := "--ally-takeover-test" in OS.get_cmdline_user_args()
+var _ally_test_state := {}
 var _sound_test := "--sound-test" in OS.get_cmdline_user_args()
 ## Test switch: `--clock-test=5` sets the clock to 5 game min/s 10 s into the
 ## match (a joined player asks the host); the host also saves to slot 3.
@@ -1427,6 +1429,50 @@ func _start_bank_test() -> void:
 		print("AUTOPLAY: bank test: %s at %s: deal '%s', deposit '%s'; %s" % [GameData.FAMILY_SHORT[f], k.bank_name, errs[0], errs[1], save_summary()])
 
 
+## Test switch (--ally-takeover-test, needs an ally, e.g. --teams=0,0,1,1):
+## hand one shop to our ally, try to take it over with nobody inside (must
+## fail), send a gangster in, then take it over (must become ours).
+func _step_ally_test() -> void:
+	var st := _ally_test_state
+	if st.is_empty():
+		var ally := -1
+		for f in active_families():
+			if f != local_family and teams[f] == teams[local_family]:
+				ally = f
+				break
+		var crew = null
+		for u in get_units(local_family):
+			if u.type_id != "boss" and not u.is_inside() and not u.in_hq:
+				crew = u
+				break
+		if ally < 0 or crew == null:
+			print("AUTOPLAY: ally takeover test: no ally (%d) or no crew" % ally)
+			get_tree().quit()
+			return
+		var b = null
+		for x in businesses:
+			if x.owner_family == GameData.NEUTRAL and (b == null or x.distance_to(crew.position) < b.distance_to(crew.position)):
+				b = x
+		b.set_owner_family(ally, Business.Status.OWNED)
+		select_business(b)
+		takeover_selected()
+		print("AUTOPLAY: ally takeover test: %s holds %s; empty try -> owner %s, error '%s'" % [GameData.FAMILY_SHORT[ally], b.business_name, b.owner_family, b.ally_takeover_error(local_family)])
+		crew.command_enter(b)
+		st.merge({"b": b, "crew": crew, "ally": ally, "until": match_time + 90.0})
+		return
+	var b = st["b"]
+	if b.inside[local_family] > 0:
+		select_business(b)
+		takeover_selected()
+		await get_tree().process_frame
+		print("AUTOPLAY: ally takeover test: with crew inside -> owner %s (we are %d), status %d, control %d, lot holds %d" % [b.owner_family, local_family, b.status, int(b.control), backlots[b.block].held_count(local_family)])
+		_ally_test = false
+		get_tree().quit()
+	elif match_time > st["until"]:
+		print("AUTOPLAY: ally takeover test: crew never got inside")
+		get_tree().quit()
+
+
 ## Test switch (--deselect-test): click a shop, a bank, a lot and our HQ
 ## twice each; the second click must clear the selection. Then select each
 ## again and click the empty street: that must clear it too.
@@ -1936,10 +1982,15 @@ func _on_business_owner_changed(b, previous: int) -> void:
 	if autoplay or not _city_ready:
 		return
 	if b.owner_family == local_family:
-		hud.notify("%s pays us protection now" % b.business_name)
+		if previous >= 0 and teams[previous] == teams[local_family]:
+			hud.notify("Our allies the %ss handed %s over to us" % [GameData.FAMILY_SHORT[previous], b.business_name])
+		else:
+			hud.notify("%s pays us protection now" % b.business_name)
 	elif previous == local_family:
 		if b.owner_family == GameData.NEUTRAL:
 			hud.notify("We lost our grip on %s" % b.business_name)
+		elif teams[b.owner_family] == teams[local_family]:
+			hud.notify("Our allies the %ss took over %s" % [GameData.FAMILY_SHORT[b.owner_family], b.business_name])
 		else:
 			hud.notify("The %ss muscled us out of %s" % [GameData.FAMILY_SHORT[b.owner_family], b.business_name])
 
@@ -2006,6 +2057,8 @@ func _physics_process(delta: float) -> void:
 		_run_guard_test()
 	if autoplay and _deselect_test and match_time >= 3.0:
 		_run_deselect_test()
+	if autoplay and _ally_test and match_time >= 3.0:
+		_step_ally_test()
 	if autoplay and _sound_test and match_time >= 3.0:
 		_run_sound_test()
 	if autoplay and _bank_test and match_time >= 10.0:
@@ -3114,6 +3167,8 @@ func _do_takeover(family: int, index: int) -> String:
 	if index < 0 or index >= businesses.size():
 		return "No such business"
 	var b = businesses[index]
+	if b.is_allys(family):
+		return b.hand_over(family)
 	var err: String = b.takeover_error(family, legal_cash(family))
 	if err == "":
 		pay_legal(family, b.takeover_cost())
@@ -4033,6 +4088,13 @@ func toggle_renew_selected() -> void:
 func takeover_selected() -> void:
 	var b = selected_business
 	if b == null or game_over:
+		return
+	if b.is_allys(local_family):
+		var ally_err: String = b.ally_takeover_error(local_family)
+		if ally_err != "":
+			hud.notify(ally_err)
+			return
+		request_takeover(b)
 		return
 	var err: String = b.takeover_error(local_family, legal_cash(local_family))
 	if err != "":
