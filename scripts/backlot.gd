@@ -11,7 +11,8 @@ extends Node2D
 var index := 0
 var district := 0
 var rect := Rect2()
-## The businesses around the lot: eight, or seven next to a public building.
+## The businesses around the lot: eight, or seven next to a public building
+## or a standing HQ (a burned HQ's lot joins the ring, see Main.hq_to_business).
 var ring: Array = []
 ## The family running the operation, or NEUTRAL while the lot is vacant.
 var owner_family := GameData.NEUTRAL

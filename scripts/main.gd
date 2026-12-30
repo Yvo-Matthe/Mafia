@@ -84,6 +84,10 @@ var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
 var _sound_test := "--sound-test" in OS.get_cmdline_user_args()
 var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
+## Test switch: burn the second family's HQ early, then send our crew to take
+## the business that opens on its lot.
+var _hq_burn_test := 1 if "--hq-burn-test" in OS.get_cmdline_user_args() else 0
+var _hq_burn_shop = null
 var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args() or "--crowd-test-cops" in OS.get_cmdline_user_args()
 var _crowd: Dictionary = {}
 var _save_test_at := 90.0
@@ -103,6 +107,10 @@ var eliminated: Array = []
 ## Host side: per family, whether its boss has been killed.
 var boss_dead := GameData.per_family(false)
 var _hq_burned := GameData.per_family(false)
+## Families whose burned HQ lot became an ordinary business, in the order it
+## happened: that order is the order the new businesses sit at the end of
+## `businesses`, so saves and clients line them up the same way.
+var hq_shops: Array = []
 ## Seconds until the next payday (streamed to clients). `--short-days` makes
 ## a day one real minute, for testing.
 var day_seconds := 24.0 * 60.0
@@ -379,7 +387,7 @@ func business_at(p: Vector2, reach := GameData.EXTORT_ZONE):
 ## answers clicks like any other shop so it can't give the HQ away.
 func disguise_at(p: Vector2):
 	for h in hqs:
-		if h != null and h._disguise != null and h.family != local_family and not knows_hq(local_family, h.family) and h.covers(p):
+		if h != null and not h.retired and h._disguise != null and h.family != local_family and not knows_hq(local_family, h.family) and h.covers(p):
 			return h._disguise
 	return null
 
@@ -1504,6 +1512,37 @@ func _run_crowd_test() -> void:
 ## Test switch (--hitman-test): 20 s in, the first family hires its hitman
 ## off the HQ and sends him after the nearest police chief; the second
 ## family's hitman goes after the first family's boss.
+func _run_hq_burn_test() -> void:
+	var fams := active_families()
+	var victim: int = fams[1]
+	var me: int = fams[0]
+	if _hq_burn_test == 1:
+		_hq_burn_test = 2
+		var before := businesses.size()
+		var ring_before: int = backlots[hqs[victim]._disguise.block].ring.size()
+		hqs[victim].take_damage(HQ.MAX_HP * 2.0, null)
+		_check_victory()
+		_hq_burn_shop = businesses[-1] if businesses.size() > before else null
+		var b = _hq_burn_shop
+		print("AUTOPLAY: hq-burn-test businesses %d -> %d, ring %d -> %d, shop at lot: %s, HQ still clickable: %s, on minimap as HQ: %s" % [
+			before, businesses.size(), ring_before, backlots[b.block].ring.size() if b != null else -1,
+			business_at(b.center(), 1.0) == b if b != null else false, hqs[victim].covers(hqs[victim].position), not hqs[victim].retired])
+		if b != null:
+			var crew := []
+			for i in 3:
+				var u = spawn_unit(me, "thug", Nav.nearest_walkable(b.door() + Vector2(i * 10, 0)))
+				u.max_hp = 5000.0  # the burned family's crew is still around
+				u.hp = u.max_hp
+				crew.append(u)
+			issue_enter(crew, b)
+	elif _hq_burn_shop != null and int(match_time) % 10 == 0 and int(match_time - get_physics_process_delta_time()) % 10 != 0:
+		var b = _hq_burn_shop
+		print("AUTOPLAY: hq-burn-test %.0fs %s owner %d status %d control %.0f inside %s" % [match_time, b.business_name, b.owner_family, b.status, b.control, str(b.inside)])
+		if b.owner_family == me:
+			print("AUTOPLAY: hq-burn-test PASS: %s took the old %s HQ lot" % [GameData.FAMILY_SHORT[me], GameData.FAMILY_SHORT[victim]])
+			_hq_burn_test = 0
+
+
 func _start_hitman_test() -> void:
 	_hitman_test = false
 	var fams := active_families()
@@ -1853,6 +1892,8 @@ func _physics_process(delta: float) -> void:
 		_start_bank_test()
 	if autoplay and _cop_intel_test and match_time >= 5.0:
 		_run_cop_intel_test()
+	if autoplay and _hq_burn_test > 0 and match_time >= 5.0:
+		_run_hq_burn_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
 		# Test switch: put every gangster on the run once to exercise the police.
 		_wanted_test = false
@@ -1983,6 +2024,7 @@ func _check_victory() -> void:
 		elif not eliminated[f] and hqs[f].hp <= 0.0 and not _hq_burned[f]:
 			_hq_burned[f] = true
 			_announce_hq_burned(f)
+			hq_to_business(f)
 			if online:
 				_net_hq_burned.rpc(f)
 	var alive := {}
@@ -2116,6 +2158,40 @@ func _announce_hq_burned(f: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _net_hq_burned(f: int) -> void:
 	_announce_hq_burned(f)
+	hq_to_business(f)
+
+
+## Once family f's HQ has burned down its lot is just another business on the
+## block: the same shop rivals saw out front while they didn't know it was an
+## HQ, free for anyone to take over (its old family included). It counts for
+## the block's middle lot like the other buildings, so that block now needs
+## all eight again. The new business goes at the end of `businesses`.
+func hq_to_business(f: int) -> void:
+	var h = hqs[f]
+	if h == null or h.retired or h._disguise == null:
+		return
+	var d: Business = h._disguise
+	var b := Business.new()
+	b.setup(businesses.size(), d.district, d.type_id, d.owner_name, Rect2(h.position - h.size / 2.0, h.size), districts[d.district].wealth, h.facing)
+	b.block = d.block
+	b.main = self
+	b.owner_changed.connect(_on_business_owner_changed)
+	world.add_child(b)
+	businesses.append(b)
+	_index_business(b)
+	districts[b.district].businesses.append(b)
+	backlots[b.block].ring.append(b)
+	hq_shops.append(f)
+	if f == local_family and hq_selected:
+		clear_selection()
+	h.retire()
+	# Recount the district and the block: whoever held the other seven no
+	# longer holds the whole block.
+	_on_business_owner_changed(b, GameData.NEUTRAL)
+	if autoplay:
+		print("AUTOPLAY: %s HQ lot is now %s (business %d, block %d has %d buildings)" % [GameData.FAMILY_SHORT[f], b.business_name, b.index, b.block, backlots[b.block].ring.size()])
+	elif _city_ready:
+		hud.notify("The ruins of the %s headquarters reopened as %s, free for the taking" % [GameData.FAMILY_SHORT[f], b.business_name])
 
 
 func _end_match(team: int, reason: String) -> void:
@@ -3040,6 +3116,7 @@ func make_save() -> Dictionary:
 		"boss_dead": boss_dead.duplicate(),
 		"known_hqs": known_hqs.duplicate(),
 		"hq_burned": _hq_burned.duplicate(),
+		"hq_shops": hq_shops.duplicate(),
 		"lots": Array(backlots.map(func(l): return l.pack())),
 		"jail": jail.duplicate(true),
 		"businesses": biz,
@@ -3080,8 +3157,19 @@ func _apply_save(s: Dictionary) -> void:
 	for f in GameData.MAX_FAMILIES:
 		boss_dead[f] = bool(s.get("boss_dead", boss_dead)[f])
 		_hq_burned[f] = bool(s.get("hq_burned", _hq_burned)[f])
-	if int(s["business_count"]) == businesses.size():
-		for i in businesses.size():
+	# Burned HQs became businesses, in the order the save lists them (older
+	# saves don't list them: family order, and their shops start free).
+	var shops: Array = []
+	for f in s.get("hq_shops", []):
+		shops.append(int(f))
+	for f in GameData.MAX_FAMILIES:
+		if _hq_burned[f] and not shops.has(f):
+			shops.append(f)
+	for f in shops:
+		hq_to_business(f)
+	var saved_count := int(s["business_count"])
+	if saved_count <= businesses.size() and saved_count >= businesses.size() - hq_shops.size():
+		for i in saved_count:
 			var b = businesses[i]
 			var e: Array = s["businesses"][i]
 			b.owner_family = int(e[0])
@@ -3089,6 +3177,10 @@ func _apply_save(s: Dictionary) -> void:
 			b.control_family = int(e[2])
 			b.control = float(e[3])
 			b.queue_redraw()
+	if autoplay:
+		for k in hq_shops.size():
+			var b = businesses[businesses.size() - hq_shops.size() + k]
+			print("AUTOPLAY: loaded %s HQ lot as %s, owner %d status %d" % [GameData.FAMILY_SHORT[hq_shops[k]], b.business_name, b.owner_family, b.status])
 	for d in districts:
 		d.recompute()
 	var lots: Array = s.get("lots", [])

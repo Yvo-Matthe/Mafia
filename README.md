@@ -136,7 +136,10 @@ difficulty sets how many cops walk each foot patrol: 1 on Easy, 2 on Medium,
 around an empty lot in the middle. A few blocks give one of those spots
 to a public building instead: a police station in the middle of every
 precinct, the city prison, and City Hall. Nobody can take those over, so on
-such a block the seven businesses are enough to open the middle lot. Businesses run from barbers ($40 an hour)
+such a block the seven businesses are enough to open the middle lot. A
+family's headquarters also takes a spot, but once it burns down the ruin
+reopens as an ordinary business, free for anyone to take, and that block
+needs all eight again. Businesses run from barbers ($40 an hour)
 to casinos ($320+), and richer districts pay more.
 
 **Taking over a business.** Select crew and right-click a business. They walk
