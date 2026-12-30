@@ -72,12 +72,22 @@ var jail_counts := GameData.per_family(0)
 var arrests := 0
 var bribes := 0
 var raids := 0
+## Each family's tallies for the score screen at the end (host side).
+var score := Score.new()
 ## Times the Treasury seized dirty money (host side).
 var seizures := 0
 var _snapshots_sent := 0
 var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
 var _save_test := "--save-test" in OS.get_cmdline_user_args()
 var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
+## Test switch (--score-shot): with autoplay, draw the score screen at the end and save a picture.
+var _score_shot := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--score-shot"))
+## Match seconds before --score-shot ends the match (--score-shot=SECONDS, default 240).
+var _score_shot_time := 240.0
+## Business -> family that held it before it fell back to nobody (host side).
+var _last_holder := {}
+## The score table shown at the end of the match (Score.table).
+var end_score: Array = []
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
@@ -168,6 +178,12 @@ const GRID_CELL := 200.0
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	Sfx.start_street(self)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--score-shot="):
+			_score_shot_time = float(a.get_slice("=", 1))
+	if _score_shot:
+		# Test only: skip drawing until the score screen (needs --fixed-fps; drop this if the game gets GPU particles).
+		RenderingServer.render_loop_enabled = false
 	autoplay = Net.autoplay
 	if not Net.is_online():
 		Net.match_seed = randi()  # new HQ spots every single-player match
@@ -831,9 +847,11 @@ func _launder(f: int) -> void:
 	var n := mini(dirty[f], front_launder_of(f))
 	dirty[f] -= n
 	money[f] += int(n * (1.0 - GameData.FRONT_LAUNDER_CUT))
+	score.add(f, "laundered", n)
 	for k in banks_of(f):
 		n = mini(dirty[f], GameData.BANK_LAUNDER)
 		dirty[f] -= n
+		score.add(f, "laundered", n)
 		savings[f] += int(n * (1.0 - GameData.BANK_LAUNDER_CUT))
 
 
@@ -923,6 +941,7 @@ func _payday() -> void:
 			continue
 		var interest := int(savings[f] * GameData.BANK_INTEREST)
 		savings[f] += interest
+		score.add(f, "clean", interest)
 		if interest > 0 and f == local_family and not autoplay:
 			hud.notify("The bank paid us $%d interest" % interest)
 		var crew := get_units(f).filter(func(u): return u.wage() > 0)
@@ -1312,12 +1331,23 @@ func _prune_kill_marks() -> void:
 		kill_marks.pop_front()
 
 
+## Host side: someone shot a gangster or a cop dead (arrests don't count).
+func on_unit_killed(u, from) -> void:
+	if not is_authority or from == null or not is_instance_valid(from):
+		return
+	var f = from.get("family")
+	if f is int and f >= 0 and f < GameData.MAX_FAMILIES and f != u.family:
+		score.add_type(f, "kills", Score.kind_of(u))
+
+
 func on_unit_died(u) -> void:
 	if is_authority and not week.is_empty():
 		if u.family == GameData.POLICE:
 			week["cops_dead"] += 1
 		elif u.family >= 0 and not eliminated[u.family]:
 			week["dead"][u.family] += 1
+		if u.family >= 0 and u.family < GameData.MAX_FAMILIES and not eliminated[u.family]:
+			score.add_type(u.family, "deaths", Score.kind_of(u))
 	selected.erase(u)
 	_units_by_id.erase(u.net_id)
 	if is_authority and u.type_id == "boss" and not u.arrested and u.family >= 0 and u.family < GameData.MAX_FAMILIES:
@@ -1616,6 +1646,7 @@ func arrest(u) -> void:
 		return
 	arrests += 1
 	u.arrested = true
+	score.add(u.family, "arrested")
 	week["arrests"][u.family] += 1
 	jail.append({"family": u.family, "type": u.type_id, "time": GameData.JAIL_TIME, "gangster": u.skill_state()})
 	jail_counts[u.family] += 1
@@ -1697,6 +1728,7 @@ func bail_selected() -> void:
 func on_chief_killed(i: int, killer: int) -> void:
 	var p: Dictionary = police.precincts[i]
 	week["chiefs"].append("%s of the %s" % [p["chief"], p["name"]])
+	score.add_type(killer, "kills", "chief")
 	if autoplay:
 		print("AUTOPLAY: %s shot %s at %.0fs" % [GameData.FAMILY_SHORT[killer] if killer >= 0 else "someone", p["chief"], match_time])
 		return
@@ -1771,8 +1803,17 @@ func _on_business_owner_changed(b, previous: int) -> void:
 	if is_authority and _city_ready:
 		if b.owner_family >= 0:
 			week["rackets"][b.owner_family] += 1
+			score.add(b.owner_family, "takeovers")
+			# Taking a rival's shop goes through neutral first: remember who held it.
+			var held_by: int = previous if previous >= 0 else _last_holder.get(b, -1)
+			if held_by >= 0 and teams[held_by] != teams[b.owner_family]:
+				score.add(b.owner_family, "taken_from_rivals")
+			_last_holder.erase(b)
 		if previous >= 0:
 			week["lost"][previous] += 1
+			score.add(previous, "lost")
+			if b.owner_family < 0:
+				_last_holder[b] = previous
 	if previous >= 0 and teams[previous] == teams[local_family]:
 		b.seen_owner = b.owner_family  # we know who pushed us out
 		b.seen_status = b.status
@@ -1873,6 +1914,8 @@ func _physics_process(delta: float) -> void:
 		if _snapshot_timer <= 0.0:
 			_snapshot_timer = SNAPSHOT_INTERVAL
 			_send_snapshot()
+	if _score_shot and is_authority and not game_over and match_time > _score_shot_time:
+		_end_match(teams[local_family], "Score test: the match was ended early.")
 	if autoplay and not game_over and match_time > AUTOPLAY_TIME_LIMIT:
 		print("AUTOPLAY RESULT: draw after %.0fs" % match_time)
 		get_tree().quit(0)
@@ -1897,6 +1940,8 @@ func _on_hour() -> void:
 		var clean := clean_income_of(f)
 		money[f] += clean
 		dirty[f] += income_of(f) - clean
+		score.add(f, "clean", clean)
+		score.add(f, "dirty", income_of(f) - clean)
 		_launder(f)
 		_treasury_check(f)
 	if autoplay:
@@ -2119,15 +2164,17 @@ func _net_hq_burned(f: int) -> void:
 
 
 func _end_match(team: int, reason: String) -> void:
+	var t := score.table(self)
 	if online and is_authority and multiplayer.get_peers().size() > 0:
 		_send_snapshot(true)
-		_net_end_match.rpc(team, reason)
-	_show_end(team, reason)
+		_net_end_match.rpc(team, reason, t)
+	_show_end(team, reason, t)
 
 
-func _show_end(team: int, reason: String) -> void:
+func _show_end(team: int, reason: String, table: Array = []) -> void:
 	if game_over:
 		return
+	end_score = table
 	game_over = true
 	winning_team = team
 	get_tree().paused = true
@@ -2137,13 +2184,23 @@ func _show_end(team: int, reason: String) -> void:
 		print("AUTOPLAY RESULT: winner=%s after %.0fs (%s) districts: %s" % [
 			team_name(team) if team >= 0 else "none", match_time, reason, ", ".join(owned)])
 		print("AUTOPLAY POLICE: %d arrests, %d bribes, %d raids, %d cops on the street" % [arrests, bribes, raids, police.cops().size()])
+		print("AUTOPLAY SCORE:\n" + Score.table_text(table))
+		if _score_shot:
+			hud.show_end(team, reason, table)
+			RenderingServer.render_loop_enabled = true
+			for i in 5:
+				await get_tree().process_frame
+			var img := get_viewport().get_texture().get_image()
+			if img != null:
+				img.save_png("user://score_screen.png")
+			print("AUTOPLAY: score screen saved to %s" % ProjectSettings.globalize_path("user://score_screen.png"))
 		if online and is_authority:
 			print("NET: host applied %d orders from joined players" % _orders_received)
 		# Give a reliable end-of-match message time to reach the others.
 		await get_tree().create_timer(0.5).timeout
 		get_tree().quit(0)
 		return
-	hud.show_end(team, reason)
+	hud.show_end(team, reason, table)
 
 
 # --- Pause ------------------------------------------------------------------
@@ -2344,8 +2401,8 @@ func _receive_state(s: Array) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _net_end_match(team: int, reason: String) -> void:
-	_show_end(team, reason)
+func _net_end_match(team: int, reason: String, table: Array = []) -> void:
+	_show_end(team, reason, table)
 
 
 ## On the host: a player who leaves hands their family to the computer.
@@ -2599,6 +2656,8 @@ func _do_bribe(family: int, i: int) -> String:
 	if err == "":
 		bribes += 1
 		week["bribes"] += 1
+		score.add(family, "bribes")
+		score.add(family, "bribe_spent", police.bribe_cost(i, family))
 		police.bribe(i, family)
 	return err
 
@@ -2775,6 +2834,8 @@ func _net_renew(i: int, on: bool) -> void:
 ## Host side: a standing arrangement paid the chief again on its own.
 func on_bribe_renewed(i: int, family: int, cost: int) -> void:
 	bribes += 1
+	score.add(family, "bribes")
+	score.add(family, "bribe_spent", cost)
 	var p: Dictionary = police.precincts[i]
 	if autoplay:
 		print("AUTOPLAY: %s renewed %s for $%d at %.0fs" % [GameData.FAMILY_SHORT[family], p["name"], cost, match_time])
@@ -3035,6 +3096,7 @@ func make_save() -> Dictionary:
 		"arrests": arrests,
 		"bribes": bribes,
 		"raids": raids,
+		"score": score.pack(),
 		"payday_in": payday_in,
 		"paydays": paydays,
 		"boss_dead": boss_dead.duplicate(),
@@ -3064,6 +3126,7 @@ func _apply_save(s: Dictionary) -> void:
 	arrests = int(s["arrests"])
 	bribes = int(s["bribes"])
 	raids = int(s.get("raids", 0))
+	score.unpack(s.get("score", []))
 	seizures = int(s.get("seizures", 0))
 	var bank_owners: Array = s.get("banks", [])
 	if bank_owners.size() == banks.size():
