@@ -175,7 +175,7 @@ func _build() -> void:
 	clock_label.custom_minimum_size = Vector2(80, 0)
 	_clock_speed = OptionButton.new()
 	for sp in GameData.CLOCK_SPEEDS:
-		_clock_speed.add_item("1 hour = %s" % GameData.clock_hour_text(sp))
+		_clock_speed.add_item("1 day = %s" % GameData.clock_day_text(sp))
 	_clock_speed.tooltip_text = "How fast the city clock runs: %s game minutes per real second. A day has 24 hours.\nIt can be changed during the match from the Game menu." % ", ".join(GameData.CLOCK_SPEEDS.map(func(v): return str(v)))
 	_clock_speed.item_selected.connect(func(idx):
 		Net.clock_speed = idx

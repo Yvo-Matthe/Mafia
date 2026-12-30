@@ -188,6 +188,7 @@ func _ready() -> void:
 		elif arg.begins_with("--clock-speed="):
 			clock_speed = float(arg.substr(14))  # any speed, for testing
 	day_seconds = 60.0 if "--short-days" in OS.get_cmdline_user_args() else 24.0 * seconds_per_hour()
+	GameData.set_econ(clock_speed)
 	payday_in = day_seconds
 	_reset_week()
 	online = Net.is_online()
@@ -688,13 +689,14 @@ func _net_clock_speed(speed: float, f: int) -> void:
 func _apply_clock_speed(speed: float, f := -1) -> void:
 	var old_day := day_seconds
 	clock_speed = speed
+	GameData.set_econ(clock_speed)
 	if not "--short-days" in OS.get_cmdline_user_args():
 		day_seconds = 24.0 * seconds_per_hour()
 		payday_in *= day_seconds / old_day  # the same share of the day is left
 	Net.clock_speed = clock_speed_index()
 	if hud != null and f >= 0:
 		var who := "We" if f == local_family else "The %s player" % GameData.FAMILY_SHORT[f]
-		hud.notify("%s set the city clock to %s game minutes per second (1 hour = %s)." % [who, str(clock_speed), GameData.clock_hour_text(clock_speed)])
+		hud.notify("%s set the city clock to %s game minutes per second (1 day = %s)." % [who, str(clock_speed), GameData.clock_day_text(clock_speed)])
 	if autoplay:
 		print("AUTOPLAY: clock speed %s game min per s at %.0fs (by %s), payday in %.0fs" % [clock_speed, match_time, GameData.FAMILY_SHORT[f] if f >= 0 else "save", payday_in])
 
@@ -884,7 +886,7 @@ func front_launder_of(f: int) -> int:
 	var n := businesses_held(f, true) * GameData.FRONT_LAUNDER
 	if hqs[f] != null and hqs[f].hp > 0.0:
 		n += GameData.HQ_LAUNDER
-	return n
+	return GameData.hourly(n)
 
 
 ## Banks whose manager launders for family f.
@@ -894,7 +896,7 @@ func banks_of(f: int) -> Array:
 
 ## Dirty dollars the family can wash per hour, fronts and banks together.
 func launder_capacity(f: int) -> int:
-	return front_launder_of(f) + banks_of(f).size() * GameData.BANK_LAUNDER
+	return front_launder_of(f) + banks_of(f).size() * GameData.hourly(GameData.BANK_LAUNDER)
 
 
 ## Host side, on the hour: fronts wash dirty money into clean cash, bought
@@ -904,7 +906,7 @@ func _launder(f: int) -> void:
 	dirty[f] -= n
 	money[f] += int(n * (1.0 - GameData.FRONT_LAUNDER_CUT))
 	for k in banks_of(f):
-		n = mini(dirty[f], GameData.BANK_LAUNDER)
+		n = mini(dirty[f], GameData.hourly(GameData.BANK_LAUNDER))
 		dirty[f] -= n
 		savings[f] += int(n * (1.0 - GameData.BANK_LAUNDER_CUT))
 
@@ -916,7 +918,7 @@ func _treasury_check(f: int) -> void:
 		return
 	if police.precincts[police.precinct_at(hqs[f].position)]["payroll"] == f:
 		return
-	if randf() >= GameData.SEIZE_CHANCE:
+	if randf() >= GameData.SEIZE_CHANCE * GameData.econ:
 		return
 	var n := int(dirty[f] * GameData.SEIZE_SHARE)
 	dirty[f] -= n
@@ -945,13 +947,13 @@ func income_breakdown(family: int) -> Dictionary:
 	for l in backlots:
 		out["illegal"] += l.income_for(family)
 	if hqs[family] != null and hqs[family].hp > 0.0:
-		out["hq"] = GameData.HQ_INCOME
+		out["hq"] = GameData.hourly(GameData.HQ_INCOME)
 	for b in businesses:
 		if b.owner_family == family:
 			out["owned" if b.status == Business.Status.OWNED else "protection"] += b.income()
 	for d in districts:
 		if d.controller == family:
-			out["bonus"] += d.bonus
+			out["bonus"] += GameData.hourly(d.bonus)
 	return out
 
 
@@ -993,7 +995,7 @@ func _payday() -> void:
 	for f in active_families():
 		if eliminated[f]:
 			continue
-		var interest := int(savings[f] * GameData.BANK_INTEREST)
+		var interest := int(savings[f] * GameData.BANK_INTEREST * GameData.econ)
 		savings[f] += interest
 		if interest > 0 and f == local_family and not autoplay:
 			hud.notify("The bank paid us $%d interest" % interest)
@@ -1972,7 +1974,7 @@ func _on_hour() -> void:
 	for l in backlots:
 		l.tick_hour()
 		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
-			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"] and police.start_raid(l):
+			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"] * GameData.econ and police.start_raid(l):
 				_announce_lot(l, "A police raid is on its way to the %s %s in %s. Stop the squad or it shuts for %d hours" % [
 					GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
 				_ping_family(l.owner_family, l.center())

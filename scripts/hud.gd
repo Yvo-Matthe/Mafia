@@ -458,7 +458,7 @@ func _refresh_menu_labels() -> void:
 				label += "    [%s]" % Keys.hint(it[2])
 			if it[0].begins_with("clock_") and it[0].substr(6).is_valid_int():
 				var sp: float = GameData.CLOCK_SPEEDS[int(it[0].substr(6))]
-				pm.add_radio_check_item("    Clock: 1 hour = %s  (%s game min per second)" % [GameData.clock_hour_text(sp), str(sp)], i)
+				pm.add_radio_check_item("    Clock: 1 day = %s  (%s game min per second)" % [GameData.clock_day_text(sp), str(sp)], i)
 				continue
 			pm.add_item(label, i)
 
@@ -1013,7 +1013,7 @@ func _refresh_territory() -> void:
 				rivals.append("%s %d" % [GameData.FAMILY_SHORT[f], d.shown_held_by(f)])
 		_label(_territory_grid, 14, Color(0.85, 0.7, 0.7)).text = ", ".join(rivals) if not rivals.is_empty() else "-"
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
-		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [d.bonus, "  (ours)" if d.controller == p else ""]
+		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [GameData.hourly(d.bonus), "  (ours)" if d.controller == p else ""]
 	var parts: Dictionary = main.income_breakdown(p)
 	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  Back-room rackets $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per hour\nOnly owned businesses pay clean money ($%d). The rest is dirty: our fronts and %d bought bank(s) launder up to $%d of it an hour.\nBusinesses: %d of %d (%d owned)  ·  Whole blocks: %d (%d rackets)  ·  Districts run: %d of %d" % [
 		parts["protection"], parts["owned"], parts["illegal"], parts["bonus"], parts["hq"], main.income_of(p), main.clean_income_of(p), main.banks_of(p).size(), main.launder_capacity(p),
@@ -1151,7 +1151,7 @@ func _update_precinct_panel() -> void:
 	lines.append("crew here, even wanted ones, and kills here add no heat. Shooting a cop")
 	lines.append("ends the deal. Shoot a rival's chief to end theirs, but expect a manhunt.")
 	_biz_info.text = "\n".join(lines)
-	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else GameData.BRIBE_COST
+	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else maxi(10, int(round(GameData.BRIBE_COST * GameData.econ / 10.0)) * 10)
 	var err: String = main.police.bribe_error(i, p, main.cash(p))
 	_biz_button.visible = true
 	_biz_button.disabled = err != ""
@@ -1175,7 +1175,7 @@ func _update_lot_panel() -> void:
 			lines.append("We hold all %d businesses around it. Start a racket here:" % l.ring.size())
 			for k in GameData.ILLEGAL_ORDER:
 				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
-				lines.append("%s: $%d per hour, %d%% raid risk each hour" % [info["name"], roundi(info["income"] * l.wealth), roundi(info["raid"] * 100.0)])
+				lines.append("%s: $%d per hour, %s raid risk each hour" % [info["name"], GameData.hourly(info["income"] * l.wealth), _pct_text(info["raid"] * GameData.econ)])
 			lines.append("Numbers and Gambling dens earn %d%% more with one of our Distilleries" % roundi((GameData.SUPPLIED_MULT - 1.0) * 100.0))
 			lines.append("behind them (each supplies %d dens), %d%% less without." % [GameData.DISTILLERY_SUPPLIES, roundi((1.0 - GameData.UNSUPPLIED_MULT) * 100.0)])
 			lines.append("Pay off the precinct chief and the cops won't raid it.")
@@ -1201,7 +1201,7 @@ func _update_lot_panel() -> void:
 			lines.append("Earns nothing until its family holds the whole block again")
 		if l.owner_family != p:
 			lines.append("Take all %d businesses around it and it's ours" % l.ring.size())
-		lines.append("%d%% chance of a raid each hour unless the precinct chief is paid" % roundi(GameData.ILLEGAL_TYPES[l.kind]["raid"] * 100.0))
+		lines.append("%s chance of a raid each hour unless the precinct chief is paid" % _pct_text(GameData.ILLEGAL_TYPES[l.kind]["raid"] * GameData.econ))
 	_biz_info.text = "\n".join(lines)
 	_lot_row.visible = l.kind == "" and l.holder() == p
 	for k in _lot_buttons:
@@ -1236,15 +1236,15 @@ func _update_bank_panel() -> void:
 	var p: int = main.local_family
 	_biz_title.text = k.bank_name
 	var lines := []
-	lines.append("Our account: $%s clean, safe from everything, %d%% interest each payday" % [GameData.money_text(main.savings[p]), roundi(GameData.BANK_INTEREST * 100.0)])
+	lines.append("Our account: $%s clean, safe from everything, %s interest each payday" % [GameData.money_text(main.savings[p]), _pct_text(GameData.BANK_INTEREST * GameData.econ)])
 	lines.append("We buy businesses from it by cheque. The bank only takes clean money.")
 	if k.launderer == p:
-		lines.append("The manager is ours: he washes up to $%d of dirty money an hour" % GameData.BANK_LAUNDER)
+		lines.append("The manager is ours: he washes up to $%d of dirty money an hour" % GameData.hourly(GameData.BANK_LAUNDER))
 		lines.append("into our account, keeping %d%%." % roundi(GameData.BANK_LAUNDER_CUT * 100.0))
 	elif k.launderer >= 0:
 		lines.append("The manager washes money for the %ss. We can buy him away." % GameData.FAMILY_SHORT[k.launderer])
 	else:
-		lines.append("Buy the manager and he washes up to $%d of our dirty money an hour" % GameData.BANK_LAUNDER)
+		lines.append("Buy the manager and he washes up to $%d of our dirty money an hour" % GameData.hourly(GameData.BANK_LAUNDER))
 		lines.append("into our account, keeping %d%%." % roundi(GameData.BANK_LAUNDER_CUT * 100.0))
 	lines.append("One of our crew has to be at the door: right-click near it to send them.")
 	_biz_info.text = "\n".join(lines)
@@ -1306,7 +1306,7 @@ func _update_business_panel() -> void:
 	_biz_title.text = b.business_name
 	var lines := [
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
-		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost()],
+		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.hourly_takings(), b.protection(), b.takeover_cost()],
 	]
 	for ch in main.police.chiefs:
 		if ch.home_business == b and ch.hp > 0.0:
@@ -1332,7 +1332,7 @@ func _update_business_panel() -> void:
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
 	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(), Keys.hint("takeover")]
-	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
+	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.hourly_takings(), b.protection()]
 
 
 func _panel_style() -> StyleBoxFlat:
@@ -1696,3 +1696,8 @@ func _toggle_pick_all() -> void:
 	var inside: Array = main.units_in_hq(main.local_family)
 	main.hq_picked = [] if main.hq_picked.size() == inside.size() else inside.duplicate()
 	_update_in_hq_list()
+
+
+## A chance as a percentage, with one decimal when it is small: "7%", "1.4%".
+static func _pct_text(p: float) -> String:
+	return ("%.1f%%" % (p * 100.0)) if p < 0.1 else ("%d%%" % roundi(p * 100.0))
