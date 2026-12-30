@@ -290,6 +290,7 @@ func _physics_process(delta: float) -> void:
 			var c: Array = queue.pop_front()
 			var spawn_at := door() + Vector2(randf_range(-12, 12), randf_range(-12, 12)) * Vector2(absf(facing.y), absf(facing.x))
 			var u = main.spawn_unit(family, c[0], Nav.nearest_walkable(spawn_at))
+			main.score.add_type(family, "hired", c[0])
 			u.apply_skill_state({"name_id": c[1], "skills": c[2]})
 			u.command_move(rally_point + Vector2(randf_range(-30, 30), randf_range(-30, 30)))
 

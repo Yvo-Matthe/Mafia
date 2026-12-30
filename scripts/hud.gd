@@ -57,6 +57,8 @@ var _paused_save: Button
 var _end_panel: PanelContainer
 var _end_title: Label
 var _end_reason: Label
+var _score_scroll: ScrollContainer
+var _score_grid: GridContainer
 var _minimap: Control
 ## Extra height of the top bar when rival families need a second row.
 var _top_extra := 0
@@ -360,7 +362,10 @@ func _ready() -> void:
 	_end_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_end_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_end_panel.visible = false
-	_end_panel.add_theme_stylebox_override("panel", _panel_style())
+	var end_style := _panel_style()
+	end_style.bg_color.a = 0.97  # the score table must read cleanly over the city
+	end_style.set_content_margin_all(18)
+	_end_panel.add_theme_stylebox_override("panel", end_style)
 	root.add_child(_end_panel)
 	var end_box := VBoxContainer.new()
 	end_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -368,6 +373,14 @@ func _ready() -> void:
 	_end_panel.add_child(end_box)
 	_end_title = _label(end_box, 44)
 	_end_reason = _label(end_box, 20)
+	_score_scroll = ScrollContainer.new()
+	_score_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_score_scroll.visible = false
+	end_box.add_child(_score_scroll)
+	_score_grid = GridContainer.new()
+	_score_grid.add_theme_constant_override("h_separation", 22)
+	_score_grid.add_theme_constant_override("v_separation", 2)
+	_score_scroll.add_child(_score_grid)
 	var again := Button.new()
 	_key_button(again, "Back to menu" if main.online else "Play again", "restart")
 	again.focus_mode = Control.FOCUS_NONE
@@ -1593,10 +1606,13 @@ func show_eliminated() -> void:
 		_end_reason.text = "Your boss is dead. The war goes on without you."
 	else:
 		_end_reason.text = "Your boss is dead, but the %ss fight on. If they win, so do you." % GameData.FAMILY_SHORT[allies[0]]
+	# The host keeps the tallies, so it can show the score so far; the
+	# others see the full table when the match ends.
+	_fill_score(main.score.table(main) if main.is_authority else [])
 	_end_panel.visible = true
 
 
-func show_end(team: int, reason: String) -> void:
+func show_end(team: int, reason: String, table: Array = []) -> void:
 	_paused.visible = false
 	if team < 0:
 		_end_title.text = "Match over."
@@ -1610,7 +1626,66 @@ func show_end(team: int, reason: String) -> void:
 		var lead: int = main.local_family if won else main.active_families().filter(func(f): return main.teams[f] == team)[0]
 		_end_title.add_theme_color_override("font_color", GameData.FAMILY_COLORS[lead].lightened(0.3))
 	_end_reason.text = reason + "\nTime: %d:%02d" % [int(main.match_time) / 60, int(main.match_time) % 60]
+	_fill_score(table)
 	_end_panel.visible = true
+
+
+## The score screen: one column per family (ours first), one line per
+## Score.ROWS entry; kills, deaths and hires are split by unit type.
+func _fill_score(table: Array) -> void:
+	for c in _score_grid.get_children():
+		_score_grid.remove_child(c)
+		c.queue_free()
+	_score_scroll.visible = not table.is_empty()
+	if table.is_empty():
+		return
+	var cols := table.duplicate()
+	cols.sort_custom(func(a, b): return a["family"] == main.local_family and b["family"] != main.local_family)
+	_score_grid.columns = cols.size() + 1
+	var dim := Color(0.62, 0.62, 0.62)
+	_score_cell("", 16, dim)
+	for e in cols:
+		var f: int = e["family"]
+		var head: String = "You" if f == main.local_family else GameData.FAMILY_SHORT[f]
+		if e.get("eliminated", false):
+			head += " (out)"
+		_score_cell(head, 17, GameData.FAMILY_COLORS[f].lightened(0.3), true)
+	for r in Score.ROWS:
+		if r.has("header"):
+			_score_cell(r["header"].to_upper(), 14, Color(0.85, 0.72, 0.42))
+			for e in cols:
+				_score_cell("", 14, dim)
+			continue
+		var big: bool = r.get("bold", false)
+		_score_cell(r["label"], 18 if big else 15, Color(1, 0.92, 0.6) if big else Color(0.9, 0.9, 0.9))
+		for e in cols:
+			var v := int(e["values"].get(r["key"], 0))
+			var t := ("$" + GameData.money_text(v)) if r.get("money", false) else str(v)
+			_score_cell(t, 18 if big else 15, Color(1, 0.92, 0.6) if big else Color(0.92, 0.92, 0.92), true)
+		if not r.has("types"):
+			continue
+		var kinds := []
+		for e in cols:
+			for k in e["types"].get(r["key"], {}):
+				if not kinds.has(k):
+					kinds.append(k)
+		kinds.sort_custom(func(a, b): return Score.TYPE_ORDER.find(a) < Score.TYPE_ORDER.find(b))
+		for k in kinds:
+			_score_cell("    " + Score.kind_label(k, 2), 13, dim)
+			for e in cols:
+				var n := int(e["types"].get(r["key"], {}).get(k, 0))
+				_score_cell(str(n) if n > 0 else "-", 13, dim, true)
+	await get_tree().process_frame
+	var vp := get_viewport().get_visible_rect().size
+	_score_scroll.custom_minimum_size = Vector2(minf(_score_grid.size.x + 16, vp.x - 80), minf(_score_grid.size.y + 4, vp.y - 280))
+
+
+func _score_cell(text: String, font_size: int, color: Color, right := false) -> void:
+	var l := _label(_score_grid, font_size, color)
+	l.text = text
+	if right:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		l.custom_minimum_size.x = 70
 
 
 ## The hitman sits apart from the board: one at a time, at a steep price.
