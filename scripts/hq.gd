@@ -105,8 +105,25 @@ func shown_as_hq() -> bool:
 	return main.knows_hq(main.local_family, family)
 
 
+## Set once the burned HQ's lot has become an ordinary business (see
+## Main.hq_to_business): the HQ is gone from the map, nothing is drawn or
+## clicked here any more, and the family keeps the node only as a record.
+var retired := false
+
+
+func retire() -> void:
+	retired = true
+	repairing = false
+	selected = false
+	visible = false
+	if _disguise != null:
+		if main.selected_business == _disguise:
+			main.select_business(null)
+		_disguise.visible = false
+
+
 func _show_disguise() -> void:
-	if _disguise == null:
+	if _disguise == null or retired:
 		return
 	_disguise.visible = not shown_as_hq()
 	if not _disguise.visible and main.selected_business == _disguise:
@@ -120,7 +137,7 @@ func door() -> Vector2:
 
 ## Whether world point p is on the building.
 func covers(p: Vector2) -> bool:
-	return Rect2(position - size / 2.0, size).has_point(p)
+	return not retired and Rect2(position - size / 2.0, size).has_point(p)
 
 
 ## Host side: a fresh candidate of type `t` for its slot on the board, as
@@ -273,6 +290,7 @@ func _physics_process(delta: float) -> void:
 			var c: Array = queue.pop_front()
 			var spawn_at := door() + Vector2(randf_range(-12, 12), randf_range(-12, 12)) * Vector2(absf(facing.y), absf(facing.x))
 			var u = main.spawn_unit(family, c[0], Nav.nearest_walkable(spawn_at))
+			main.score.add_type(family, "hired", c[0])
 			u.apply_skill_state({"name_id": c[1], "skills": c[2]})
 			u.command_move(rally_point + Vector2(randf_range(-30, 30), randf_range(-30, 30)))
 
@@ -319,6 +337,8 @@ func _update_repair(delta: float) -> void:
 
 
 func _draw() -> void:
+	if retired:
+		return
 	if not main.knows_hq(main.local_family, family):
 		return  # somewhere out there, but we don't know where
 	var col: Color = GameData.FAMILY_COLORS[family]

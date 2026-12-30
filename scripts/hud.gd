@@ -57,6 +57,8 @@ var _paused_save: Button
 var _end_panel: PanelContainer
 var _end_title: Label
 var _end_reason: Label
+var _score_scroll: ScrollContainer
+var _score_grid: GridContainer
 var _minimap: Control
 ## Extra height of the top bar when rival families need a second row.
 var _top_extra := 0
@@ -68,11 +70,20 @@ var _biz_info: Label
 ## Health bar in the info panel, shown for a selected gangster or cop.
 var _hp_bar: ProgressBar
 var _biz_button: Button
+var _guards_button: Button
+var _guard_row: HBoxContainer
+var _hire_guard_button: Button
+var _dismiss_guard_button: Button
 var _renew_button: CheckButton
 var _lot_row: HBoxContainer
 var _lot_buttons := {}  # operation kind -> Button
 var _bank_row: HBoxContainer
 var _bank_buttons := {}  # "deposit" / "withdraw" -> Button
+## City Hall panel: one row per ward (label + bribe + campaign buttons) and
+## the permit buttons. Filled the first time it is shown.
+var _hall_box: VBoxContainer
+var _hall_rows: Array = []  # [Label, bribe Button, campaign Button] per ward
+var _permit_buttons: Array = []
 ## Shown whenever one of our crew stands at a bank door.
 var _bank_bar: PanelContainer
 var _bank_bar_label: Label
@@ -161,7 +172,7 @@ func _ready() -> void:
 	screens.add_child(_out_btn)
 	_repair_btn = Button.new()
 	_key_button(_repair_btn, "Repair HQ", "repair_hq")
-	_repair_btn.tooltip_text = "Builders patch up the headquarters for $%d per point of damage, %d points a second, paid from dirty money first. They down tools while the HQ is under fire and stop when it is whole or the money runs out. A burned-down HQ can't be repaired." % [int(GameData.HQ_REPAIR_COST), int(GameData.HQ_REPAIR_RATE)]
+	_repair_btn.tooltip_text = "Builders patch up the headquarters for $%d per point of damage, %d points a second, paid from dirty money first. They down tools while the HQ is under fire and stop when it is whole or the money runs out. A burned-down HQ can't be repaired: its lot reopens as an ordinary business anyone can take." % [int(GameData.HQ_REPAIR_COST), int(GameData.HQ_REPAIR_RATE)]
 	_repair_btn.focus_mode = Control.FOCUS_NONE
 	_repair_btn.pressed.connect(func(): main.request_repair_hq())
 	_repair_btn.visible = false
@@ -351,7 +362,10 @@ func _ready() -> void:
 	_end_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_end_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_end_panel.visible = false
-	_end_panel.add_theme_stylebox_override("panel", _panel_style())
+	var end_style := _panel_style()
+	end_style.bg_color.a = 0.97  # the score table must read cleanly over the city
+	end_style.set_content_margin_all(18)
+	_end_panel.add_theme_stylebox_override("panel", end_style)
 	root.add_child(_end_panel)
 	var end_box := VBoxContainer.new()
 	end_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -359,6 +373,14 @@ func _ready() -> void:
 	_end_panel.add_child(end_box)
 	_end_title = _label(end_box, 44)
 	_end_reason = _label(end_box, 20)
+	_score_scroll = ScrollContainer.new()
+	_score_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_score_scroll.visible = false
+	end_box.add_child(_score_scroll)
+	_score_grid = GridContainer.new()
+	_score_grid.add_theme_constant_override("h_separation", 22)
+	_score_grid.add_theme_constant_override("v_separation", 2)
+	_score_scroll.add_child(_score_grid)
 	var again := Button.new()
 	_key_button(again, "Back to menu" if main.online else "Play again", "restart")
 	again.focus_mode = Control.FOCUS_NONE
@@ -385,6 +407,14 @@ const MENU_ITEMS := {
 		["quick_save", "Quick save", "quick_save"],
 		["quick_load", "Quick load", "quick_load"],
 		["-", "", ""],
+		["clock_faster", "City clock faster", "clock_faster"],
+		["clock_slower", "City clock slower", "clock_slower"],
+		["clock_0", "", ""],
+		["clock_1", "", ""],
+		["clock_2", "", ""],
+		["clock_3", "", ""],
+		["clock_4", "", ""],
+		["-", "", ""],
 		["mute", "Sound on / off", "mute"],
 		["controls", "Settings: controls and sound...", ""],
 		["-", "", ""],
@@ -396,11 +426,13 @@ const MENU_ITEMS := {
 		["home", "Camera to our HQ", "home"],
 		["boss", "Select the boss", "boss"],
 		["find_bank", "Camera to the next bank", "find_bank"],
+		["city_hall", "Camera to City Hall", ""],
 	],
 	"Help": [
 		["help_skills", "Skills explained...", "help"],
 		["help_types", "Gangster types...", ""],
 		["help_money", "Money and banks...", ""],
+		["help_politics", "City Hall: mayors, governor, elections...", ""],
 		["help_keys", "Keys and mouse...", ""],
 	],
 }
@@ -448,6 +480,10 @@ func _refresh_menu_labels() -> void:
 				label = "Leave the match"
 			if it[2] != "":
 				label += "    [%s]" % Keys.hint(it[2])
+			if it[0].begins_with("clock_") and it[0].substr(6).is_valid_int():
+				var sp: float = GameData.CLOCK_SPEEDS[int(it[0].substr(6))]
+				pm.add_radio_check_item("    Clock: 1 day = %s  (%s game min per second)" % [GameData.clock_day_text(sp), str(sp)], i)
+				continue
 			pm.add_item(label, i)
 
 
@@ -469,11 +505,21 @@ func _refresh_menu(title: String) -> void:
 				why = main.load_error("quick")
 			"boss":
 				why = "" if main.boss_of(main.local_family) != null else "Our boss is gone."
+			"clock_faster":
+				why = "The clock is already at its fastest." if main.clock_speed_index() == GameData.CLOCK_SPEEDS.size() - 1 else ""
+			"clock_slower":
+				why = "The clock is already at its slowest." if main.clock_speed_index() == 0 else ""
+		if items[id][0].begins_with("clock_") and items[id][0].substr(6).is_valid_int():
+			pm.set_item_checked(idx, int(items[id][0].substr(6)) == main.clock_speed_index())
 		pm.set_item_disabled(idx, why != "")
 		pm.set_item_tooltip(idx, why)
 
 
 func _on_menu_item(id: int, title: String) -> void:
+	var cmd: String = MENU_ITEMS[title][id][0]
+	if cmd.begins_with("clock_") and cmd.substr(6).is_valid_int():
+		main.set_clock_speed(GameData.CLOCK_SPEEDS[int(cmd.substr(6))])
+		return
 	match MENU_ITEMS[title][id][0]:
 		"pause":
 			main.toggle_pause()
@@ -483,6 +529,10 @@ func _on_menu_item(id: int, title: String) -> void:
 			main.quick_save()
 		"quick_load":
 			main.load_from("quick")
+		"clock_faster":
+			main.step_clock_speed(1)
+		"clock_slower":
+			main.step_clock_speed(-1)
 		"mute":
 			Sfx.toggle_mute()
 			notify("Sound off" if Sfx.muted else "Sound on")
@@ -506,6 +556,11 @@ func _on_menu_item(id: int, title: String) -> void:
 			open_help(HelpPanel.TAB_TYPES)
 		"help_money":
 			open_help(HelpPanel.TAB_MONEY)
+		"help_politics":
+			open_help(HelpPanel.TAB_POLITICS)
+		"city_hall":
+			main.center_camera(main.city_hall.hall_rect.get_center())
+			main.select_hall("hall")
 		"help_keys":
 			open_help(HelpPanel.TAB_KEYS)
 
@@ -687,6 +742,22 @@ func _build_business_panel(root: Control) -> void:
 	_biz_button.focus_mode = Control.FOCUS_NONE
 	_biz_button.pressed.connect(_on_panel_button)
 	col.add_child(_biz_button)
+	_guards_button = Button.new()
+	_guards_button.focus_mode = Control.FOCUS_NONE
+	_guards_button.pressed.connect(func(): main.guards_out_selected())
+	_guards_button.visible = false
+	col.add_child(_guards_button)
+	_guard_row = HBoxContainer.new()
+	_guard_row.visible = false
+	col.add_child(_guard_row)
+	_hire_guard_button = Button.new()
+	_hire_guard_button.focus_mode = Control.FOCUS_NONE
+	_hire_guard_button.pressed.connect(func(): main.hire_guard_selected())
+	_guard_row.add_child(_hire_guard_button)
+	_dismiss_guard_button = Button.new()
+	_dismiss_guard_button.focus_mode = Control.FOCUS_NONE
+	_dismiss_guard_button.pressed.connect(func(): main.dismiss_guard_selected())
+	_guard_row.add_child(_dismiss_guard_button)
 	_renew_button = CheckButton.new()
 	_renew_button.focus_mode = Control.FOCUS_NONE
 	_renew_button.text = "Keep him on the payroll: pay again when the deal runs out  [%s]" % Keys.hint("renew")
@@ -716,6 +787,9 @@ func _build_business_panel(root: Control) -> void:
 		b.pressed.connect(func(): main.bank_selected(action))
 		_bank_row.add_child(b)
 		_bank_buttons[action] = b
+	_hall_box = VBoxContainer.new()
+	_hall_box.visible = false
+	col.add_child(_hall_box)
 	_build_bank_bar(root)
 
 
@@ -987,7 +1061,7 @@ func _refresh_territory() -> void:
 				rivals.append("%s %d" % [GameData.FAMILY_SHORT[f], d.shown_held_by(f)])
 		_label(_territory_grid, 14, Color(0.85, 0.7, 0.7)).text = ", ".join(rivals) if not rivals.is_empty() else "-"
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
-		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [d.bonus, "  (ours)" if d.controller == p else ""]
+		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [GameData.hourly(d.bonus), "  (ours)" if d.controller == p else ""]
 	var parts: Dictionary = main.income_breakdown(p)
 	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  Back-room rackets $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per hour\nOnly owned businesses pay clean money ($%d). The rest is dirty: our fronts and %d bought bank(s) launder up to $%d of it an hour.\nBusinesses: %d of %d (%d owned)  ·  Whole blocks: %d (%d rackets)  ·  Districts run: %d of %d" % [
 		parts["protection"], parts["owned"], parts["illegal"], parts["bonus"], parts["hq"], main.income_of(p), main.clean_income_of(p), main.banks_of(p).size(), main.launder_capacity(p),
@@ -995,7 +1069,11 @@ func _refresh_territory() -> void:
 
 
 func _on_panel_button() -> void:
-	if main.prison_selected:
+	if main.selected_hall == "state":
+		main.request_city("bribe", -1)
+	elif main.selected_lot != null:
+		main.request_city("tip", main.selected_lot.index)
+	elif main.prison_selected:
 		main.bail_selected()
 	elif main.selected_bank != null:
 		main.bank_selected("deal")
@@ -1125,7 +1203,7 @@ func _update_precinct_panel() -> void:
 	lines.append("crew here, even wanted ones, and kills here add no heat. Shooting a cop")
 	lines.append("ends the deal. Shoot a rival's chief to end theirs, but expect a manhunt.")
 	_biz_info.text = "\n".join(lines)
-	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else GameData.BRIBE_COST
+	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else maxi(10, int(round(GameData.BRIBE_COST * GameData.econ / 10.0)) * 10)
 	var err: String = main.police.bribe_error(i, p, main.cash(p))
 	_biz_button.visible = true
 	_biz_button.disabled = err != ""
@@ -1141,7 +1219,7 @@ func _update_lot_panel() -> void:
 	var l = main.selected_lot
 	var p: int = main.local_family
 	var dname: String = main.districts[l.district].district_name
-	_biz_button.visible = false
+	_biz_button.visible = l.kind != "" and main.is_enemy(p, l.owner_family)
 	var lines := []
 	if l.kind == "":
 		_biz_title.text = "Vacant lot in %s" % dname
@@ -1149,7 +1227,7 @@ func _update_lot_panel() -> void:
 			lines.append("We hold all %d businesses around it. Start a racket here:" % l.ring.size())
 			for k in GameData.ILLEGAL_ORDER:
 				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
-				lines.append("%s: $%d per hour, %d%% raid risk each hour" % [info["name"], roundi(info["income"] * l.wealth), roundi(info["raid"] * 100.0)])
+				lines.append("%s: $%d per hour, %s raid risk each hour" % [info["name"], GameData.hourly(info["income"] * l.wealth), _pct_text(info["raid"] * GameData.econ)])
 			lines.append("Numbers and Gambling dens earn %d%% more with one of our Distilleries" % roundi((GameData.SUPPLIED_MULT - 1.0) * 100.0))
 			lines.append("behind them (each supplies %d dens), %d%% less without." % [GameData.DISTILLERY_SUPPLIES, roundi((1.0 - GameData.UNSUPPLIED_MULT) * 100.0)])
 			lines.append("Pay off the precinct chief and the cops won't raid it.")
@@ -1175,7 +1253,7 @@ func _update_lot_panel() -> void:
 			lines.append("Earns nothing until its family holds the whole block again")
 		if l.owner_family != p:
 			lines.append("Take all %d businesses around it and it's ours" % l.ring.size())
-		lines.append("%d%% chance of a raid each hour unless the precinct chief is paid" % roundi(GameData.ILLEGAL_TYPES[l.kind]["raid"] * 100.0))
+		lines.append("%s chance of a raid each hour unless the precinct chief is paid" % _pct_text(GameData.ILLEGAL_TYPES[l.kind]["raid"] * GameData.econ))
 	_biz_info.text = "\n".join(lines)
 	_lot_row.visible = l.kind == "" and l.holder() == p
 	for k in _lot_buttons:
@@ -1210,15 +1288,15 @@ func _update_bank_panel() -> void:
 	var p: int = main.local_family
 	_biz_title.text = k.bank_name
 	var lines := []
-	lines.append("Our account: $%s clean, safe from everything, %d%% interest each payday" % [GameData.money_text(main.savings[p]), roundi(GameData.BANK_INTEREST * 100.0)])
+	lines.append("Our account: $%s clean, safe from everything, %s interest each payday" % [GameData.money_text(main.savings[p]), _pct_text(GameData.BANK_INTEREST * GameData.econ)])
 	lines.append("We buy businesses from it by cheque. The bank only takes clean money.")
 	if k.launderer == p:
-		lines.append("The manager is ours: he washes up to $%d of dirty money an hour" % GameData.BANK_LAUNDER)
+		lines.append("The manager is ours: he washes up to $%d of dirty money an hour" % GameData.hourly(GameData.BANK_LAUNDER))
 		lines.append("into our account, keeping %d%%." % roundi(GameData.BANK_LAUNDER_CUT * 100.0))
 	elif k.launderer >= 0:
 		lines.append("The manager washes money for the %ss. We can buy him away." % GameData.FAMILY_SHORT[k.launderer])
 	else:
-		lines.append("Buy the manager and he washes up to $%d of our dirty money an hour" % GameData.BANK_LAUNDER)
+		lines.append("Buy the manager and he washes up to $%d of our dirty money an hour" % GameData.hourly(GameData.BANK_LAUNDER))
 		lines.append("into our account, keeping %d%%." % roundi(GameData.BANK_LAUNDER_CUT * 100.0))
 	lines.append("One of our crew has to be at the door: right-click near it to send them.")
 	_biz_info.text = "\n".join(lines)
@@ -1234,20 +1312,154 @@ func _update_bank_panel() -> void:
 		_bank_buttons[a].tooltip_text = e
 
 
+func _fill_hall_box() -> void:
+	for w in main.city_hall.wards.size():
+		var info := _label(_hall_box, 13)
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info.custom_minimum_size = Vector2(420, 0)
+		var row := HBoxContainer.new()
+		_hall_box.add_child(row)
+		var bribe := Button.new()
+		bribe.focus_mode = Control.FOCUS_NONE
+		bribe.custom_minimum_size = Vector2(230, 30)
+		var ward: int = w
+		bribe.pressed.connect(func(): main.request_city("bribe", ward))
+		row.add_child(bribe)
+		var gift := Button.new()
+		gift.focus_mode = Control.FOCUS_NONE
+		gift.custom_minimum_size = Vector2(180, 30)
+		gift.text = "Campaign: give $%d" % GameData.CAMPAIGN_STEP
+		gift.pressed.connect(func(): main.request_city("campaign", ward))
+		row.add_child(gift)
+		_hall_rows.append([info, bribe, gift])
+	var head := _label(_hall_box, 14, Color(0.95, 0.85, 0.5))
+	head.text = "Permits (a week each, clean money):"
+	var prow := HBoxContainer.new()
+	_hall_box.add_child(prow)
+	for k in GameData.PERMIT_ORDER.size():
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(205, 30)
+		var idx: int = k
+		b.pressed.connect(func(): main.request_city("permit", idx))
+		prow.add_child(b)
+		_permit_buttons.append(b)
+
+
+## Who an official works for, in a few words, as this screen knows it.
+func _official_status(w: int) -> String:
+	var ch = main.city_hall
+	var d: Dictionary = ch.governor if w < 0 else ch.wards[w]
+	var shown: int = ch.shown_payer(w)
+	var p: int = main.local_family
+	if shown == p and p >= 0:
+		return ("our own man, elected, %d h until the next election" if d.get("elected", false) else "on our payroll for %d more hours") % ceili(d["time_left"])
+	if shown >= 0:
+		return ("elected for the %ss" if d.get("elected", false) else "on the %s payroll") % GameData.FAMILY_SHORT[shown]
+	if d["payroll"] >= 0:
+		return "a Lookout of ours near him could tell who pays him"
+	return "nobody pays him"
+
+
+func _update_hall_panel() -> void:
+	var ch = main.city_hall
+	var p: int = main.local_family
+	if _hall_rows.is_empty():
+		_fill_hall_box()
+	_biz_title.text = "City Hall"
+	var h: int = ch.next_election_hour()
+	var lines := [
+		"Each ward's mayor works here by day and walks home at night. Pay him off",
+		"(meet him with one of our crew) and the cops of his whole ward leave our",
+		"crew alone and won't raid our rackets there. Rivals can buy him away.",
+		"Election: %s %02d:00, in %d hours. Votes = campaign gifts + %d per district" % [
+			GameData.WEEKDAYS[(h / 24) % 7], h % 24, ceili(ch.hours_to_election()), GameData.DISTRICT_VOTES],
+		"we run in the ward. The winner's man works for them until the next one.",
+	]
+	var ours := []
+	for k in GameData.PERMIT_ORDER:
+		if ch.has_permit(p, k):
+			ours.append("%s %d h" % [GameData.PERMITS[k]["name"], ceili(ch.permits[p][k])])
+	lines.append("Our permits: " + (", ".join(ours) if not ours.is_empty() else "none"))
+	if not ch.crew_at_hall(p):
+		lines.append("Gifts and permits need one of our crew at the door.")
+	_biz_info.text = "\n".join(lines)
+	_biz_button.visible = false
+	for w in _hall_rows.size():
+		var row: Array = _hall_rows[w]
+		var o = ch.official(w)
+		var votes := []
+		for f in main.active_families():
+			var v: int = ch.votes(w, f)
+			if v > 0:
+				votes.append("%s %d" % [GameData.FAMILY_SHORT[f], v])
+		row[0].text = "%s%s (%s): %s, %s. %s. Votes: %s" % [
+			"> " if main.selected_ward == w else "", ch.wards[w]["name"], ch.ward_precincts_text(w), o.official_name(), o.activity(),
+			_official_status(w).capitalize().substr(0, 1) + _official_status(w).substr(1), "none yet" if votes.is_empty() else ", ".join(votes)]
+		var err: String = ch.bribe_error(w, p)
+		row[1].text = "%s: $%d, %d h" % ["Buy him away" if ch.wards[w]["payroll"] >= 0 and ch.wards[w]["payroll"] != p else ("Pay him again" if ch.wards[w]["payroll"] == p else "Bribe the mayor"), ch.bribe_cost(w, p), int(ch.bribe_hours(w, p))]
+		row[1].disabled = err != ""
+		row[1].tooltip_text = err
+		var e2: String = ch.campaign_error(p, w)
+		row[2].disabled = e2 != ""
+		row[2].tooltip_text = e2 if e2 != "" else "Votes in %s at the next election" % ch.wards[w]["name"]
+	for k in _permit_buttons.size():
+		var kind: String = GameData.PERMIT_ORDER[k]
+		var info: Dictionary = GameData.PERMITS[kind]
+		var e3: String = ch.permit_error(p, kind)
+		_permit_buttons[k].text = "%s: $%d" % [info["name"], info["cost"]]
+		_permit_buttons[k].disabled = e3 != ""
+		_permit_buttons[k].tooltip_text = (e3 + "\n" if e3 != "" else "") + info["blurb"] + " for a week"
+
+
+func _update_state_panel() -> void:
+	var ch = main.city_hall
+	var p: int = main.local_family
+	var o = ch.official(-1)
+	_biz_title.text = "State House"
+	var lines := [
+		"%s works here by day and walks home at night. He is %s." % [o.official_name(), o.activity()],
+		"Right now %s." % _official_status(-1),
+		("Paid off, he covers all %d wards: every cop in the city leaves our crew" % ch.wards.size()) if ch.wards.size() > 1 else "Paid off, he covers the whole city: every cop in it leaves our crew",
+		"alone and nobody raids our rackets, like having every mayor at once.",
+		"Meet him with one of our crew to hand him the envelope.",
+	]
+	_biz_info.text = "\n".join(lines)
+	var err: String = ch.bribe_error(-1, p)
+	_biz_button.visible = true
+	_biz_button.disabled = err != ""
+	_biz_button.text = "%s: $%d for %d hours  [%s]" % ["Buy him away" if ch.governor["payroll"] >= 0 and ch.governor["payroll"] != p else "Bribe the governor", ch.bribe_cost(-1, p), int(ch.bribe_hours(-1, p)), Keys.hint("bribe")]
+	_biz_button.tooltip_text = err
+
+
 func _update_business_panel() -> void:
 	if main.selected_cop != null and not (is_instance_valid(main.selected_cop) and main.selected_cop.hp > 0.0):
 		main.selected_cop = null
 	# Hide only the rows the shown panel doesn't use. Hiding a button and showing it
 	# again in the same frame cancels a click in progress, so a row that stays on
 	# screen must never be switched off and back on here.
-	var showing := "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
+	var showing := "hall" if main.selected_hall == "hall" else "state" if main.selected_hall == "state" else "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
 	if showing != "lot":
 		_lot_row.visible = false
 	if showing != "bank":
 		_bank_row.visible = false
+	if showing != "hall":
+		_hall_box.visible = false
 	if showing != "precinct":
 		_renew_button.visible = false
+	if showing != "business":
+		_guards_button.visible = false
+		_guard_row.visible = false
 	_hp_bar.visible = showing == "unit" or showing == "cop"
+	if showing == "hall":
+		_biz_panel.visible = true
+		_hall_box.visible = true
+		_update_hall_panel()
+		return
+	if showing == "state":
+		_biz_panel.visible = true
+		_update_state_panel()
+		return
 	if main.selected_bank != null:
 		_biz_panel.visible = true
 		_update_bank_panel()
@@ -1275,16 +1487,22 @@ func _update_business_panel() -> void:
 		return
 	_biz_panel.visible = b != null
 	if b == null:
+		_guards_button.visible = false
+		_guard_row.visible = false
 		return
 	var p: int = main.local_family
 	_biz_title.text = b.business_name
 	var lines := [
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
-		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost()],
+		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost(p)],
+		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.hourly_takings(), b.protection(), b.takeover_cost()],
 	]
 	for ch in main.police.chiefs:
-		if ch.home_business == b and ch.hp > 0.0:
+		if ch.home_business == b and ch.hp > 0.0 and ch.home_known_by(p):
 			lines.append("%s of the %s lives upstairs (%s)" % [main.police.precincts[ch.precinct]["chief"], main.police.precincts[ch.precinct]["name"], ch.activity()])
+	for o in main.city_hall.officials:
+		if o.home_business == b and o.home_known_by(p):
+			lines.append("%s lives upstairs (%s)" % [o.official_name(), o.activity()])
 	if not b.meter_visible():
 		lines.append("None of our crew is close enough to see who leans on it")
 	elif b.contested:
@@ -1299,14 +1517,47 @@ func _update_business_panel() -> void:
 		lines.append("Inside: " + ", ".join(ins))
 	var lot = main.backlots[b.block]
 	lines.append("Block: we hold %d of %d%s" % [lot.held_count(p), lot.ring.size(), "  (the middle lot is open to us)" if lot.holder() == p else ""])
-	if b.owner_family != p:
+	var allys: bool = b.is_allys(p)
+	if allys:
+		lines.append("Our allies the %ss hold it. Send crew inside, then take it over for free" % GameData.FAMILY_SHORT[b.owner_family])
+	elif b.owner_family != p:
+	var ours: bool = b.owner_family >= 0 and main.teams[b.owner_family] == main.teams[p]
+	var crew_in: int = b.inside[p] - (b.guards if b.owner_family == p else 0)
+	if not ours:
 		lines.append("Select crew and right-click it: they go inside and take it over")
+		if b.meter_visible() and b.owner_family >= 0 and b.inside[b.owner_family] > 0:
+			lines.append("Guarded: beat everyone inside before it can be taken")
+	else:
+		if b.owner_family == p:
+			lines.append("Hired guards: %d of %d (they shoot rivals at the door; $%d a day each)" % [b.guards, GameData.MAX_GUARDS, GameData.wage_of("guard", GameData.GUARD_SKILLS)])
+		if crew_in > 0:
+			lines.append("%d of our crew are posted inside too" % crew_in)
+		if b.inside[p] > 0:
+			lines.append("Rivals must kill everyone inside to take it")
+		else:
+			lines.append("Hire guards, or right-click it with crew to post them inside")
 	_biz_info.text = "\n".join(lines)
+	if allys:
+		var ally_err: String = b.ally_takeover_error(p)
+		_biz_button.visible = true
+		_biz_button.disabled = ally_err != ""
+		_biz_button.text = "Take it over from the %ss  [%s]" % [GameData.FAMILY_SHORT[b.owner_family], Keys.hint("takeover")]
+		_biz_button.tooltip_text = ally_err if ally_err != "" else "It becomes ours as it is; the %ss lose it" % GameData.FAMILY_SHORT[b.owner_family]
+		return
 	var err: String = b.takeover_error(p, main.legal_cash(p))
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
-	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(), Keys.hint("takeover")]
+	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(p), Keys.hint("takeover")]
 	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
+	_guards_button.visible = crew_in > 0
+	_guards_button.text = "Call our %d crew out  [%s]" % [crew_in, Keys.hint("guards_out")]
+	_guard_row.visible = b.owner_family == p
+	var gerr: String = main.guard_error(p, b)
+	_hire_guard_button.disabled = gerr != ""
+	_hire_guard_button.text = "Hire a guard $%d  [%s]" % [GameData.guard_price(), Keys.hint("hire_guard")]
+	_hire_guard_button.tooltip_text = gerr if gerr != "" else "Stays inside for good, then $%d a day like the rest of the crew" % GameData.wage_of("guard", GameData.GUARD_SKILLS)
+	_dismiss_guard_button.disabled = b.guards <= 0
+	_dismiss_guard_button.text = "Let one go  [%s]" % Keys.hint("dismiss_guard")
 
 
 func _panel_style() -> StyleBoxFlat:
@@ -1355,10 +1606,13 @@ func show_eliminated() -> void:
 		_end_reason.text = "Your boss is dead. The war goes on without you."
 	else:
 		_end_reason.text = "Your boss is dead, but the %ss fight on. If they win, so do you." % GameData.FAMILY_SHORT[allies[0]]
+	# The host keeps the tallies, so it can show the score so far; the
+	# others see the full table when the match ends.
+	_fill_score(main.score.table(main) if main.is_authority else [])
 	_end_panel.visible = true
 
 
-func show_end(team: int, reason: String) -> void:
+func show_end(team: int, reason: String, table: Array = []) -> void:
 	_paused.visible = false
 	if team < 0:
 		_end_title.text = "Match over."
@@ -1372,7 +1626,66 @@ func show_end(team: int, reason: String) -> void:
 		var lead: int = main.local_family if won else main.active_families().filter(func(f): return main.teams[f] == team)[0]
 		_end_title.add_theme_color_override("font_color", GameData.FAMILY_COLORS[lead].lightened(0.3))
 	_end_reason.text = reason + "\nTime: %d:%02d" % [int(main.match_time) / 60, int(main.match_time) % 60]
+	_fill_score(table)
 	_end_panel.visible = true
+
+
+## The score screen: one column per family (ours first), one line per
+## Score.ROWS entry; kills, deaths and hires are split by unit type.
+func _fill_score(table: Array) -> void:
+	for c in _score_grid.get_children():
+		_score_grid.remove_child(c)
+		c.queue_free()
+	_score_scroll.visible = not table.is_empty()
+	if table.is_empty():
+		return
+	var cols := table.duplicate()
+	cols.sort_custom(func(a, b): return a["family"] == main.local_family and b["family"] != main.local_family)
+	_score_grid.columns = cols.size() + 1
+	var dim := Color(0.62, 0.62, 0.62)
+	_score_cell("", 16, dim)
+	for e in cols:
+		var f: int = e["family"]
+		var head: String = "You" if f == main.local_family else GameData.FAMILY_SHORT[f]
+		if e.get("eliminated", false):
+			head += " (out)"
+		_score_cell(head, 17, GameData.FAMILY_COLORS[f].lightened(0.3), true)
+	for r in Score.ROWS:
+		if r.has("header"):
+			_score_cell(r["header"].to_upper(), 14, Color(0.85, 0.72, 0.42))
+			for e in cols:
+				_score_cell("", 14, dim)
+			continue
+		var big: bool = r.get("bold", false)
+		_score_cell(r["label"], 18 if big else 15, Color(1, 0.92, 0.6) if big else Color(0.9, 0.9, 0.9))
+		for e in cols:
+			var v := int(e["values"].get(r["key"], 0))
+			var t := ("$" + GameData.money_text(v)) if r.get("money", false) else str(v)
+			_score_cell(t, 18 if big else 15, Color(1, 0.92, 0.6) if big else Color(0.92, 0.92, 0.92), true)
+		if not r.has("types"):
+			continue
+		var kinds := []
+		for e in cols:
+			for k in e["types"].get(r["key"], {}):
+				if not kinds.has(k):
+					kinds.append(k)
+		kinds.sort_custom(func(a, b): return Score.TYPE_ORDER.find(a) < Score.TYPE_ORDER.find(b))
+		for k in kinds:
+			_score_cell("    " + Score.kind_label(k, 2), 13, dim)
+			for e in cols:
+				var n := int(e["types"].get(r["key"], {}).get(k, 0))
+				_score_cell(str(n) if n > 0 else "-", 13, dim, true)
+	await get_tree().process_frame
+	var vp := get_viewport().get_visible_rect().size
+	_score_scroll.custom_minimum_size = Vector2(minf(_score_grid.size.x + 16, vp.x - 80), minf(_score_grid.size.y + 4, vp.y - 280))
+
+
+func _score_cell(text: String, font_size: int, color: Color, right := false) -> void:
+	var l := _label(_score_grid, font_size, color)
+	l.text = text
+	if right:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		l.custom_minimum_size.x = 70
 
 
 ## The hitman sits apart from the board: one at a time, at a steep price.
@@ -1550,9 +1863,9 @@ func _process(delta: float) -> void:
 
 	_notice_time -= delta
 	_notice.visible = _notice_time > 0.0
-	_minimap.queue_redraw()
+	_minimap.refresh(delta)
 	var zi: int = main.police.hovered if main.police.hovered >= 0 else main.police.precinct_at(main.camera.position)
-	_zone.text = "%s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi)]
+	_zone.text = "%s · %s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi), main.city_hall.wards[main.city_hall.ward_of[zi]]["name"]]
 
 
 ## "Wanted by the police: ..." naming our wanted crew, or "" if none.
@@ -1670,3 +1983,8 @@ func _toggle_pick_all() -> void:
 	var inside: Array = main.units_in_hq(main.local_family)
 	main.hq_picked = [] if main.hq_picked.size() == inside.size() else inside.duplicate()
 	_update_in_hq_list()
+
+
+## A chance as a percentage, with one decimal when it is small: "7%", "1.4%".
+static func _pct_text(p: float) -> String:
+	return ("%.1f%%" % (p * 100.0)) if p < 0.1 else ("%d%%" % roundi(p * 100.0))

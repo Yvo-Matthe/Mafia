@@ -136,7 +136,10 @@ difficulty sets how many cops walk each foot patrol: 1 on Easy, 2 on Medium,
 around an empty lot in the middle. A few blocks give one of those spots
 to a public building instead: a police station in the middle of every
 precinct, the city prison, and City Hall. Nobody can take those over, so on
-such a block the seven businesses are enough to open the middle lot. Businesses run from barbers ($40 an hour)
+such a block the seven businesses are enough to open the middle lot. A
+family's headquarters also takes a spot, but once it burns down the ruin
+reopens as an ordinary business, free for anyone to take, and that block
+needs all eight again. Businesses run from barbers ($40 an hour)
 to casinos ($320+), and richer districts pay more.
 
 **Taking over a business.** Select crew and right-click a business. They walk
@@ -243,6 +246,27 @@ chief on a rival's payroll can be bought away for double. Shooting one of his
 cops ends the deal, and he won't take your money again for 90 seconds.
 Computer families pay off the chief when one of their gangsters is hunted.
 
+**City Hall: mayors, the governor and elections.** The precincts are grouped
+into wards of about four (Small map 1 ward, Medium 2, Large 3, Extra large 5),
+each with a mayor who works at City Hall by day and walks home at night, like
+the chiefs. Meet a mayor with one of your crew and pay him ($3,000, 48 hours
+plus Talk) and every precinct in his ward treats you as if its chief were
+paid: no arrests, no heat, no raids. The governor works at the State House
+across the block and covers the whole city in one deal (1.25 x a mayor for
+every ward, 72 hours). Every 4 days at noon each ward elects its mayor: most
+votes (campaign gifts given at City Hall, $1,000 each, plus 1,500 per district
+you run in the ward) puts your own man in until the next election, and nobody
+can buy him. At City Hall you can also buy a week's **trade licence** (+25%
+takings of businesses you own) or **building permit** (-25% on buy-outs) with
+clean money. Click a rival's racket to **tip off the police** ($800): a raid
+squad goes at once, unless its family pays the chief, mayor or governor there.
+
+Chiefs, mayors and the governor only show on the map while your crew can see
+them, and the shop they live above looks like any other until one of your
+Lookouts walks close by. Computer families buy trade licences, back their
+man in the election, pay the mayor of their home ward and (Medium and Hard)
+tip off the police about your rackets. Help > City Hall explains it all.
+
 **Winning.** A family whose boss is killed is out: its crew scatters and
 its businesses go free. In the lobby, under **How to win**, each way to win
 has its own switch, and the first goal any side reaches ends the war:
@@ -327,6 +351,9 @@ scripts/backlot.gd     A block's middle lot: unlocks with the whole block, illeg
 scripts/unit.gd        Movement, targeting, combat and heat for one soldier
 scripts/cop.gd         A cop: only goes after wanted gangsters, arrests instead of killing
 scripts/police.gd      Precincts, stations, bribes and the manhunt for wanted gangsters
+scripts/chief.gd       A police chief: office by day, home at night, bribes at the door
+scripts/official.gd    A mayor or the governor (a chief who works at City Hall / the State House)
+scripts/city_hall.gd   Wards, mayors, the governor, permits, tip-offs and elections
 scripts/hq.gd          Recruitment queue, rally point, HQ defense
 scripts/rival_ai.gd    Computer-run family
 scripts/save_game.gd   Save slots on disk and starting a saved match
@@ -363,6 +390,10 @@ ways to win, with any target (for example `--win=fortune=30000
 Add `--sound-test` to click a gangster, the boss and each kind of building and
 give a few orders 3 seconds in, printing the sound each one played
 (`AUTOPLAY: sound test: order move -> res://sounds/voices/v4/move_2.ogg`).
+
+Add `--politics-test` (with any `--map-size=0..3`) to list the wards, then
+bribe a mayor and the governor, buy permits, campaign, hold an election and
+tip off the police 8 seconds in (`AUTOPLAY: politics: ...`).
 
 Add `--wanted-test` to make every gangster hunted two minutes in, which
 exercises the police and arrests (`AUTOPLAY: police arrested ...`).

@@ -265,7 +265,17 @@ func station_at(p: Vector2) -> int:
 
 ## True when the chief where this gangster stands is on its family's payroll.
 func is_covered(u) -> bool:
-	return precincts[precinct_at(u.position)]["payroll"] == u.family
+	return covers(precinct_at(u.position), u.family)
+
+
+## True when family f has the chief of precinct i on its payroll, or the
+## mayor of its ward, or the governor (see CityHall).
+func covers(i: int, f: int) -> bool:
+	if f < 0 or i < 0 or i >= precincts.size():
+		return false
+	if precincts[i]["payroll"] == f:
+		return true
+	return main.city_hall != null and main.city_hall.covers(i, f)
 
 
 ## The price goes down with the best talker the family has inside the precinct.
@@ -274,7 +284,7 @@ func bribe_cost(i: int, family: int) -> int:
 	var base: int = GameData.BRIBE_COST
 	if p >= 0 and p != family:
 		base *= GameData.OUTBID_FACTOR
-	return int(round(base * GameData.bribe_mult(main.best_talk_in_precinct(family, i)) / 10.0)) * 10
+	return maxi(10, int(round(base * GameData.econ * GameData.bribe_mult(main.best_talk_in_precinct(family, i)) / 10.0)) * 10)
 
 
 ## "" if the family can pay this chief now, otherwise why not.
@@ -345,6 +355,8 @@ func on_cop_attacked(u, i := -1) -> void:
 		i = precinct_at(u.position)
 	precincts[i]["grudge"] = u.family
 	precincts[i]["grudge_left"] = GameData.GRUDGE_TIME
+	if main.is_authority and main.city_hall != null:
+		main.city_hall.on_cop_attacked(u.family, i)
 	if precincts[i]["payroll"] == u.family:
 		precincts[i]["time_left"] = 0.0
 		precincts[i]["renew"] = false

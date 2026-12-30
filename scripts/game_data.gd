@@ -101,9 +101,9 @@ static func apply_styles(slots: Array) -> void:
 ## The hiring board has one fixed slot per type, in this order (cheapest
 ## first), so every kind of gangster is always on offer in the same place.
 ## The hitman has his own slot after them (see HITMAN_SLOT). UNIT_KINDS is every type that travels over the network,
-## in order; it must stay under 8 entries.
+## in order; it must stay under 8 entries (7 would clash with the cop code 15).
 const UNIT_ORDER := ["lookout", "thug", "enforcer", "gunman"]
-const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss"]
+const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss", "guard"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
@@ -145,6 +145,15 @@ const UNIT_TYPES := {
 		"role": "Fast scout, spots rivals",
 		"blurb": "A fast, sharp-eyed runner. Weak in a fight, but picks rivals out of the crowd from far off and finds hidden headquarters.",
 	},
+	# Hired at a building we own (not at the HQ) and stays inside it for good:
+	# shoots rivals coming to the door from the windows and fights anyone who
+	# gets in. Never walks the street and takes no orders.
+	"guard": {
+		"name": "Guard", "letter": "D", "cost": 150, "build_time": 0.0,
+		"hp": 120.0, "damage": 12.0, "range": 110.0, "cooldown": 1.0,
+		"speed": 0.0, "radius": 10.0, "spot": 150.0,
+		"role": "Hired to guard one building",
+	},
 	# One per family, never hired. If the boss is killed the family is out;
 	# arrested, he just sits in jail like anyone else.
 	"boss": {
@@ -172,15 +181,42 @@ const CIVILIANS := 2000  # passers-by at the busiest hour (drawn locally)
 
 # --- Day and night ----------------------------------------------------------------
 # The city clock runs at the clock speed picked in the lobby, in game minutes
-# per real second: at 1 an hour takes a real minute and a day 24 minutes; at
-# 2 an hour takes 30 seconds; at 0.5 two minutes. Matches start in the
-# morning. At night everyone sees less far, and the streets empty out. Every
+# per real second: at 4.8 (the default) a day takes 5 real minutes (an hour
+# 12.5 s); at 1 an hour takes a real minute and a day 24 minutes. The
+# speed can be changed during the match from the Game menu. Matches start in
+# the morning. At night everyone sees less far, and the streets empty out. Every
 # Sunday at midnight the newspaper sums up the week.
-const CLOCK_SPEEDS := [0.5, 1.0, 2.0]
-const DEFAULT_CLOCK_SPEED := 1
+const CLOCK_SPEEDS := [0.5, 1.0, 2.0, 4.8, 10.0]
+const DEFAULT_CLOCK_SPEED := 3  # index: 4.8 game minutes per real second, a day in 5 minutes
+## Money pace. Everything paid or rolled per game hour or day (income,
+## laundering, wages, bank interest, bribes, raid and Treasury chances) is
+## scaled by `econ`, so a fast clock doesn't flood the city with money: up to
+## ECONOMY_PACE game minutes per second amounts are as listed in this file;
+## faster than that they shrink so money comes in no faster in real time than
+## at 1 game minute per second (the old default). At the default 4.8 that is
+## about a fifth (21%), at 10 a tenth. One-off prices (hiring, buy-outs,
+## rackets, bank managers) never change.
+const ECONOMY_PACE := 1.0
+static var econ := 1.0
+
+
+static func set_econ(clock_speed: float) -> void:
+	econ = minf(1.0, ECONOMY_PACE / maxf(clock_speed, 0.01))
+
+
+## A per-hour (or per-day) amount at the current money pace; never below 1.
+static func hourly(v: float) -> int:
+	return 0 if v <= 0.0 else maxi(1, roundi(v * econ))
+
+
+## Chiefs walk to work and home at most this many game hours; on a fast clock
+## they hurry (otherwise a long walk would eat the whole working day).
+const CHIEF_WALK_HOURS_MAX := 2.0
 const WEEKDAYS := ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const NEWSPAPER := "The City Gazette"
 const START_HOUR := 8.0
+
+
 const NIGHT_SIGHT := 0.65  # spot ranges are this much shorter at night
 const CHIEF_OFFICE_HOURS := Vector2(7.0, 19.0)  # leaves home, leaves the office
 ## Everyone on foot walks at this share of the speeds listed here (gangster
@@ -195,9 +231,23 @@ const BRIBE_REACH := 110.0  # one of our crew must be this close to the chief
 ## One of our Lookouts this close to a cop (about a block away) can tell whose
 ## payroll he is on. Further off, a bought cop looks like any other.
 const LOOKOUT_NEAR := 470.0
+## A Lookout who walks this close to the building a chief, mayor or the
+## governor lives in finds out who lives there; until then it looks like any
+## other shop to his family.
+const HOME_SPOT := 260.0
 const CHIEF_HP := 120.0
 const HEAT_PER_CHIEF_KILL := 4.0  # on top of being wanted for shooting at him
 const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office
+
+
+## How long one game day takes in real time at this clock speed: "5 min", "2 min 24 s".
+static func clock_day_text(speed: float) -> String:
+	var secs := roundi(24.0 * 60.0 / speed)
+	if secs < 60:
+		return "%d s" % secs
+	if secs % 60 == 0:
+		return "%d min" % (secs / 60)
+	return "%d min %d s" % [secs / 60, secs % 60]
 
 # --- Prison -----------------------------------------------------------------------
 # Arrested gangsters sit in the city prison, then walk home from its gate.
@@ -210,6 +260,8 @@ static var PRISON_CROSSING := Vector2i(8, 6)
 const LARGE_CITY_HALL_BLOCK := Vector2i(10, 4)
 static var CITY_HALL_BLOCK := LARGE_CITY_HALL_BLOCK
 const CITY_HALL_LOT := Vector2i(1, 0)
+## The governor's State House stands on the same block, across the middle lot.
+const STATE_HOUSE_LOT := Vector2i(1, 2)
 
 
 ## Public buildings that take one of the eight spots around a block's
@@ -229,6 +281,7 @@ static func special_lots() -> Array:
 			out.append({"kind": "station", "block": cross + Vector2i(0, -1), "lot": Vector2i(0, 2), "precinct": r * PRECINCT_COLS + c})
 	out.append({"kind": "prison", "block": PRISON_CROSSING + Vector2i(0, -1), "lot": Vector2i(0, 2)})
 	out.append({"kind": "city_hall", "block": CITY_HALL_BLOCK, "lot": CITY_HALL_LOT})
+	out.append({"kind": "state_house", "block": CITY_HALL_BLOCK, "lot": STATE_HOUSE_LOT})
 	for i in BANKS.size():
 		out.append({"kind": "bank", "block": BANKS[i]["block"], "lot": BANK_LOT, "bank": i})
 	return out
@@ -291,6 +344,9 @@ const MAX_EXTORTERS := 3  # more crew than this doesn't lean any harder
 const OWNED_DRAIN_FACTOR := 0.5  # a taken-over business resists twice as long
 const EXTORT_ZONE := 34.0  # how close to the walls a click still picks a building
 const GUARD_RANGE := 110.0  # crew inside step out to fight rivals this close to the door
+const MAX_GUARDS := 5  # hired guards per building
+const GUARD_SKILLS := [2, 2, 1, 1]  # Eyes, Shooting, Stealth, Talk of a hired guard
+const GUARD_COVER := 0.75  # guards posted inside our own building take this share of damage
 const DOOR_REACH := 26.0  # how close to the door a gangster has to get to go in
 const HQ_HEAL_TIME := 30.0  # real seconds inside our HQ to heal from nearly dead to full health
 const HQ_REPAIR_RATE := 25.0  # HQ health a repair crew puts back each second
@@ -567,6 +623,56 @@ const BRIBE_HOURS_MAX := 96.0
 ## coming without anyone having to visit, at this share of the usual price.
 const RENEW_PRICE_FACTOR := 1.0
 const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this long
+# --- City Hall: mayors, the governor, permits, tip-offs, elections ------------
+# The precincts are grouped into wards of about four (Small 1 ward, Medium 2
+# of 3, Large 3 of 4, Extra large 5 of 4). Each ward has a mayor; paying him
+# off works like paying every chief in his ward at once: their cops leave
+# our crew alone and won't raid our rackets there. The governor covers every
+# ward in the city in one deal. Mayors work at City Hall, the governor at the
+# State House; both walk home at night like the chiefs, and are paid the same
+# way, by one of our crew meeting them. Bodyguards keep them from being shot.
+# Prices are the numbers below, cut by Talk like a chief's bribe.
+const WARD_SIZE := 4  # precincts per ward, about
+const MAYOR_BRIBE_COST := 3000
+const MAYOR_HOURS := 48.0  # game hours a mayor stays bought, plus Talk hours as chiefs
+const MAYOR_HOURS_MAX := 120.0
+## The governor costs this many times one mayor for every ward in the city.
+const GOVERNOR_FACTOR := 1.25
+const GOVERNOR_HOURS := 72.0
+const GOVERNOR_HOURS_MAX := 144.0
+## Shooting a cop in a ward also ends that family's deal with its mayor.
+# Permits, bought at City Hall with clean money (cash or bank), for a week:
+#   Trade licence: businesses we own outright take this much more.
+#   Building permit: buy-outs cost this much less.
+const PERMITS := {
+	"trade": {"name": "Trade licence", "cost": 2500, "hours": 168.0, "bonus": 0.25,
+		"blurb": "Businesses we own outright take 25% more"},
+	"build": {"name": "Building permit", "cost": 2000, "hours": 168.0, "bonus": 0.25,
+		"blurb": "Buy-outs cost 25% less"},
+}
+const PERMIT_ORDER := ["trade", "build"]
+## Our crew must be this close to the City Hall door for permits and campaigns.
+const HALL_REACH := 110.0
+# Tip-offs: pay an informer to send the police after a rival racket we know
+# of. If its family pays the chief, mayor or governor there, the tip goes
+# nowhere (and the money is gone).
+const TIP_COST := 800
+const TIP_COOLDOWN_HOURS := 6.0
+# Elections: every ELECTION_DAYS days at noon each ward elects its mayor.
+# Votes = campaign money given in that ward since the last election, plus
+# DISTRICT_VOTES for every district of the ward the family runs. The family
+# with the most votes gets its own man in: he works for it until the next
+# election and nobody can buy him away. No votes at all: an independent wins,
+# open to bribes. Campaign money is spent either way.
+const ELECTION_DAYS := 4
+const ELECTION_HOUR := 12
+const CAMPAIGN_STEP := 1000
+const DISTRICT_VOTES := 1500
+const MAYORS := [
+	"Mayor Whitfield", "Mayor Delancey", "Mayor Ashcombe", "Mayor Pruitt", "Mayor Carraway",
+	"Mayor Hollis", "Mayor Vanderhoff", "Mayor Thorne", "Mayor Ellery", "Mayor Kincaid",
+]
+const GOVERNORS := ["Governor Harland Pryce", "Governor Edmund Vale", "Governor Silas Brandt"]
 const CHIEFS := [
 	"Chief O'Malley", "Captain Brennan", "Chief Kowalski", "Captain Doyle",
 	"Chief Harrigan", "Captain Rourke", "Chief Lindqvist", "Captain Mahoney",
@@ -664,7 +770,7 @@ static func wage_of(type_id: String, skills: Array, specialty := "") -> int:
 		w *= SPECIALIST_WAGE
 	if type_id == "hitman":
 		w *= HITMAN_WAGE
-	return int(round(w / 5.0)) * 5
+	return maxi(5, int(round(w * econ / 5.0)) * 5)
 
 
 # --- The hitman ------------------------------------------------------------------
@@ -764,6 +870,11 @@ static func _roll(cap: int, rng: RandomNumberGenerator) -> int:
 	return clampi(1 + int(floor((rng.randf() + rng.randf()) / 2.0 * cap)), 1, cap)
 
 
+## Price of one hired guard; his daily wage is wage_of("guard", GUARD_SKILLS).
+static func guard_price() -> int:
+	return hire_price("guard", GUARD_SKILLS)
+
+
 static func hire_price(type_id: String, skills: Array) -> int:
 	var price: int = UNIT_TYPES[type_id]["cost"]
 	for lvl in skills:
@@ -859,13 +970,13 @@ const GIFT_AMOUNT := 500
 #   hunt: how close a spotted rival gangster must be to send idle crew after him (0 = never)
 #   all_in: army size to storm a known rival HQ (0 = never)   all_in_after: not before (s)
 const AI_LEVELS := [
-	{"name": "Easy", "think": 2.0, "queue": 1, "wages": 0.3, "army": 10, "crew": 2, "rivals": false,
+	{"name": "Easy", "think": 2.0, "queue": 1, "wages": 0.3, "army": 10, "crew": 2, "rivals": false, "guard_spots": 0, "guards": 0,
 		"rival_bonus": 0.0, "hunt": 0.0, "all_in": 0, "all_in_after": 0.0,
 		"tip": "Builds its rackets quietly and hardly ever attacks; only fights back."},
-	{"name": "Medium", "think": 1.0, "queue": 2, "wages": 0.5, "army": 40, "crew": 2, "rivals": true,
+	{"name": "Medium", "think": 1.0, "queue": 2, "wages": 0.5, "army": 40, "crew": 2, "rivals": true, "guard_spots": 3, "guards": 1,
 		"rival_bonus": 0.0, "hunt": 350.0, "all_in": 22, "all_in_after": 360.0,
 		"tip": "Takes rival businesses and attacks rival crews it runs into."},
-	{"name": "Hard", "think": 0.6, "queue": 3, "wages": 0.8, "army": 99, "crew": 3, "rivals": true,
+	{"name": "Hard", "think": 0.6, "queue": 3, "wages": 0.8, "army": 99, "crew": 3, "rivals": true, "guard_spots": 6, "guards": 2,
 		"rival_bonus": 25.0, "hunt": 900.0, "all_in": 12, "all_in_after": 180.0,
 		"tip": "Hires more, hunts rival crews, steals businesses and storms headquarters early."},
 ]

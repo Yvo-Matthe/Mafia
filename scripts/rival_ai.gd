@@ -66,14 +66,35 @@ func _physics_process(delta: float) -> void:
 	_pay_off_police()
 	_open_operation()
 	_use_bank()
+	_politics()
 	_buy_out()
+	_hire_guards()
+
+
+## Medium and Hard families put hired guards in their best-earning buildings.
+func _hire_guards() -> void:
+	var spots: int = level["guard_spots"]
+	var per: int = level["guards"]
+	if spots <= 0 or main.cash(family) < GameData.guard_price() + CASH_RESERVE * 2:
+		return
+	if not _can_afford_wages(GameData.wage_of("guard", GameData.GUARD_SKILLS)):
+		return
+	var hired: int = main.get_units(family).filter(func(u): return u.type_id == "guard").size()
+	if hired >= spots * per:
+		return
+	var mine: Array = main.businesses.filter(func(b): return b.owner_family == family and not b.contested)
+	mine.sort_custom(func(a, b): return a.takings > b.takings)
+	for b in mine.slice(0, spots):
+		if b.guards < per:
+			main._do_hire_guard(family, b.index)
+			return
 
 
 ## Hire the best value on the board we can afford; early on, the cheapest.
 func _recruit(hq) -> void:
 	if hq.queue.size() >= int(level["queue"]):
 		return
-	var crew: Array = main.get_units(family)
+	var crew: Array = main.get_units(family).filter(func(u): return u.type_id != "guard")
 	if crew.size() + hq.queue.size() >= int(level["army"]):
 		return
 	var early: bool = crew.size() < 5
@@ -88,6 +109,9 @@ func _recruit(hq) -> void:
 		var c: Array = hq.board[i]
 		if not early and not _can_afford_wages(GameData.wage_of(c[0], c[2])):
 			continue
+		# Never hire with the money the next payday needs.
+		if main.cash(family) - c[3] < main.wages_of(family) + GameData.wage_of(c[0], c[2]):
+			continue
 		var score: float = -c[3] if early else float(GameData.skill_total(c[2]) + GameData.UNIT_ORDER.find(c[0]) * 2) * 100.0 / c[3]
 		if want_lookout and c[0] == "lookout":
 			score = INF  # someone has to find the rival headquarters
@@ -96,6 +120,11 @@ func _recruit(hq) -> void:
 			best = i
 	if best >= 0:
 		hq.enqueue(best)
+
+
+## Cash kept back: a cushion for recruiting plus the next payday's wages.
+func _reserve() -> int:
+	return CASH_RESERVE + main.wages_of(family)
 
 
 ## Keep the daily wage bill well under what a day brings in.
@@ -107,7 +136,7 @@ func _can_afford_wages(extra: int) -> bool:
 
 ## A veteran becomes a specialist in what he's best at.
 func _promote() -> void:
-	if main.cash(family) < GameData.PROMOTE_COST + CASH_RESERVE:
+	if main.cash(family) < GameData.PROMOTE_COST + _reserve():
 		return
 	for u in main.get_units(family):
 		if not u.is_veteran():
@@ -249,7 +278,13 @@ func _expand(hq) -> void:
 		if all_in > 0:  # an easy family just waits for something to free up
 			main.issue_attack_move(idle, enemy_hq.position if enemy_hq != null else _scout_spot())
 		return
-	targets.sort_custom(func(a, b): return _score(a, origin) > _score(b, origin))
+	# Score each business once: scoring inside the sort's compare ran it tens
+	# of thousands of times on the big map and froze the game for a moment.
+	var scored := []
+	for b in targets:
+		scored.append([_score(b, origin), b])
+	scored.sort_custom(func(a, b): return a[0] > b[0])
+	targets = scored.map(func(e): return e[1])
 
 	var crews := []
 	for i in range(0, idle.size(), crew_size):
@@ -327,10 +362,10 @@ func _pay_off_police() -> void:
 		if u.is_hunted() and not main.police.is_covered(u):
 			var i: int = main.police.precinct_at(u.position)
 			var chief = main.police.chiefs[i]
-			if chief.hp <= 0.0 or main.cash(family) - CASH_RESERVE < main.police.bribe_cost(i, family):
+			if chief.hp <= 0.0 or main.cash(family) - _reserve() < main.police.bribe_cost(i, family):
 				return
 			if main.police.courier(i, family) != null:
-				if main.police.bribe_error(i, family, main.cash(family) - CASH_RESERVE) == "":
+				if main.police.bribe_error(i, family, main.cash(family) - _reserve()) == "":
 					main._do_bribe(family, i)
 					main.police.set_renew(i, family, true)
 				return
@@ -346,7 +381,7 @@ func _pay_off_police() -> void:
 ## A whole block of ours with an empty middle lot gets the best operation we
 ## can afford.
 func _open_operation() -> void:
-	var cash: float = main.cash(family) - CASH_RESERVE
+	var cash: float = main.cash(family) - _reserve()
 	for l in main.backlots:
 		if l.holder() != family or l.kind != "":
 			continue
@@ -377,7 +412,7 @@ func _use_bank() -> void:
 	for k in main.banks:
 		if k.launderer >= 0 and not main.is_enemy(family, k.launderer):
 			continue
-		if main.cash(family) - CASH_RESERVE < k.deal_cost(family):
+		if main.cash(family) - _reserve() < k.deal_cost(family):
 			continue
 		if best == null or (k.launderer < 0 and best.launderer >= 0) or (
 				(k.launderer < 0) == (best.launderer < 0) and k.door().distance_to(hq.position) < best.door().distance_to(hq.position)):
@@ -393,11 +428,62 @@ func _use_bank() -> void:
 		runner.command_move(best.door())
 
 
+## City Hall: with money to spare, pay the mayor of our home ward (to keep
+## the police off our rackets), back our man in the coming election, buy a
+## trade licence when we own enough businesses, and (Medium and Hard) tip
+## off the police about a rival racket now and then. One errand at a time.
+func _politics() -> void:
+	var ch = main.city_hall
+	var hq = main.hqs[family]
+	if ch == null or hq == null:
+		return
+	var spare: int = main.cash(family) - CASH_RESERVE * 4
+	var home: int = main.police.precinct_at(hq.position)
+	var w: int = ch.ward_of[home]
+	var d: Dictionary = ch.wards[w]
+	# A tip-off needs nobody on the spot.
+	if level["rivals"] and ch.tip_wait[family] <= 0.0 and spare > 3000 and _rng.randf() < 0.05:
+		for l in main.backlots:
+			if ch.tip_error(family, l) == "":
+				main._do_city(family, "tip", l.index)
+				break
+	if main.operations_of(family) > 0 and not main.police.covers(home, family) and d["payroll"] != family \
+			and not d["elected"] and spare > ch.bribe_cost(w, family) * 2:
+		if ch.bribe_error(w, family) == "":
+			main._do_city(family, "bribe", w)
+		else:
+			_send_runner(ch.official(w).position)
+		return
+	var votes_needed := 0
+	for f in main.active_families():
+		if f != family and main.is_enemy(family, f):
+			votes_needed = maxi(votes_needed, ch.votes(w, f) + 1)
+	var want_campaign: bool = ch.hours_to_election() < 24.0 and ch.votes(w, family) < votes_needed and spare > 4000
+	var want_licence: bool = not ch.has_permit(family, "trade") and main.businesses_held(family, true) >= 4 \
+			and main.legal_cash(family) - CASH_RESERVE > GameData.PERMITS["trade"]["cost"] * 2
+	if not (want_campaign or want_licence):
+		return
+	if not ch.crew_at_hall(family):
+		_send_runner(ch.hall_door())
+		return
+	if want_campaign:
+		main._do_city(family, "campaign", w)
+	if want_licence:
+		main._do_city(family, "permit", GameData.PERMIT_ORDER.find("trade"))
+
+
+func _send_runner(at: Vector2) -> void:
+	var runners: Array = main.get_units(family).filter(func(r): return not r.is_wanted() and r.type_id != "boss" and not r.is_inside() and not r.in_hq)
+	var runner = _nearest(at, runners)
+	if runner != null and runner.position.distance_to(at) > 40.0:
+		runner.command_move(at)
+
+
 ## Spare cash goes into taking over the best racket we already run.
 func _buy_out() -> void:
 	var best = null
 	for b in main.businesses:
-		if b.takeover_error(family, main.legal_cash(family) - CASH_RESERVE) == "" and (best == null or b.takings > best.takings):
+		if b.takeover_error(family, main.legal_cash(family) - _reserve()) == "" and (best == null or b.takings > best.takings):
 			best = b
 	if best != null:
 		main._do_takeover(family, best.index)
