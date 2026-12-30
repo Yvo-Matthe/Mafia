@@ -138,7 +138,7 @@ def main():
     big = master(True)
     small = master(False)  # no lit windows: they turn to noise at 16-32 px
     big.resize((256, 256), Image.LANCZOS).save("icon.png")
-    sizes = [16, 24, 32, 48, 64, 128, 256]
+    sizes = [16, 32, 48, 64, 128, 256]  # the sizes Godot keeps in the .exe
     imgs = [(small if s <= 32 else big).resize((s, s), Image.LANCZOS) for s in sizes]
     imgs[-1].save("icon.ico", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
     print("wrote icon.png, icon.ico")
