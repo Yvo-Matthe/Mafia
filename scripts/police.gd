@@ -284,7 +284,7 @@ func bribe_cost(i: int, family: int) -> int:
 	var base: int = GameData.BRIBE_COST
 	if p >= 0 and p != family:
 		base *= GameData.OUTBID_FACTOR
-	return int(round(base * GameData.bribe_mult(main.best_talk_in_precinct(family, i)) / 10.0)) * 10
+	return maxi(10, int(round(base * GameData.econ * GameData.bribe_mult(main.best_talk_in_precinct(family, i)) / 10.0)) * 10)
 
 
 ## "" if the family can pay this chief now, otherwise why not.

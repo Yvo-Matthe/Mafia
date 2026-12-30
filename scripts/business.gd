@@ -46,6 +46,8 @@ var highlighted := false:
 var block := 0
 ## Gangsters inside right now, per family (host side; streamed to clients).
 var inside := GameData.per_family(0)
+## Hired guards inside (the owner's), host side; streamed to clients.
+var guards := 0
 var owner_name := ""
 
 
@@ -112,8 +114,15 @@ func observe(visible: bool) -> bool:
 	return changed
 
 
+## What it pays a protecting family per hour (at the current money pace).
 func protection() -> int:
-	return maxi(1, roundi(takings * GameData.PROTECTION_SHARE))
+	return GameData.hourly(takings * GameData.PROTECTION_SHARE)
+
+
+## What it pays its owner per hour (at the current money pace). `takings`
+## itself is the base value, which also sets the buy-out price.
+func hourly_takings() -> int:
+	return GameData.hourly(takings)
 
 
 ## What buying it out costs family f (a building permit makes it cheaper).
@@ -130,7 +139,7 @@ func income() -> int:
 		Status.PROTECTED:
 			return protection()
 		Status.OWNED:
-			return takings
+			return hourly_takings()
 	return 0
 
 
@@ -177,6 +186,33 @@ func take_over(f: int) -> String:
 	return ""
 
 
+## Whether the business belongs to another family on f's team.
+func is_allys(f: int) -> bool:
+	return owner_family >= 0 and owner_family != f and f >= 0 and main.teams[owner_family] == main.teams[f]
+
+
+## "" if family f could take this business over from its ally now: it is
+## free, but our own crew must be inside and nobody may be fighting over it.
+func ally_takeover_error(f: int) -> String:
+	if not is_allys(f):
+		return "%s doesn't belong to an ally" % business_name
+	if contested:
+		return "Rival crews are fighting over %s" % business_name
+	if inside.size() <= f or inside[f] <= 0:
+		return "Send our crew inside %s first, then take it over" % business_name
+	return ""
+
+
+## Host side: the business changes hands between allies as it is, bought
+## out or not, with the meter full.
+func hand_over(f: int) -> String:
+	var err := ally_takeover_error(f)
+	if err != "":
+		return err
+	set_owner_family(f, status)
+	return ""
+
+
 ## "" if `f` with `money` (clean cash plus the bank) could buy this business out now.
 func takeover_error(f: int, money: float) -> String:
 	if owner_family != f:
@@ -193,6 +229,15 @@ func takeover_error(f: int, money: float) -> String:
 ## Host side: `counts[f]` is how many of family f's crew are inside this
 ## business, and `power[f]` their Talk multipliers added up. Crew of exactly
 ## one team move the meter.
+## Nobody inside and the meter at rest: update_extortion would change nothing.
+func is_settled() -> bool:
+	if contested or inside.max() > 0:
+		return false
+	if owner_family != GameData.NEUTRAL:
+		return control >= 100.0
+	return control <= 0.0 and control_family == GameData.NEUTRAL
+
+
 func update_extortion(delta: float, counts: Array, teams: Array, power: Array = []) -> void:
 	var was := [owner_family, status, control_family, int(control), contested, inside]
 	presence = counts
@@ -260,6 +305,7 @@ func pack(buf: StreamPeerBuffer) -> void:
 	buf.put_u8(clampi(roundi(control * 2.55), 0, 255))
 	for f in range(0, GameData.MAX_FAMILIES, 2):
 		buf.put_u8(mini(inside[f], 15) | (mini(inside[f + 1], 15) << 4))
+	buf.put_u8(guards)
 
 
 ## Client side: take the host's latest state.
@@ -275,6 +321,10 @@ func unpack(buf: StreamPeerBuffer) -> void:
 		var pair := buf.get_u8()
 		new_inside.append(pair & 15)
 		new_inside.append(pair >> 4)
+	var new_guards := buf.get_u8()
+	if new_guards != guards:
+		guards = new_guards
+		queue_redraw()
 	if new_inside != inside:
 		inside = new_inside
 		queue_redraw()
@@ -336,9 +386,9 @@ func _draw() -> void:
 	draw_string(font, Vector2(body.position.x, top + 14.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 20, col.lightened(0.4))
 	draw_string(font, Vector2(body.position.x, top + 30.0), owner_name, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text)
 	draw_string(font, Vector2(body.position.x, top + 43.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text.darkened(0.15))
-	var tag := "$%d/h" % takings
+	var tag := "$%d/h" % hourly_takings()
 	if who != GameData.NEUTRAL:
-		tag = "$%d / %d" % [maxi(1, roundi(takings * GameData.PROTECTION_SHARE)) if how != Status.OWNED else takings, takings]
+		tag = "$%d / %d" % [protection() if how != Status.OWNED else hourly_takings(), hourly_takings()]
 	draw_string(font, Vector2(body.position.x, top + 58.0), tag, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 12, Color(0.95, 0.85, 0.4))
 
 	if who != GameData.NEUTRAL:
@@ -363,11 +413,19 @@ func _draw() -> void:
 	# A hat for every gangster inside, in its family's colour.
 	var k := 0
 	for f in inside.size():
-		for n in mini(inside[f], 4):
+		var crew: int = inside[f] - (guards if f == owner_family else 0)
+		for n in mini(crew, 4):
 			var p := Vector2(body.position.x + 9.0 + k * 13.0, body.position.y + 7.0)
 			draw_circle(p, 5.0, GameData.FAMILY_COLORS[f])
 			draw_rect(Rect2(p + Vector2(-5, -2), Vector2(10, 2.5)), Color(0.05, 0.05, 0.05))
 			k += 1
+	# A small shield for every hired guard, down the right-hand side.
+	if owner_family >= 0:
+		for n in guards:
+			var c := Vector2(body.end.x - 9.0, body.position.y + 20.0 + n * 11.0)
+			var shield := PackedVector2Array([c + Vector2(-4, -4), c + Vector2(4, -4), c + Vector2(4, 0), c + Vector2(0, 5), c + Vector2(-4, 0)])
+			draw_colored_polygon(shield, GameData.FAMILY_COLORS[owner_family])
+			draw_polyline(shield + PackedVector2Array([shield[0]]), Color(0.05, 0.05, 0.05), 1.0)
 	if contested:
 		draw_rect(rect.grow(3.0), Color(1.0, 0.85, 0.3), false, 2.0)
 	if highlighted:

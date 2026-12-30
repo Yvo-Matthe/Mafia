@@ -82,6 +82,8 @@ static func _h(text: String) -> String:
 
 
 static func _pct(x: float) -> String:
+	if x < 0.1 and not is_equal_approx(x * 100.0, roundf(x * 100.0)):
+		return "%.1f%%" % (x * 100.0)
 	return "%d%%" % roundi(x * 100.0)
 
 
@@ -196,16 +198,16 @@ static func money_text() -> String:
 
 	t += _h("The bank")
 	t += "- Send one of your crew to a bank's door (the Banks button finds one), then deposit or withdraw %s at a time.\n" % _m(GameData.BANK_MOVE)
-	t += "- Only clean money goes in. Every game day the bank pays [b]%s interest[/b]: %s in the bank earns %s a day.\n" % [_pct(GameData.BANK_INTEREST), _m(10000), _m(10000 * GameData.BANK_INTEREST)]
+	t += "- Only clean money goes in. Every game day the bank pays [b]%s interest[/b]: %s in the bank earns %s a day.\n" % [_pct(GameData.BANK_INTEREST * GameData.econ), _m(10000), _m(10000 * GameData.BANK_INTEREST * GameData.econ)]
 	t += "- Money in the bank can't be spent on the street: withdraw it first for wages, hiring or bribes.\n"
 	t += "- Clean cash is never seized, so the interest is the main reason to deposit.\n\n"
 
 	t += _h("Laundering: turning dirty into clean")
-	t += "- Your HQ washes %s an hour, and every business you own outright %s more. They keep %s.\n" % [_m(GameData.HQ_LAUNDER), _m(GameData.FRONT_LAUNDER), _pct(GameData.FRONT_LAUNDER_CUT)]
-	t += "- Buy a bank's manager for %s and he washes %s an hour straight into your account there, keeping %s. A rival who wants him must pay %s.\n\n" % [_m(GameData.BANK_DEAL_COST), _m(GameData.BANK_LAUNDER), _pct(GameData.BANK_LAUNDER_CUT), _m(GameData.BANK_DEAL_COST * GameData.BANK_STEAL_FACTOR)]
+	t += "- Your HQ washes %s an hour, and every business you own outright %s more. They keep %s.\n" % [_m(GameData.hourly(GameData.HQ_LAUNDER)), _m(GameData.hourly(GameData.FRONT_LAUNDER)), _pct(GameData.FRONT_LAUNDER_CUT)]
+	t += "- Buy a bank's manager for %s and he washes %s an hour straight into your account there, keeping %s. A rival who wants him must pay %s.\n\n" % [_m(GameData.BANK_DEAL_COST), _m(GameData.hourly(GameData.BANK_LAUNDER)), _pct(GameData.BANK_LAUNDER_CUT), _m(GameData.BANK_DEAL_COST * GameData.BANK_STEAL_FACTOR)]
 
 	t += _h("The Treasury")
-	t += "Holding more than %s of dirty cash is risky: every game hour there is a %s chance that Treasury agents seize %s of it. Paying the police chief of your HQ's precinct keeps them away. Launder it or spend it before it piles up.\n" % [_m(GameData.DIRTY_SAFE), _pct(GameData.SEIZE_CHANCE), _pct(GameData.SEIZE_SHARE)]
+	t += "Holding more than %s of dirty cash is risky: every game hour there is a %s chance that Treasury agents seize %s of it. Paying the police chief of your HQ's precinct keeps them away. Launder it or spend it before it piles up.\n" % [_m(GameData.DIRTY_SAFE), _pct(GameData.SEIZE_CHANCE * GameData.econ), _pct(GameData.SEIZE_SHARE)]
 	return t
 
 
