@@ -67,13 +67,33 @@ func _physics_process(delta: float) -> void:
 	_open_operation()
 	_use_bank()
 	_buy_out()
+	_hire_guards()
+
+
+## Medium and Hard families put hired guards in their best-earning buildings.
+func _hire_guards() -> void:
+	var spots: int = level["guard_spots"]
+	var per: int = level["guards"]
+	if spots <= 0 or main.cash(family) < GameData.guard_price() + CASH_RESERVE * 2:
+		return
+	if not _can_afford_wages(GameData.wage_of("guard", GameData.GUARD_SKILLS)):
+		return
+	var hired: int = main.get_units(family).filter(func(u): return u.type_id == "guard").size()
+	if hired >= spots * per:
+		return
+	var mine: Array = main.businesses.filter(func(b): return b.owner_family == family and not b.contested)
+	mine.sort_custom(func(a, b): return a.takings > b.takings)
+	for b in mine.slice(0, spots):
+		if b.guards < per:
+			main._do_hire_guard(family, b.index)
+			return
 
 
 ## Hire the best value on the board we can afford; early on, the cheapest.
 func _recruit(hq) -> void:
 	if hq.queue.size() >= int(level["queue"]):
 		return
-	var crew: Array = main.get_units(family)
+	var crew: Array = main.get_units(family).filter(func(u): return u.type_id != "guard")
 	if crew.size() + hq.queue.size() >= int(level["army"]):
 		return
 	var early: bool = crew.size() < 5
