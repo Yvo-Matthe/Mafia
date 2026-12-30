@@ -975,6 +975,30 @@ static func damage_mult(shooting: int) -> float:
 
 
 ## Eyes: how far beyond its weapon range a gangster notices enemies on its own.
+## Attack modes: how readily a gangster picks a fight on his own. Orders
+## (attack, attack-move) are always obeyed; the mode only changes what he
+## does by himself. Every new gangster starts Cautious.
+const MODE_EVASIVE := 0
+const MODE_CAUTIOUS := 1
+const MODE_AGGRESSIVE := 2
+## aggro: share of the usual spotting reach at which he opens fire unasked
+## (0 = never). leash: how far he chases a target he picked himself.
+## on_the_move: also takes on rivals met while walking somewhere.
+## flee: when shot (or, unarmed, when rivals come close) he runs instead.
+const ATTACK_MODES := [
+	{"name": "Evasive", "key": "mode_evasive", "aggro": 0.0, "leash": 0.0, "on_the_move": false, "flee": true,
+		"tip": "Avoids fights: doesn't shoot on his own, runs when shot, stays inside a building rather than stepping out. Good for racketeers, lookouts and the wounded."},
+	{"name": "Cautious", "key": "mode_cautious", "aggro": 1.0, "leash": 320.0, "on_the_move": false, "flee": false,
+		"tip": "Fights when he has to: shoots rivals near him while standing, fights back, but doesn't chase far and keeps walking when he has somewhere to go."},
+	{"name": "Aggressive", "key": "mode_aggressive", "aggro": 1.5, "leash": 600.0, "on_the_move": true, "flee": false,
+		"tip": "Looks for trouble: spots fights from further away, takes on rivals met on the way and chases them a long way. For assaults and ambushes."},
+]
+## How far an evasive gangster runs from whoever shot at him.
+const FLEE_DISTANCE := 220.0
+## The computer switches its own crew to Evasive below this share of health.
+const AI_WOUNDED := 0.35
+
+
 static func aggro_range(eyes: int) -> float:
 	return 60.0 + 30.0 * eyes
 
@@ -1042,15 +1066,17 @@ const GIFT_AMOUNT := 500
 #   rival_bonus: extra wish to take a rival's business over a free one
 #   hunt: how close a spotted rival gangster must be to send idle crew after him (0 = never)
 #   all_in: army size to storm a known rival HQ (0 = never)   all_in_after: not before (s)
+#   crew_mode: attack mode of its fighters at home; crews sent to attack go Aggressive
+#   on Medium and Hard (lookouts, racketeers and the wounded go Evasive on every level)
 const AI_LEVELS := [
 	{"name": "Easy", "think": 2.0, "queue": 1, "wages": 0.3, "army": 10, "crew": 2, "rivals": false, "guard_spots": 0, "guards": 0,
-		"rival_bonus": 0.0, "hunt": 0.0, "all_in": 0, "all_in_after": 0.0,
+		"rival_bonus": 0.0, "hunt": 0.0, "all_in": 0, "all_in_after": 0.0, "crew_mode": MODE_CAUTIOUS,
 		"tip": "Builds its rackets quietly and hardly ever attacks; only fights back."},
 	{"name": "Medium", "think": 1.0, "queue": 2, "wages": 0.5, "army": 40, "crew": 2, "rivals": true, "guard_spots": 3, "guards": 1,
-		"rival_bonus": 0.0, "hunt": 350.0, "all_in": 22, "all_in_after": 360.0,
+		"rival_bonus": 0.0, "hunt": 350.0, "all_in": 22, "all_in_after": 360.0, "crew_mode": MODE_CAUTIOUS,
 		"tip": "Takes rival businesses and attacks rival crews it runs into."},
 	{"name": "Hard", "think": 0.6, "queue": 3, "wages": 0.8, "army": 99, "crew": 3, "rivals": true, "guard_spots": 6, "guards": 2,
-		"rival_bonus": 25.0, "hunt": 900.0, "all_in": 12, "all_in_after": 180.0,
+		"rival_bonus": 25.0, "hunt": 900.0, "all_in": 12, "all_in_after": 180.0, "crew_mode": MODE_AGGRESSIVE,
 		"tip": "Hires more, hunts rival crews, steals businesses and storms headquarters early."},
 ]
 const DEFAULT_AI_LEVEL := 1

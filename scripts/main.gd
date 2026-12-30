@@ -124,6 +124,10 @@ var _hq_burn_shop = null
 ## Test switch (--racketeer-test): the first family gets a whole block with a
 ## Gambling Den near its HQ; its racketeer, the startup and a raid are logged.
 var _racketeer_test := "--racketeer-test" in OS.get_cmdline_user_args()
+## Test switch (--mode-test): small set pieces far from everyone, one per
+## attack mode, printing who picked a fight and who ran.
+var _mode_test := "--mode-test" in OS.get_cmdline_user_args()
+var _mode_cases := []
 var _racketeer_lot = null
 var _racketeer_raided := false
 var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args() or "--crowd-test-cops" in OS.get_cmdline_user_args()
@@ -2487,6 +2491,8 @@ func _physics_process(delta: float) -> void:
 		_run_hq_burn_test()
 	if autoplay and _racketeer_test and match_time >= 3.0:
 		_run_racketeer_test()
+	if autoplay and _mode_test and match_time >= 3.0:
+		_run_mode_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
 		# Test switch: put every gangster on the run once to exercise the police.
 		_wanted_test = false
@@ -2997,7 +3003,8 @@ func _pack_units() -> PackedByteArray:
 		buf.put_8(clampi(int(shot.x), -127, 127))
 		buf.put_8(clampi(int(shot.y), -127, 127))
 		# Cops have no heat; their byte says what they're doing instead.
-		buf.put_u8(u.current_task() if u.type_id == "cop" else clampi(int(u.heat * 20.0), 0, 255))
+		# A gangster's byte: heat in fifths (6 bits), attack mode in the top 2.
+		buf.put_u8(u.current_task() if u.type_id == "cop" else (u.mode << 6) | clampi(int(u.heat * 5.0), 0, 63))
 		# Cops have no skills to send; that slot carries their precinct.
 		buf.put_u16(u.home if u.type_id == "cop" else u.pack_skills())
 		buf.put_u16(u.name_id & 0xFFFF)
@@ -3034,7 +3041,8 @@ func _receive_units(data: PackedByteArray) -> void:
 		var hp_frac := buf.get_u8() / 255.0
 		var shots := buf.get_u8()
 		var shot_to := pos + Vector2(buf.get_8(), buf.get_8()) * 4.0
-		var heat := buf.get_u8() / 20.0
+		var heat_byte := buf.get_u8()
+		var heat := (heat_byte & 63) / 5.0
 		var skill_bits := buf.get_u16()
 		var name_id := buf.get_u16()
 		var is_cop := kind & 0x8F == 15
@@ -3047,8 +3055,9 @@ func _receive_units(data: PackedByteArray) -> void:
 			u = spawn_unit(kind / 16, type_id, pos, id)
 		if type_id != "cop":
 			u.unpack_skills(skill_bits, name_id)
+			u.mode = heat_byte >> 6
 		else:
-			u.task_code = int(heat * 20.0 + 0.5)
+			u.task_code = heat_byte
 			u.home = clampi(skill_bits, 0, police.precincts.size() - 1)
 			heat = 0.0
 		u.apply_net(pos, hp_frac * u.max_hp, shots, shot_to, heat, is_in)
@@ -3319,6 +3328,18 @@ func request_attack(units: Array, target) -> void:
 	else:
 		var code: int = target.net_id if target is Unit else (-100 - target.precinct if target is Chief else -1 - target.family)
 		_net_attack.rpc_id(1, _ids(units), code)
+
+
+## Set the attack mode (GameData.MODE_*) of our selected crew.
+func request_mode(units: Array, m: int) -> void:
+	units = units.filter(func(u): return is_instance_valid(u) and u.takes_mode() and u.family == local_family)
+	if units.is_empty():
+		return
+	for u in units:
+		u.set_mode(m)  # shown at once; the host has the last word
+	if not is_authority:
+		_net_mode.rpc_id(1, _ids(units), m)
+	hud.notify("%s: %s" % ["%d crew" % units.size() if units.size() > 1 else units[0].display_name(), GameData.ATTACK_MODES[m]["name"]])
 
 
 func request_stop(units: Array) -> void:
@@ -3686,6 +3707,76 @@ func send_racketeer_selected() -> void:
 	hud.notify("%s is on his way to run the %s. Keep him safe: he can't fight." % [u.display_name(), l.type_name()])
 
 
+func _run_mode_test() -> void:
+	if _mode_cases.is_empty():
+		for n in world.get_children():
+			if n is RivalAI and (n.family == 0 or n.family == 1):
+				n.set_physics_process(false)  # nobody else gives our test pieces orders
+		var corners := [Vector2(0.12, 0.12), Vector2(0.88, 0.12), Vector2(0.12, 0.88), Vector2(0.88, 0.88), Vector2(0.5, 0.06), Vector2(0.5, 0.94), Vector2(0.06, 0.5)]
+		# [name, our mode, how far the rival stands (share of the usual reach), rival shoots first, we walk past]
+		var plan := [
+			["cautious, rival out of usual reach", GameData.MODE_CAUTIOUS, 1.3, false, false],
+			["aggressive, rival out of usual reach", GameData.MODE_AGGRESSIVE, 1.3, false, false],
+			["evasive, rival close", GameData.MODE_EVASIVE, 0.5, false, false],
+			["evasive, rival shoots him", GameData.MODE_EVASIVE, 0.5, true, false],
+			["cautious, rival shoots him", GameData.MODE_CAUTIOUS, 0.5, true, false],
+			["cautious, walks past a rival", GameData.MODE_CAUTIOUS, 0.6, false, true],
+			["aggressive, walks past a rival", GameData.MODE_AGGRESSIVE, 0.6, false, true],
+		]
+		for i in plan.size():
+			var c: Array = plan[i]
+			var at := Nav.nearest_walkable(GameData.WORLD_SIZE * corners[i])
+			var me = spawn_unit(0, "gunman", at)
+			me.set_mode(c[1])
+			var reach: float = me.attack_range() + GameData.aggro_range(me.skill(GameData.EYES))
+			var spot := Nav.nearest_walkable(at + Vector2(reach * c[2], 0.0))
+			if spot.distance_to(at) < reach * c[2] * 0.7:
+				spot = Nav.nearest_walkable(at + Vector2(0.0, reach * c[2]))
+			var rival = spawn_unit(1, "thug", spot)
+			me.spotted = 0xFF
+			rival.spotted = 0xFF
+			if c[3]:
+				rival.command_attack(me)
+			if c[4]:
+				me.command_move(spot + (spot - at).normalized() * 300.0)
+			_mode_cases.append({"name": c[0], "me": me, "rival": rival, "start": at, "spot": spot, "fought": false, "fled": 0.0, "shoots": c[3]})
+		return
+	if not _mode_cases[0].has("checked"):
+		_mode_cases[0]["checked"] = true
+		# Saves and the network both carry the mode.
+		var saved: Array = make_save()["units"].filter(func(e): return e["type"] == "gunman" and int(e["family"]) == 0)
+		print("AUTOPLAY: mode test saved modes %s" % str(saved.map(func(e): return int(e["gangster"].get("mode", -1))).slice(-7)))
+		var buf := StreamPeerBuffer.new()
+		buf.data_array = _pack_units()
+		var sent := {}
+		while buf.get_position() < buf.get_size():
+			var id := buf.get_u16()
+			buf.seek(buf.get_position() + 9)
+			var hb := buf.get_u8()
+			buf.seek(buf.get_position() + 4)
+			sent[id] = hb >> 6
+		print("AUTOPLAY: mode test sent modes %s" % str(_mode_cases.map(func(c): return sent.get(c["me"].net_id, -1))))
+	for c in _mode_cases:
+		var me = c["me"]
+		var rival = c["rival"]
+		if not is_instance_valid(me) or not is_instance_valid(rival):
+			continue
+		if not c["shoots"]:
+			rival.command_stop()
+			rival.position = c["spot"]  # hold still: the test is about our man
+		if me.attack_target == rival:
+			c["fought"] = true
+		c["fled"] = maxf(c["fled"], me.position.distance_to(c["start"]) if not c["shoots"] or me.attack_target == null else 0.0)
+	if match_time >= 9.0:
+		for c in _mode_cases:
+			var me = c["me"]
+			var alive: bool = is_instance_valid(me) and me.hp > 0.0
+			var gap: float = me.position.distance_to(c["rival"].position) if alive and is_instance_valid(c["rival"]) else -1.0
+			print("AUTOPLAY: mode test [%s]: picked a fight %s, moved %.0f from start, now %.0f from rival%s" % [
+				c["name"], c["fought"], c["fled"], gap, "" if alive else " (dead)"])
+		get_tree().quit()
+
+
 func _run_racketeer_test() -> void:
 	var f := 0
 	if _racketeer_lot == null:
@@ -3975,6 +4066,14 @@ func _net_stop(ids: PackedInt32Array) -> void:
 	if f >= 0:
 		for u in _own_units(f, ids):
 			u.command_stop()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_mode(ids: PackedInt32Array, m: int) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		for u in _own_units(f, ids):
+			u.set_mode(m)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -4536,6 +4635,12 @@ func _handle_key(event: InputEventKey) -> void:
 				attack_move_armed = true
 		"stop":
 			request_stop(selected)
+		"mode_evasive":
+			request_mode(selected, GameData.MODE_EVASIVE)
+		"mode_cautious":
+			request_mode(selected, GameData.MODE_CAUTIOUS)
+		"mode_aggressive":
+			request_mode(selected, GameData.MODE_AGGRESSIVE)
 		"select_all":
 			set_selection(get_units(local_family))
 			if not selected.is_empty():

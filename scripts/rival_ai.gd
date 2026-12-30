@@ -57,6 +57,7 @@ func _physics_process(delta: float) -> void:
 		return  # a burned HQ can't hire, but the family fights on
 	_recruit(hq)
 	_promote()
+	_set_modes()
 	_guard_boss(hq)
 	_repair(hq)
 	_defend(hq)
@@ -70,6 +71,23 @@ func _physics_process(delta: float) -> void:
 	_politics()
 	_buy_out()
 	_hire_guards()
+
+
+## Attack modes for our own crew: runners and the wounded keep out of fights,
+## crews on a job go in hard (Medium and Hard), the rest stay Cautious.
+func _set_modes() -> void:
+	var easy: bool = Net.ai_level <= 0
+	for u in main.get_units(family):
+		if not u.takes_mode():
+			continue
+		var m: int = level["crew_mode"]
+		if u.type_id == "racketeer" or u.type_id == "lookout" or u.hp < u.max_hp * GameData.AI_WOUNDED:
+			m = GameData.MODE_EVASIVE
+		elif u.type_id == "boss":
+			m = GameData.MODE_CAUTIOUS
+		elif not easy and (u.attack_move or (u.attack_target != null and not u._auto_target) or (u.enter_target != null and not u.guard_order)):
+			m = GameData.MODE_AGGRESSIVE  # on a job: take on whoever gets in the way
+		u.set_mode(m)
 
 
 ## Everyone who fights or runs errands: racketeers stay out of it.

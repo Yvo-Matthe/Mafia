@@ -278,5 +278,14 @@ static func types_text() -> String:
 		if u.has("blurb"):
 			t += "%s\n" % u["blurb"]
 		t += "[color=%s]Use it to:[/color] %s\n\n" % [GOLD, uses[id]]
-	t += "[color=%s]The Hitman always comes with every skill at least %d and Shooting at least %d.[/color]\n" % [DIM, GameData.HITMAN_MIN_SKILL, GameData.HITMAN_MIN_SHOOTING]
+	t += "[color=%s]The Hitman always comes with every skill at least %d and Shooting at least %d.[/color]\n\n" % [DIM, GameData.HITMAN_MIN_SKILL, GameData.HITMAN_MIN_SHOOTING]
+	t += _h("Attack modes")
+	t += "Each gangster has an attack mode: how readily he starts a fight by himself. Pick crew and use the buttons on their panel or the Crew menu. Orders to attack or attack-move are always obeyed. New gangsters start [b]Cautious[/b].\n\n"
+	var best_use := ["Racketeers, Lookouts scouting, the boss on the move, or wounded gangsters heading home.",
+		"Normal movement through contested territory and most jobs.",
+		"Armed crews hitting rival businesses, territory assaults and ambushes."]
+	for m in GameData.ATTACK_MODES.size():
+		var md: Dictionary = GameData.ATTACK_MODES[m]
+		t += "[b]%s[/b]  [color=%s][%s][/color]\n%s\n[color=%s]Best for:[/color] %s\n\n" % [md["name"], DIM, Keys.hint(md["key"]), md["tip"], GOLD, best_use[m]]
+	t += "[color=%s]A Racketeer has no gun: Evasive and Cautious ones run when shot (Evasive ones also walk off when armed rivals come near); an Aggressive one stands his ground. Hired guards don't take modes.[/color]\n" % DIM
 	return t
