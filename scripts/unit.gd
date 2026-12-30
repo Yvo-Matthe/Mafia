@@ -265,6 +265,8 @@ func _own_hq():
 
 ## Send this gangster home to hide inside the HQ.
 func command_enter_hq() -> void:
+	if type_id == "guard":
+		return  # hired guards never leave their building
 	var hq = _own_hq()
 	if in_hq or hq == null or hq.hp <= 0.0:
 		return
@@ -274,6 +276,8 @@ func command_enter_hq() -> void:
 
 ## Walk to the business's door and go in to take it over.
 func command_enter(b) -> void:
+	if type_id == "guard":
+		return
 	_set_move(b.door(), false)
 	enter_target = b
 	guard_order = _ours(b)
@@ -297,6 +301,8 @@ func command_attack_move(p: Vector2) -> void:
 
 
 func command_attack(t: Node2D) -> void:
+	if type_id == "guard":
+		return
 	leave_building()
 	enter_target = null
 	hq_bound = false
@@ -350,6 +356,8 @@ func take_damage(amount: float, from: Node2D) -> void:
 
 
 func _set_move(p: Vector2, attacking: bool) -> void:
+	if type_id == "guard":
+		return
 	leave_building()
 	enter_target = null
 	hq_bound = false
@@ -474,6 +482,14 @@ func _physics_process(delta: float) -> void:
 	heat = maxf(heat - GameData.HEAT_DECAY * delta, 0.0)
 	if was_wanted and not is_wanted():
 		gain_xp(GameData.STEALTH, GameData.XP_SHOOK_OFF)
+	if type_id == "guard":
+		if inside == null:
+			arrested = true  # not a death: his building is gone, he goes home
+			net_remove()
+			return
+		_shoot_from_windows()
+		_fight_indoors()
+		return
 	if inside != null:
 		_guard_timer -= delta
 		if not stationed and _guard_timer <= 0.0:
@@ -699,6 +715,20 @@ func _rival_at_door():
 				best_d = d
 				best = u
 	return best
+
+
+## A hired guard fires from the windows at rivals coming for the door.
+func _shoot_from_windows() -> void:
+	if _cooldown > 0.0:
+		return
+	var t = _rival_at_door()
+	if t == null or not _is_valid_target(t) or t.position.distance_to(inside.door()) > GameData.GUARD_RANGE:
+		return
+	_cooldown = stats["cooldown"]
+	shots += 1
+	t.take_damage(stats["damage"] * GameData.damage_mult(skill(GameData.SHOOTING)), self)
+	if t.hp <= 0.0:
+		_on_kill(t)
 
 
 ## Rival crews inside the same building shoot it out.

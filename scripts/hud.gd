@@ -69,6 +69,9 @@ var _biz_info: Label
 var _hp_bar: ProgressBar
 var _biz_button: Button
 var _guards_button: Button
+var _guard_row: HBoxContainer
+var _hire_guard_button: Button
+var _dismiss_guard_button: Button
 var _renew_button: CheckButton
 var _lot_row: HBoxContainer
 var _lot_buttons := {}  # operation kind -> Button
@@ -693,6 +696,17 @@ func _build_business_panel(root: Control) -> void:
 	_guards_button.pressed.connect(func(): main.guards_out_selected())
 	_guards_button.visible = false
 	col.add_child(_guards_button)
+	_guard_row = HBoxContainer.new()
+	_guard_row.visible = false
+	col.add_child(_guard_row)
+	_hire_guard_button = Button.new()
+	_hire_guard_button.focus_mode = Control.FOCUS_NONE
+	_hire_guard_button.pressed.connect(func(): main.hire_guard_selected())
+	_guard_row.add_child(_hire_guard_button)
+	_dismiss_guard_button = Button.new()
+	_dismiss_guard_button.focus_mode = Control.FOCUS_NONE
+	_dismiss_guard_button.pressed.connect(func(): main.dismiss_guard_selected())
+	_guard_row.add_child(_dismiss_guard_button)
 	_renew_button = CheckButton.new()
 	_renew_button.focus_mode = Control.FOCUS_NONE
 	_renew_button.text = "Keep him on the payroll: pay again when the deal runs out  [%s]" % Keys.hint("renew")
@@ -1255,6 +1269,7 @@ func _update_business_panel() -> void:
 		_renew_button.visible = false
 	if showing != "business":
 		_guards_button.visible = false
+		_guard_row.visible = false
 	_hp_bar.visible = showing == "unit" or showing == "cop"
 	if main.selected_bank != null:
 		_biz_panel.visible = true
@@ -1284,6 +1299,7 @@ func _update_business_panel() -> void:
 	_biz_panel.visible = b != null
 	if b == null:
 		_guards_button.visible = false
+		_guard_row.visible = false
 		return
 	var p: int = main.local_family
 	_biz_title.text = b.business_name
@@ -1309,22 +1325,35 @@ func _update_business_panel() -> void:
 	var lot = main.backlots[b.block]
 	lines.append("Block: we hold %d of %d%s" % [lot.held_count(p), lot.ring.size(), "  (the middle lot is open to us)" if lot.holder() == p else ""])
 	var ours: bool = b.owner_family >= 0 and main.teams[b.owner_family] == main.teams[p]
+	var crew_in: int = b.inside[p] - (b.guards if b.owner_family == p else 0)
 	if not ours:
 		lines.append("Select crew and right-click it: they go inside and take it over")
 		if b.meter_visible() and b.owner_family >= 0 and b.inside[b.owner_family] > 0:
-			lines.append("Guarded: beat the crew inside before it can be taken")
-	elif b.inside[p] > 0:
-		lines.append("%d of our crew guard it: rivals must kill them all to take it" % b.inside[p])
+			lines.append("Guarded: beat everyone inside before it can be taken")
 	else:
-		lines.append("Select crew and right-click it to post them inside as guards")
+		if b.owner_family == p:
+			lines.append("Hired guards: %d of %d (they shoot rivals at the door; $%d a day each)" % [b.guards, GameData.MAX_GUARDS, GameData.wage_of("guard", GameData.GUARD_SKILLS)])
+		if crew_in > 0:
+			lines.append("%d of our crew are posted inside too" % crew_in)
+		if b.inside[p] > 0:
+			lines.append("Rivals must kill everyone inside to take it")
+		else:
+			lines.append("Hire guards, or right-click it with crew to post them inside")
 	_biz_info.text = "\n".join(lines)
 	var err: String = b.takeover_error(p, main.legal_cash(p))
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
 	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(), Keys.hint("takeover")]
 	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
-	_guards_button.visible = b.inside[p] > 0
-	_guards_button.text = "Call our %d out  [%s]" % [b.inside[p], Keys.hint("guards_out")]
+	_guards_button.visible = crew_in > 0
+	_guards_button.text = "Call our %d crew out  [%s]" % [crew_in, Keys.hint("guards_out")]
+	_guard_row.visible = b.owner_family == p
+	var gerr: String = main.guard_error(p, b)
+	_hire_guard_button.disabled = gerr != ""
+	_hire_guard_button.text = "Hire a guard $%d  [%s]" % [GameData.guard_price(), Keys.hint("hire_guard")]
+	_hire_guard_button.tooltip_text = gerr if gerr != "" else "Stays inside for good, then $%d a day like the rest of the crew" % GameData.wage_of("guard", GameData.GUARD_SKILLS)
+	_dismiss_guard_button.disabled = b.guards <= 0
+	_dismiss_guard_button.text = "Let one go  [%s]" % Keys.hint("dismiss_guard")
 
 
 func _panel_style() -> StyleBoxFlat:

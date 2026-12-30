@@ -83,6 +83,7 @@ var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 ## --guard-test=N: N of our crew guard a building, 3 rivals come to take it.
 var _guard_test := -1
+var _hired_guards := 0  # --hired-guards=N: the guard test hires N guards too
 var _guard_test_state := {}
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
 var _sound_test := "--sound-test" in OS.get_cmdline_user_args()
@@ -182,6 +183,8 @@ func _ready() -> void:
 			clock_speed = float(arg.substr(14))  # any speed, for testing
 		elif arg.begins_with("--guard-test="):
 			_guard_test = int(arg.substr(13))
+		elif arg.begins_with("--hired-guards="):
+			_hired_guards = int(arg.substr(15))
 	day_seconds = 60.0 if "--short-days" in OS.get_cmdline_user_args() else 24.0 * seconds_per_hour()
 	payday_in = day_seconds
 	_reset_week()
@@ -1434,6 +1437,12 @@ func _run_guard_test() -> void:
 			var g = spawn_unit(f, "thug", Nav.nearest_walkable(b.door() + Vector2(i * 12.0, 0)))
 			st["guards"].append(g)
 		request_enter(st["guards"], b)
+		money[f] += 5000
+		var before := cash(f)
+		for i in _hired_guards:
+			_do_hire_guard(f, b.index)
+		st["guards"].append_array(units_inside(b).filter(func(u): return u.type_id == "guard"))
+		print("AUTOPLAY: guard test: hired %d guards for $%d (%s, max %d), wage $%d/day each" % [b.guards, int(before - cash(f)), guard_error(f, b), GameData.MAX_GUARDS, GameData.wage_of("guard", GameData.GUARD_SKILLS)])
 		st["next"] = match_time
 		st["phase"] = 0
 		print("AUTOPLAY: guard test: %s held by %s, %d guards sent in" % [b.business_name, GameData.FAMILY_SHORT[f], _guard_test])
@@ -1453,7 +1462,7 @@ func _run_guard_test() -> void:
 		print("AUTOPLAY: guard test %.0fs: guards alive %d (%s), rivals alive %d (%s), inside %s, owner %s, meter %s %d, contested %s" % [
 			match_time, gs.size(), ", ".join(gs.map(func(u): return "%s %d hp" % [u.activity_text(), ceili(u.hp)])),
 			rs.size(), ", ".join(rs.map(func(u): return "%s %d hp" % [u.activity_text(), ceili(u.hp)])),
-			str(b.inside), GameData.FAMILY_SHORT[b.owner_family] if b.owner_family >= 0 else "nobody",
+			str(units_inside(b).map(func(u): return "%s %s" % [GameData.FAMILY_SHORT[u.family], u.type_id])), GameData.FAMILY_SHORT[b.owner_family] if b.owner_family >= 0 else "nobody",
 			GameData.FAMILY_SHORT[b.control_family] if b.control_family >= 0 else "-", int(b.control), b.contested])
 	if st["phase"] == 1 and match_time >= 50.0:
 		st["phase"] = 2
@@ -2029,6 +2038,10 @@ func _update_extortion(delta: float) -> void:
 	var no_power := GameData.per_family(0.0)
 	for b in businesses:
 		b.update_extortion(delta, counts.get(b, nobody), teams, power.get(b, no_power))
+		b.guards = 0
+	for u in get_units():
+		if u.type_id == "guard" and u.inside != null:
+			u.inside.guards += 1
 	for u in get_units():
 		var b = u.inside
 		if b != null and not u.stationed and not b.contested and b.owner_family >= 0 and teams[b.owner_family] == teams[u.family] and b.control >= 99.9:
@@ -2859,7 +2872,89 @@ func _net_enter(ids: PackedInt32Array, index: int) -> void:
 		issue_enter(_own_units(f, ids), businesses[index])
 
 
-## Our crew guarding the selected building step out and are selected.
+## "" if family f could hire one more guard for business b right now.
+func guard_error(f: int, b) -> String:
+	if b.owner_family != f:
+		return "Only a building we own can have guards"
+	if b.contested or b.control < 99.9:
+		return "Not while rivals are leaning on it"
+	for r in b.inside.size():
+		if b.inside[r] > 0 and is_enemy(f, r):
+			return "Not while rivals are inside"
+	if b.guards >= GameData.MAX_GUARDS:
+		return "%s already has %d guards, the most it can take" % [b.business_name, GameData.MAX_GUARDS]
+	if cash(f) < GameData.guard_price():
+		return "A guard costs $%d" % GameData.guard_price()
+	return ""
+
+
+## Hire a guard for the selected building (or dismiss one).
+func hire_guard_selected() -> void:
+	var b = selected_business
+	if b == null:
+		return
+	var err := guard_error(local_family, b)
+	if err != "":
+		hud.notify(err)
+		return
+	if is_authority:
+		_do_hire_guard(local_family, b.index)
+	else:
+		_net_hire_guard.rpc_id(1, b.index)
+
+
+func dismiss_guard_selected() -> void:
+	var b = selected_business
+	if b == null or b.owner_family != local_family or b.guards <= 0:
+		return
+	if is_authority:
+		_do_dismiss_guard(local_family, b.index)
+	else:
+		_net_dismiss_guard.rpc_id(1, b.index)
+
+
+func _do_hire_guard(f: int, index: int) -> bool:
+	if index < 0 or index >= businesses.size():
+		return false
+	var b = businesses[index]
+	if guard_error(f, b) != "":
+		return false
+	pay(f, GameData.guard_price())
+	var g = spawn_unit(f, "guard", b.center())
+	g.skills = GameData.GUARD_SKILLS.duplicate()
+	g._go_inside(b, true)
+	b.guards += 1
+	if f == local_family and hud != null and not autoplay:
+		hud.notify("Hired a guard for %s: $%d, then $%d a day" % [b.business_name, GameData.guard_price(), g.wage()])
+	return true
+
+
+func _do_dismiss_guard(f: int, index: int) -> void:
+	if index < 0 or index >= businesses.size():
+		return
+	for u in units_inside(businesses[index]):
+		if u.family == f and u.type_id == "guard":
+			u.arrested = true  # not a death: he just goes home
+			u.net_remove()
+			businesses[index].guards -= 1
+			return
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_hire_guard(index: int) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_hire_guard(f, index)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_dismiss_guard(index: int) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_dismiss_guard(f, index)
+
+
+## Our crew posted in the selected building step out and are selected.
 func guards_out_selected() -> void:
 	var b = selected_business
 	if b == null:
@@ -2875,7 +2970,7 @@ func _do_guards_out(f: int, index: int) -> void:
 		return
 	var out := []
 	for u in units_inside(businesses[index]):
-		if u.family == f:
+		if u.family == f and u.type_id != "guard":
 			u.leave_building()
 			u.command_stop()
 			out.append(u)
@@ -3487,6 +3582,10 @@ func _handle_key(event: InputEventKey) -> void:
 			takeover_selected()
 		"guards_out":
 			guards_out_selected()
+		"hire_guard":
+			hire_guard_selected()
+		"dismiss_guard":
+			dismiss_guard_selected()
 		"renew":
 			toggle_renew_selected()
 		"bribe":
