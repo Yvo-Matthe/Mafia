@@ -72,6 +72,9 @@ var _hp_bar: ProgressBar
 var _biz_button: Button
 var _guards_button: Button
 var _guard_row: HBoxContainer
+## Evasive / Cautious / Aggressive for the selected crew.
+var _mode_row: HBoxContainer
+var _mode_buttons: Array = []
 var _hire_guard_button: Button
 var _dismiss_guard_button: Button
 var _renew_button: CheckButton
@@ -446,6 +449,13 @@ const MENU_ITEMS := {
 		["find_bank", "Camera to the next bank", "find_bank"],
 		["city_hall", "Camera to City Hall", ""],
 	],
+	"Crew": [
+		["mode_evasive", "Attack mode: Evasive", "mode_evasive"],
+		["mode_cautious", "Attack mode: Cautious", "mode_cautious"],
+		["mode_aggressive", "Attack mode: Aggressive", "mode_aggressive"],
+		["-", "", ""],
+		["stop", "Stop", "stop"],
+	],
 	"Help": [
 		["help_skills", "Skills explained...", "help"],
 		["help_types", "Gangster types...", ""],
@@ -523,6 +533,8 @@ func _refresh_menu(title: String) -> void:
 				why = main.load_error("quick")
 			"boss":
 				why = "" if main.boss_of(main.local_family) != null else "Our boss is gone."
+			"mode_evasive", "mode_cautious", "mode_aggressive", "stop":
+				why = "" if main.selected.any(func(u): return is_instance_valid(u) and u.takes_mode()) else "Select some of our crew first."
 			"clock_faster":
 				why = "The clock is already at its fastest." if main.clock_speed_index() == GameData.CLOCK_SPEEDS.size() - 1 else ""
 			"clock_slower":
@@ -568,6 +580,14 @@ func _on_menu_item(id: int, title: String) -> void:
 			main.select_boss()
 		"find_bank":
 			main.find_next_bank()
+		"mode_evasive":
+			main.request_mode(main.selected, GameData.MODE_EVASIVE)
+		"mode_cautious":
+			main.request_mode(main.selected, GameData.MODE_CAUTIOUS)
+		"mode_aggressive":
+			main.request_mode(main.selected, GameData.MODE_AGGRESSIVE)
+		"stop":
+			main.request_stop(main.selected)
 		"help_skills":
 			open_help(HelpPanel.TAB_SKILLS)
 		"help_types":
@@ -645,13 +665,13 @@ func _refresh_key_hints() -> void:
 		k[0].text = "%s  [%s%s]" % [k[1], Keys.hint(k[2]), k[3]]
 	var h := func(a): return Keys.hint(a)
 	_help.text = ("Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\n" +
-		"%s + click: attack-move · %s: stop · %s: select all · %s: hire · %s: save group, %s: pick it\n" +
+		"%s + click: attack-move · %s: stop · %s/%s/%s: evasive/cautious/aggressive · %s: select all · %s: hire · %s: save group, %s: pick it\n" +
 		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: picked crew out · %s: repair HQ · %s: home · %s: hide this menu\n" +
 		"Click a business: details, %s: buy it out · Click a middle lot: start a racket, %s: send a racketeer to run it\n" +
 		"Click a station or chief, %s: bribe · Click the prison, %s: bail out our crew\n" +
 		"Banks (%s finds one): send crew to the door, then %s deposit, %s withdraw, %s buy the manager to launder\n" +
 		"Rivals look like civilians until spotted · %s: territory · %s / Esc: pause · %s/%s: quick save/load · %s: saves") % [
-		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_racketeer"),
+		h.call("attack_move"), h.call("stop"), h.call("mode_evasive"), h.call("mode_cautious"), h.call("mode_aggressive"), h.call("select_all"), _range_hint("hire_1", "hire_racketeer"),
 		_range_hint("group_save_1", "group_save_9"), _range_hint("group_1", "group_9"),
 		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("picked_out"), h.call("repair_hq"), h.call("home"), h.call("hire_menu"),
 		h.call("takeover"), h.call("send_racketeer"), h.call("bribe"), h.call("bribe"),
@@ -776,6 +796,18 @@ func _build_business_panel(root: Control) -> void:
 	_dismiss_guard_button.focus_mode = Control.FOCUS_NONE
 	_dismiss_guard_button.pressed.connect(func(): main.dismiss_guard_selected())
 	_guard_row.add_child(_dismiss_guard_button)
+	_mode_row = HBoxContainer.new()
+	_mode_row.visible = false
+	col.add_child(_mode_row)
+	for m in GameData.ATTACK_MODES.size():
+		var mb := Button.new()
+		mb.focus_mode = Control.FOCUS_NONE
+		mb.toggle_mode = true
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.tooltip_text = GameData.ATTACK_MODES[m]["tip"]
+		mb.pressed.connect(func(): main.request_mode(main.selected, m))
+		_mode_row.add_child(mb)
+		_mode_buttons.append(mb)
 	_renew_button = CheckButton.new()
 	_renew_button.focus_mode = Control.FOCUS_NONE
 	_renew_button.text = "Keep him on the payroll: pay again when the deal runs out  [%s]" % Keys.hint("renew")
@@ -1143,6 +1175,16 @@ func _update_cop_panel() -> void:
 func _update_unit_panel() -> void:
 	_biz_button.visible = false
 	var units: Array = main.selected.filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
+	var settable: Array = units.filter(func(u): return u.takes_mode())
+	_mode_row.visible = not settable.is_empty()
+	for m in _mode_buttons.size():
+		var mb: Button = _mode_buttons[m]
+		var n: int = settable.filter(func(u): return u.mode == m).size()
+		mb.set_pressed_no_signal(n > 0)
+		var label: String = GameData.ATTACK_MODES[m]["name"]
+		if n > 0 and n < settable.size():
+			label += " (%d)" % n
+		mb.text = "%s  [%s]" % [label, Keys.hint(GameData.ATTACK_MODES[m]["key"])]
 	if units.is_empty():
 		_biz_title.text = "Nobody selected"
 		_biz_info.text = ""
@@ -1155,6 +1197,8 @@ func _update_unit_panel() -> void:
 		_set_hp_bar(u.hp / u.max_hp)
 		lines.append("Health %d / %d" % [ceili(u.hp), int(u.max_hp)])
 		lines.append("Right now: %s" % u.activity_text())
+		if u.takes_mode():
+			lines.append("Attack mode: %s" % u.mode_name())
 		var sk := []
 		for k in GameData.SKILLS.size():
 			sk.append("%s %d" % [GameData.SKILL_NAMES[k], u.skill(k)])
@@ -1516,6 +1560,8 @@ func _update_business_panel() -> void:
 	if showing != "business":
 		_guards_button.visible = false
 		_guard_row.visible = false
+	if showing != "unit":
+		_mode_row.visible = false
 	_hp_bar.visible = showing == "unit" or showing == "cop"
 	if showing == "hall":
 		_biz_panel.visible = true

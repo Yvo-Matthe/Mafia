@@ -82,6 +82,8 @@ var heat := 0.0
 ## Where the police last saw this gangster (its last kill, or a cop's sighting).
 var last_seen := Vector2.ZERO
 var leash := LEASH
+## Attack mode, GameData.MODE_*: how readily he fights on his own.
+var mode := GameData.MODE_CAUTIOUS
 var max_hp := 1.0
 
 ## Who this gangster is: see GameData.gangster_name().
@@ -169,7 +171,7 @@ func attack_range() -> float:
 ## Everything that makes this gangster who it is, as plain values. Used for
 ## jail, hiring and save games; apply_skill_state() puts it back.
 func skill_state() -> Dictionary:
-	return {"name_id": name_id, "skills": skills.duplicate(), "xp": xp.duplicate(), "specialty": specialty, "kills": kills}
+	return {"name_id": name_id, "skills": skills.duplicate(), "xp": xp.duplicate(), "specialty": specialty, "kills": kills, "mode": mode}
 
 
 func apply_skill_state(d: Dictionary) -> void:
@@ -178,6 +180,7 @@ func apply_skill_state(d: Dictionary) -> void:
 	xp = Array(d.get("xp", xp)).map(func(v): return float(v))
 	specialty = str(d.get("specialty", specialty))
 	kills = int(d.get("kills", kills))
+	mode = clampi(int(d.get("mode", mode)), 0, GameData.ATTACK_MODES.size() - 1)
 	_refresh_max_hp(true)
 
 
@@ -267,6 +270,35 @@ func is_idle() -> bool:
 
 
 ## Carries no gun: never shoots, never picks a fight (the racketeer).
+## The settings of this gangster's attack mode. Cops always act as before.
+func mode_rules() -> Dictionary:
+	if family == GameData.POLICE:
+		return {"aggro": 1.0, "leash": leash, "on_the_move": false, "flee": false}
+	return GameData.ATTACK_MODES[clampi(mode, 0, GameData.ATTACK_MODES.size() - 1)]
+
+
+func mode_name() -> String:
+	return GameData.ATTACK_MODES[clampi(mode, 0, GameData.ATTACK_MODES.size() - 1)]["name"]
+
+
+## Whether the player can set this one's mode (hired guards take no orders).
+func takes_mode() -> bool:
+	return family != GameData.POLICE and type_id != "guard"
+
+
+func set_mode(m: int) -> void:
+	if takes_mode():
+		mode = clampi(m, 0, GameData.ATTACK_MODES.size() - 1)
+
+
+## Run from `danger` along the streets, dropping whatever he picked himself.
+func _flee_from(danger: Vector2) -> void:
+	var away := position - danger
+	if away.length() < 1.0:
+		away = Vector2.from_angle(randf() * TAU)
+	_set_move(position + away.normalized() * GameData.FLEE_DISTANCE, false)
+
+
 func is_unarmed() -> bool:
 	return stats.get("unarmed", false)
 
@@ -385,8 +417,19 @@ func take_damage(amount: float, from: Node2D) -> void:
 		main.on_unit_killed(self, from)
 		_die()
 		return
-	if is_idle() and _is_valid_target(from) and not is_unarmed():
-		_acquire(from)
+	if not _is_valid_target(from) or is_inside() or in_hq or works_at != null:
+		return
+	var rules := mode_rules()
+	if rules["flee"] or (is_unarmed() and mode != GameData.MODE_AGGRESSIVE):
+		# Evasive (and any racketeer who isn't told to stand firm) runs for it,
+		# unless he is on his way somewhere: then he keeps going.
+		if not has_move_order and enter_target == null and work_target == null and not hq_bound:
+			_flee_from(from.position)
+		return
+	if is_unarmed():
+		return
+	if is_idle() or (rules["on_the_move"] and attack_target == null and not stationed):
+		_acquire(from)  # Aggressive turns on whoever shoots him, even mid-walk
 
 
 func _set_move(p: Vector2, attacking: bool) -> void:
@@ -571,7 +614,7 @@ func _physics_process(delta: float) -> void:
 		main.on_work_refused(self, l, err)
 	if inside != null:
 		_guard_timer -= delta
-		if not stationed and _guard_timer <= 0.0:
+		if not stationed and _guard_timer <= 0.0 and not mode_rules()["flee"]:
 			_guard_timer = 0.3
 			var rival = _rival_at_door()
 			if rival != null:
@@ -611,17 +654,29 @@ func _physics_process(delta: float) -> void:
 
 	if attack_target != null and not _is_valid_target(attack_target):
 		attack_target = null
-	if attack_target != null and _auto_target and position.distance_to(_auto_anchor) > leash:
+	var rules := mode_rules()
+	if attack_target != null and _auto_target and position.distance_to(_auto_anchor) > float(rules["leash"]):
 		attack_target = null
 	_scan -= delta
-	if attack_target == null and (not has_move_order or attack_move) and _scan <= 0.0 and not is_unarmed():
+	var aggro: float = rules["aggro"]
+	# Evasive crew still fight on an attack-move; they just don't start it.
+	if attack_move and aggro <= 0.0:
+		aggro = 1.0
+	var looking: bool = not has_move_order or attack_move or (rules["on_the_move"] and work_target == null and not hq_bound)
+	if attack_target == null and looking and _scan <= 0.0 and not is_unarmed() and aggro > 0.0:
 		# Looking round for trouble a few times a second is plenty, and with
 		# everyone doing it every tick the big map slowed right down.
 		_scan = SCAN_EVERY * randf_range(0.8, 1.2)
-		var enemy = _find_target(attack_range() + GameData.aggro_range(skill(GameData.EYES)))
+		var enemy = _find_target((attack_range() + GameData.aggro_range(skill(GameData.EYES))) * aggro)
 		if enemy != null:
 			_acquire(enemy)
 			gain_xp(GameData.EYES, GameData.XP_SPOT)
+	elif is_unarmed() and mode == GameData.MODE_EVASIVE and not has_move_order and work_target == null and _scan <= 0.0:
+		# An evasive racketeer standing about walks off when rivals come near.
+		_scan = SCAN_EVERY * randf_range(0.8, 1.2)
+		var near = main.find_enemy_unit_near(position, family, GameData.aggro_range(skill(GameData.EYES)))
+		if near != null and not near.is_unarmed():
+			_flee_from(near.position)
 
 	if _guard_home != null and attack_target == null and not has_move_order and enter_target == null:
 		var home = _guard_home
