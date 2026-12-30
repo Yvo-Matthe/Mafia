@@ -82,6 +82,7 @@ var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
+var _wheel_test := "--wheel-test" in OS.get_cmdline_user_args()
 var _sound_test := "--sound-test" in OS.get_cmdline_user_args()
 var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
 var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args() or "--crowd-test-cops" in OS.get_cmdline_user_args()
@@ -1366,6 +1367,35 @@ func _run_deselect_test() -> void:
 	get_tree().quit()
 
 
+## Test switch (--wheel-test): turn the mouse wheel over the hire panel and
+## over the open map, through the normal input path. Only the map turn may zoom.
+## Needs a real window size (xvfb-run): headless windows are 64x64 px.
+func _run_wheel_test() -> void:
+	_wheel_test = false
+	var panel: Control = hud._hire_panel
+	var spots := [["hire panel", panel.get_global_rect().get_center()],
+			["map", get_viewport().get_visible_rect().get_center()]]
+	for s in spots:
+		var move := InputEventMouseMotion.new()
+		move.position = s[1]
+		move.global_position = s[1]
+		get_viewport().push_input(move)
+		await get_tree().process_frame  # hover is worked out on the next frame, as with a real mouse
+		await get_tree().process_frame
+		var before := camera.zoom.x
+		for i in 5:
+			for pressed in [true, false]:
+				var wheel := InputEventMouseButton.new()
+				wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+				wheel.pressed = pressed
+				wheel.position = s[1]
+				wheel.global_position = s[1]
+				get_viewport().push_input(wheel)
+		var hovered := get_viewport().gui_get_hovered_control()
+		print("AUTOPLAY: wheel test: over %s, under mouse %s, zoom %.3f -> %.3f" % [s[0], hovered.get_class() if hovered else "nothing", before, camera.zoom.x])
+	get_tree().quit()
+
+
 ## Test switch (--sound-test): click a gangster, the boss, give orders and
 ## click each kind of building; print which sound each one played.
 func _run_sound_test() -> void:
@@ -1847,6 +1877,8 @@ func _physics_process(delta: float) -> void:
 		_run_hq_pick_test()
 	if autoplay and _deselect_test and match_time >= 3.0:
 		_run_deselect_test()
+	if autoplay and _wheel_test and match_time >= 3.0:
+		_run_wheel_test()
 	if autoplay and _sound_test and match_time >= 3.0:
 		_run_sound_test()
 	if autoplay and _bank_test and match_time >= 10.0:
@@ -3447,11 +3479,19 @@ func clear_selection() -> void:
 	selected_cop = null
 
 
+## True while the mouse is over a menu, panel or button of the HUD (any
+## control that takes the mouse), so the map leaves wheel turns there alone.
+func mouse_over_menu() -> bool:
+	return get_viewport().gui_get_hovered_control() != null
+
+
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
 	var wp := get_global_mouse_position()
 	match event.button_index:
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
-			if event.pressed and not hud.covers_map():  # the wheel scrolls the open screen, not the map
+			# The wheel scrolls the open screen or the menu under the mouse, never the map,
+			# even when that menu has already scrolled to its end.
+			if event.pressed and not hud.covers_map() and not mouse_over_menu():
 				var factor := 1.1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1
 				var z := clampf(camera.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
 				camera.zoom = Vector2(z, z)
