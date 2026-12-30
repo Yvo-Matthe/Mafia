@@ -180,6 +180,23 @@ func candidate(slot: int) -> Array:
 	return []
 
 
+## Crew against the POP_CAP limit: on the street, in jail or on the way.
+## Racketeers don't count; they only run rackets.
+func crew_count() -> int:
+	var n: int = main.get_units(family).filter(func(u): return u.type_id != "racketeer").size()
+	n += queue.filter(func(c): return c[0] != "racketeer").size()
+	n += main.jail.filter(func(j): return j["family"] == family and j["type"] != "racketeer").size()
+	return n
+
+
+## Racketeers the family has on the street, in jail or on the way.
+func racketeers_hired() -> int:
+	var n: int = main.get_units(family).filter(func(u): return u.type_id == "racketeer").size()
+	n += queue.filter(func(c): return c[0] == "racketeer").size()
+	n += main.jail.filter(func(j): return j["family"] == family and j["type"] == "racketeer").size()
+	return n
+
+
 ## Hitmen the family has on the street, in jail or on the way.
 func hitmen_hired() -> int:
 	var n: int = main.get_units(family).filter(func(u): return u.type_id == "hitman").size()
@@ -216,7 +233,12 @@ func enqueue_error(slot: int) -> String:
 		return "We already have a hitman"
 	if queue.size() >= GameData.QUEUE_MAX:
 		return "Recruitment queue full"
-	if main.get_units(family).size() + queue.size() + main.jailed(family) >= GameData.POP_CAP:
+	if c[0] == "racketeer":
+		# Racketeers don't count as crew; we keep one per racket, plus one spare.
+		var limit: int = main.operations_of(family) + GameData.SPARE_RACKETEERS
+		if racketeers_hired() >= limit:
+			return "We have enough racketeers: one per racket plus %d spare (%d)" % [GameData.SPARE_RACKETEERS, limit]
+	elif crew_count() >= GameData.POP_CAP:
 		return "Family is at full strength (%d)" % GameData.POP_CAP
 	if main.cash(family) < c[3]:
 		return "Not enough money"
