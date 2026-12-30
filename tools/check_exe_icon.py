@@ -41,6 +41,8 @@ def main():
     missing = [w for w in want if w not in have]
     if missing:
         print("%s: %d of %d icon images missing" % (exe, len(missing), len(want)))
+        print("  .ico image sizes: %s" % [len(w) for w in want])
+        print("  .exe icon sizes:  %s" % [len(h) for h in have])
         return 1
     print("%s: icon OK (%d images)" % (exe, len(want)))
     return 0
