@@ -82,7 +82,7 @@ func recompute() -> bool:
 func income_per_hour() -> int:
 	if kind == "":
 		return 0
-	return roundi(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult())
+	return GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult())
 
 
 ## How a Distillery behind this den (or the lack of one) changes its income.

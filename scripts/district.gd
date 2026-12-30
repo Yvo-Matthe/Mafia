@@ -108,14 +108,14 @@ func income_for(f: int) -> int:
 		if b.owner_family == f:
 			total += b.income()
 	if controller == f:
-		total += bonus
+		total += GameData.hourly(bonus)
 	return total
 
 
 func total_takings() -> int:
 	var total := 0
 	for b in businesses:
-		total += b.takings
+		total += b.hourly_takings()
 	return total
 
 
