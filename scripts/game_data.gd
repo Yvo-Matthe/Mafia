@@ -100,10 +100,12 @@ static func apply_styles(slots: Array) -> void:
 
 ## The hiring board has one fixed slot per type, in this order (cheapest
 ## first), so every kind of gangster is always on offer in the same place.
-## The hitman has his own slot after them (see HITMAN_SLOT). UNIT_KINDS is every type that travels over the network,
-## in order; it must stay under 8 entries (7 would clash with the cop code 15).
+## The hitman has his own slot after them (see HITMAN_SLOT), and so has the
+## racketeer (RACKETEER_SLOT, on the row below). UNIT_KINDS is every type that
+## travels over the network, in order; index 7 and up are sent with an extra
+## bit (see Main._pack_units), so the list can grow to 15 entries.
 const UNIT_ORDER := ["lookout", "thug", "enforcer", "gunman"]
-const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss", "guard"]
+const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss", "guard", "racketeer"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
@@ -153,6 +155,17 @@ const UNIT_TYPES := {
 		"hp": 120.0, "damage": 12.0, "range": 110.0, "cooldown": 1.0,
 		"speed": 0.0, "radius": 10.0, "spot": 150.0,
 		"role": "Hired to guard one building",
+	},
+	# Runs an illegal operation in a middle lot: a Distillery, Numbers Den or
+	# Gambling Den only works with one of these inside. Hired at the HQ, he
+	# walks there and goes in. Carries no gun and never fights, so he needs
+	# protecting on the way; a police raid takes him to jail.
+	"racketeer": {
+		"name": "Racketeer", "letter": "R", "cost": 180, "build_time": 3.0,
+		"hp": 60.0, "damage": 0.0, "range": 0.0, "cooldown": 1.0,
+		"speed": 105.0, "radius": 9.0, "spot": 140.0, "unarmed": true,
+		"role": "Runs a racket, can't fight",
+		"blurb": "Runs a Distillery, Numbers Den or Gambling Den from the inside. No gun and no fighting at all: guard him on the way there.",
 	},
 	# One per family, never hired. If the boss is killed the family is out;
 	# arrested, he just sits in jail like anyone else.
@@ -594,6 +607,28 @@ static func racket_mult(k: String, wealth: float, r: int) -> float:
 	return 1.0
 
 const RAID_CLOSED_HOURS := 4  # a raided operation stays shut this long
+# A racket only runs with a racketeer working inside (see the "racketeer"
+# unit). A new racket costs money to get going: it starts out losing
+# STARTUP_LOSS of its income an hour and climbs to its full income over
+# STARTUP_HOURS of being run. Losing the racketeer (killed, jailed in a raid,
+# walked out) sets that progress back by STARTUP_SETBACK: the next one has
+# to learn the ropes. A better talker brings in more customers.
+const STARTUP_HOURS := 24.0  # in-game hours from opening to full income
+const STARTUP_LOSS := 0.6  # first hour: minus this share of the income
+const STARTUP_SETBACK := 0.5  # share of the progress lost with the racketeer
+const RACKETEER_TALK_BONUS := 0.06  # income per Talk point above 1
+const RACKETEER_SLOT := 5  # recruit slot number, after the hitman (key Shift+6)
+
+
+## How a racket's startup progress (0..1) changes its income: negative at
+## first, break-even a little over a third of the way, full income at 1.
+static func startup_mult(progress: float) -> float:
+	return lerpf(-STARTUP_LOSS, 1.0, clampf(progress, 0.0, 1.0))
+
+
+## Income multiplier from the racketeer's Talk.
+static func racketeer_mult(talk: int) -> float:
+	return 1.0 + RACKETEER_TALK_BONUS * maxi(talk - 1, 0)
 # A raid is a squad of cops that walks from the precinct station to the
 # racket. Once enough of them stand outside it long enough, the place is
 # shut. Kill or drive off the squad first and the racket keeps running (but
@@ -754,6 +789,7 @@ const TYPE_TALENTS := {
 	"gunman": [SHOOTING, STEALTH],
 	"hitman": [SHOOTING, STEALTH, EYES],
 	"lookout": [EYES],
+	"racketeer": [TALK],
 }
 
 ## The hiring board: this many candidates wait at each family's HQ.

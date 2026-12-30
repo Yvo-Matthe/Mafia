@@ -37,6 +37,11 @@ var inside = null
 var stationed := false
 ## Sent to enter_target to guard it (it was ours when the order was given).
 var guard_order := false
+## A racketeer's racket (a BackLot) he is working in, out of sight, or null.
+var works_at = null
+## The racket a racketeer is walking to, to start work there.
+var work_target = null
+var _work_door := Vector2.ZERO
 ## Hiding inside the family's own headquarters, out of harm's way.
 var in_hq := false
 ## Was selected when it went inside: rejoins the selection on the way out.
@@ -229,6 +234,10 @@ func is_alive() -> bool:
 
 ## What this gangster is doing right now, in words, for the info panel.
 func activity_text() -> String:
+	if works_at != null:
+		return "Running the %s" % works_at.type_name()
+	if work_target != null:
+		return "Walking to the %s to run it" % work_target.type_name()
 	if in_hq:
 		return "Hiding in our headquarters"
 	if inside != null:
@@ -253,12 +262,18 @@ func activity_text() -> String:
 
 
 func is_idle() -> bool:
-	return not has_move_order and not has_attack_target() and enter_target == null and inside == null and not in_hq and not hq_bound
+	return not has_move_order and not has_attack_target() and enter_target == null and inside == null and not in_hq and not hq_bound \
+		and works_at == null and work_target == null
+
+
+## Carries no gun: never shoots, never picks a fight (the racketeer).
+func is_unarmed() -> bool:
+	return stats.get("unarmed", false)
 
 
 ## Out of sight and out of reach: in a business, or the boss in his HQ.
 func is_inside() -> bool:
-	return inside != null or in_hq
+	return inside != null or in_hq or works_at != null
 
 
 func _own_hq():
@@ -280,6 +295,9 @@ func command_enter_hq() -> void:
 func command_enter(b) -> void:
 	if type_id == "guard":
 		return
+	if is_unarmed():
+		_set_move(b.door(), false)  # a racketeer takes nothing over
+		return
 	_set_move(b.door(), false)
 	enter_target = b
 	guard_order = _ours(b)
@@ -299,11 +317,23 @@ func command_move(p: Vector2) -> void:
 
 
 func command_attack_move(p: Vector2) -> void:
-	_set_move(p, true)
+	_set_move(p, not is_unarmed())
+
+
+## A racketeer: walk to the racket in middle lot `l` and run it from inside.
+func command_work(l) -> void:
+	if not is_unarmed():
+		return
+	if works_at == l:
+		return
+	var door: Vector2 = l.door_near(position)
+	_set_move(door, false)
+	work_target = l
+	_work_door = door
 
 
 func command_attack(t: Node2D) -> void:
-	if type_id == "guard":
+	if type_id == "guard" or is_unarmed():
 		return
 	leave_building()
 	enter_target = null
@@ -316,6 +346,7 @@ func command_attack(t: Node2D) -> void:
 
 func command_stop() -> void:
 	enter_target = null
+	work_target = null
 	hq_bound = false
 	_guard_home = null
 	has_move_order = false
@@ -354,7 +385,7 @@ func take_damage(amount: float, from: Node2D) -> void:
 		main.on_unit_killed(self, from)
 		_die()
 		return
-	if is_idle() and _is_valid_target(from):
+	if is_idle() and _is_valid_target(from) and not is_unarmed():
 		_acquire(from)
 
 
@@ -363,6 +394,7 @@ func _set_move(p: Vector2, attacking: bool) -> void:
 		return
 	leave_building()
 	enter_target = null
+	work_target = null
 	hq_bound = false
 	_guard_home = null
 	move_target = Nav.nearest_walkable(p)
@@ -385,6 +417,19 @@ func _go_inside(b, guard := false) -> void:
 	main.on_unit_entered(self)
 
 
+## A racketeer goes in through a ring door and starts running racket `l`.
+func _start_work(l) -> void:
+	works_at = l
+	work_target = null
+	has_move_order = false
+	attack_target = null
+	position = l.center()
+	visible = false
+	l.set_worker(self)
+	main.on_unit_entered(self)
+	main.on_work_started(self, l)
+
+
 func _go_into_hq(hq) -> void:
 	in_hq = true
 	hq_bound = false
@@ -396,8 +441,18 @@ func _go_into_hq(hq) -> void:
 	main.on_hid_in_hq(self)
 
 
-## Step back out onto the sidewalk in front of the door (or out of the HQ).
+## Step back out onto the sidewalk in front of the door (or out of the HQ,
+## or out of the racket a racketeer runs).
 func leave_building() -> void:
+	if works_at != null:
+		var l = works_at
+		works_at = null
+		if main.is_authority and l.worker == self:
+			l.clear_worker()
+		position = Nav.nearest_walkable(_work_door if _work_door != Vector2.ZERO else l.door_near(position))
+		visible = true
+		main.on_unit_left(self)
+		return
 	if in_hq:
 		in_hq = false
 		visible = true
@@ -426,6 +481,8 @@ func _is_valid_target(t) -> bool:
 
 
 func _die() -> void:
+	if works_at != null and main.is_authority and works_at.worker == self:
+		works_at.clear_worker()  # the racket loses its racketeer
 	remove_from_group("units")
 	main.on_unit_died(self)
 	queue_free()
@@ -493,6 +550,25 @@ func _physics_process(delta: float) -> void:
 		_shoot_from_windows()
 		_fight_indoors()
 		return
+	if works_at != null:
+		var l = works_at
+		position = l.center()
+		if l.kind == "" or l.owner_family != family or l.holder() != family:
+			leave_building()  # the block is lost: nothing left to run
+			main.on_work_lost(self, l)
+			return
+		# Running the place makes him a smoother talker, slowly.
+		gain_xp(GameData.TALK, GameData.XP_EXTORT * 0.2 * delta)
+		l.worker_talk = skill(GameData.TALK)
+		return
+	if work_target != null and position.distance_to(_work_door) <= GameData.DOOR_REACH:
+		var err: String = work_target.work_error(family)
+		var l = work_target
+		if err == "":
+			_start_work(l)
+			return
+		command_stop()
+		main.on_work_refused(self, l, err)
 	if inside != null:
 		_guard_timer -= delta
 		if not stationed and _guard_timer <= 0.0:
@@ -538,7 +614,7 @@ func _physics_process(delta: float) -> void:
 	if attack_target != null and _auto_target and position.distance_to(_auto_anchor) > leash:
 		attack_target = null
 	_scan -= delta
-	if attack_target == null and (not has_move_order or attack_move) and _scan <= 0.0:
+	if attack_target == null and (not has_move_order or attack_move) and _scan <= 0.0 and not is_unarmed():
 		# Looking round for trouble a few times a second is plenty, and with
 		# everyone doing it every tick the big map slowed right down.
 		_scan = SCAN_EVERY * randf_range(0.8, 1.2)

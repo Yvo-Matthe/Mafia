@@ -32,6 +32,9 @@ var board: Array = []
 ## hired as slot GameData.HITMAN_SLOT. Empty until rolled.
 var hitman: Array = []
 var _hitman_timer := GameData.HITMAN_REFRESH
+## The racketeer looking for work, hired as slot GameData.RACKETEER_SLOT:
+## he runs one of our rackets from the inside. Empty until rolled.
+var racketeer: Array = []
 var _board_tier := -1
 var _best_tier := 0
 var _rng := RandomNumberGenerator.new()
@@ -162,12 +165,16 @@ func _refill_board() -> void:
 			board[i] = roll_candidate(GameData.UNIT_ORDER[i])
 	if hitman.is_empty():
 		hitman = roll_hitman()
+	if racketeer.is_empty():
+		racketeer = roll_candidate("racketeer")
 
 
 ## The candidate behind a recruit slot: the board, or the hitman.
 func candidate(slot: int) -> Array:
 	if slot == GameData.HITMAN_SLOT:
 		return hitman
+	if slot == GameData.RACKETEER_SLOT:
+		return racketeer
 	if slot >= 0 and slot < board.size():
 		return board[slot]
 	return []
@@ -190,6 +197,7 @@ func _update_board(delta: float) -> void:
 		_board_tier = tier
 		_best_tier = maxi(_best_tier, tier)
 		board.clear()  # every slot keeps its type, with a new face in it
+		racketeer = []
 	_hitman_timer -= delta
 	if _hitman_timer <= 0.0:
 		_hitman_timer = GameData.HITMAN_REFRESH
@@ -225,6 +233,8 @@ func enqueue(slot: int) -> bool:
 	if slot == GameData.HITMAN_SLOT:
 		hitman = roll_hitman()
 		_hitman_timer = GameData.HITMAN_REFRESH
+	elif slot == GameData.RACKETEER_SLOT:
+		racketeer = roll_candidate("racketeer")
 	else:
 		board[slot] = roll_candidate(GameData.UNIT_ORDER[slot])
 	return true
@@ -257,6 +267,7 @@ func apply_net(s: Array) -> void:
 	board = s[6]
 	hitman = s[7]
 	repairing = s.size() > 8 and s[8]
+	racketeer = s[9] if s.size() > 9 else []
 	if family != main.local_family:
 		rally_point = s[3]
 	if s[4] != shots:

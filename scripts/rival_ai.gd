@@ -65,10 +65,34 @@ func _physics_process(delta: float) -> void:
 	_expand(hq)
 	_pay_off_police()
 	_open_operation()
+	_staff_rackets(hq)
 	_use_bank()
 	_politics()
 	_buy_out()
 	_hire_guards()
+
+
+## Everyone who fights or runs errands: racketeers stay out of it.
+func _crew() -> Array:
+	return main.get_units(family).filter(func(u): return u.type_id != "racketeer")
+
+
+## Every racket of ours needs a racketeer inside: send a free one, or hire one.
+func _staff_rackets(hq) -> void:
+	var mine: Array = main.get_units(family).filter(func(u): return u.type_id == "racketeer")
+	for l in main.backlots:
+		if l.owner_family != family or not l.needs_worker():
+			continue
+		if mine.any(func(u): return u.work_target == l):
+			continue  # one is on his way
+		var free: Array = mine.filter(func(u): return u.works_at == null and u.work_target == null)
+		if not free.is_empty():
+			_nearest(l.center(), free).command_work(l)
+			return
+		var queued: int = hq.queue.filter(func(q): return q[0] == "racketeer").size()
+		if queued == 0 and hq.enqueue_error(GameData.RACKETEER_SLOT) == "":
+			hq.enqueue(GameData.RACKETEER_SLOT)
+		return
 
 
 ## Medium and Hard families put hired guards in their best-earning buildings.
@@ -94,7 +118,7 @@ func _hire_guards() -> void:
 func _recruit(hq) -> void:
 	if hq.queue.size() >= int(level["queue"]):
 		return
-	var crew: Array = main.get_units(family).filter(func(u): return u.type_id != "guard")
+	var crew: Array = _crew().filter(func(u): return u.type_id != "guard")
 	if crew.size() + hq.queue.size() >= int(level["army"]):
 		return
 	var early: bool = crew.size() < 5
@@ -138,7 +162,7 @@ func _can_afford_wages(extra: int) -> bool:
 func _promote() -> void:
 	if main.cash(family) < GameData.PROMOTE_COST + _reserve():
 		return
-	for u in main.get_units(family):
+	for u in _crew():
 		if not u.is_veteran():
 			continue
 		var best_k := 0
@@ -178,7 +202,7 @@ func _defend(hq) -> void:
 		func(u): return u.position.distance_to(hq.position) < DEFEND_RADIUS)
 	if threats.is_empty():
 		return
-	for u in main.get_units(family):
+	for u in _crew():
 		if u.type_id == "boss" and u.position.distance_to(hq.position) > DEFEND_RADIUS:
 			continue
 		if u.position.distance_to(hq.position) < RECALL_RADIUS and not u.has_attack_target():
@@ -198,7 +222,7 @@ func _defend_allies() -> void:
 		var threats := enemies.filter(func(u): return u.position.distance_to(ally_hq.position) < DEFEND_RADIUS)
 		if threats.is_empty():
 			continue
-		var helpers: Array = main.get_units(family).filter(func(u): return _can_help(u, ally_hq.position))
+		var helpers: Array = _crew().filter(func(u): return _can_help(u, ally_hq.position))
 		for u in helpers.slice(0, int(ceil(helpers.size() * GameData.AI_PING_ANSWER))):
 			u.command_attack(_nearest(u.position, threats))
 
@@ -212,7 +236,7 @@ func _can_help(u, at: Vector2) -> bool:
 func _on_ally_ping(f: int, p: Vector2) -> void:
 	if f == family or main.eliminated[family] or main.teams[f] != main.teams[family]:
 		return
-	var crew: Array = main.get_units(family).filter(func(u): return u.type_id != "boss" and not u.has_attack_target())
+	var crew: Array = _crew().filter(func(u): return u.type_id != "boss" and not u.has_attack_target())
 	if crew.is_empty():
 		return
 	crew.sort_custom(func(a, b): return a.position.distance_to(p) < b.position.distance_to(p))
@@ -234,7 +258,7 @@ func _help_allies_with_money() -> void:
 
 
 func _expand(hq) -> void:
-	var units: Array = main.get_units(family).filter(func(u): return u.type_id != "boss")
+	var units: Array = _crew().filter(func(u): return u.type_id != "boss")
 	# Lookouts roam the city looking for hidden headquarters.
 	for u in units:
 		if u.type_id == "lookout" and u.is_idle():
@@ -358,7 +382,7 @@ func _is_holding(u) -> bool:
 ## When the cops hunt one of ours down, pay the chief where it stands: send
 ## the nearest gangster who isn't wanted to meet him, wherever he is.
 func _pay_off_police() -> void:
-	for u in main.get_units(family):
+	for u in _crew():
 		if u.is_hunted() and not main.police.is_covered(u):
 			var i: int = main.police.precinct_at(u.position)
 			var chief = main.police.chiefs[i]
@@ -369,9 +393,9 @@ func _pay_off_police() -> void:
 					main._do_bribe(family, i)
 					main.police.set_renew(i, family, true)
 				return
-			var runners: Array = main.get_units(family).filter(func(r): return not r.is_wanted())
+			var runners: Array = _crew().filter(func(r): return not r.is_wanted())
 			if runners.is_empty():
-				runners = main.get_units(family)  # nobody clean left: risk it
+				runners = _crew()  # nobody clean left: risk it
 			var runner = _nearest(chief.position, runners)
 			if runner != null:
 				runner.command_move(chief.position)
@@ -426,7 +450,7 @@ func _use_bank() -> void:
 	if main.bank_error(family, best.index, "deal") == "":
 		main._do_bank(family, best.index, "deal")
 		return
-	var runners: Array = main.get_units(family).filter(func(r): return not r.is_wanted() and r.type_id != "boss" and not r.is_inside())
+	var runners: Array = _crew().filter(func(r): return not r.is_wanted() and r.type_id != "boss" and not r.is_inside())
 	var runner = _nearest(best.door(), runners)
 	if runner != null:
 		runner.command_move(best.door())
@@ -477,7 +501,7 @@ func _politics() -> void:
 
 
 func _send_runner(at: Vector2) -> void:
-	var runners: Array = main.get_units(family).filter(func(r): return not r.is_wanted() and r.type_id != "boss" and not r.is_inside() and not r.in_hq)
+	var runners: Array = _crew().filter(func(r): return not r.is_wanted() and r.type_id != "boss" and not r.is_inside() and not r.in_hq)
 	var runner = _nearest(at, runners)
 	if runner != null and runner.position.distance_to(at) > 40.0:
 		runner.command_move(at)

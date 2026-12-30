@@ -7,6 +7,11 @@ extends Node2D
 ## operation pays every hour while its family still holds the whole block
 ## and the police haven't shut it down. Whoever takes the whole block takes
 ## the operation with it.
+##
+## An operation only runs with a racketeer working inside (a unit hired at the
+## HQ that walks here and goes in through one of the ring's doors). A new
+## operation starts out at a loss and works up to its full income over
+## GameData.STARTUP_HOURS (see `startup`).
 
 var index := 0
 var district := 0
@@ -35,6 +40,15 @@ var highlighted := false:
 ## Main.refresh_supply().
 var supply := 0
 
+## The racketeer working here (host side; a Unit), or null.
+var worker = null
+## Whether a racketeer is working here (host and clients alike).
+var staffed := false
+## The racketeer's Talk, which brings in more customers.
+var worker_talk := 1
+## How far the operation has got past its startup, 0 (just opened, losing
+## money) to 1 (full income). Climbs every hour it runs.
+var startup := 0.0
 ## For a Numbers Den: businesses its family holds in the district outside
 ## this block, each adding GameData.RUNNER_BONUS to its income. Set by
 ## Main.refresh_supply().
@@ -91,8 +105,50 @@ func recompute() -> bool:
 func income_per_hour() -> int:
 	if kind == "":
 		return 0
+	var base := GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult() * kind_mult())
+	var staff := staff_mult()
+	if staff < 0.0:
+		return roundi(base * staff)  # startup costs are the same, lucky night or not
 	# Luck goes on last: hourly() never goes below 0, an unlucky night does.
-	return roundi(GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult() * kind_mult()) * luck_mult())
+	return roundi(base * luck_mult() * staff)
+
+
+## How the racketeer changes the income: his Talk, and how far the racket has
+## got past its startup losses (below zero at first). Kept last in
+## income_per_hour() so it applies on top of everything else.
+func staff_mult() -> float:
+	return GameData.startup_mult(startup) * GameData.racketeer_mult(worker_talk)
+
+
+## Host side: a racketeer starts work here.
+func set_worker(u) -> void:
+	worker = u
+	staffed = true
+	worker_talk = u.skill(GameData.TALK)
+	queue_redraw()
+
+
+## Host side: the racketeer is gone (killed, jailed, walked out). The next one
+## has to learn the ropes, so the racket slides back towards its startup.
+func clear_worker(setback := true) -> void:
+	if not staffed and worker == null:
+		return
+	worker = null
+	staffed = false
+	if setback:
+		startup *= 1.0 - GameData.STARTUP_SETBACK
+	queue_redraw()
+
+
+## "" if family f's racketeer can start work here now.
+func work_error(f: int) -> String:
+	if kind == "":
+		return "Nothing runs here yet: open a racket first"
+	if owner_family != f or _holder != f:
+		return "This isn't our racket"
+	if staffed:
+		return "A racketeer already runs the %s" % type_name()
+	return ""
 
 
 ## Income per hour before liquor and luck, with runners and high rollers
@@ -169,13 +225,22 @@ func set_supply(v: int) -> void:
 
 ## What the operation pays family f this hour.
 func income_for(f: int) -> int:
-	if kind == "" or owner_family != f or _holder != f or closed_hours > 0:
+	if kind == "" or owner_family != f or _holder != f or closed_hours > 0 or not staffed:
 		return 0
 	return income_per_hour()
 
 
+static func money_text(v: int) -> String:
+	return "$%d" % v if v >= 0 else "-$%d" % -v
+
+
 func is_running() -> bool:
-	return kind != "" and _holder == owner_family and closed_hours <= 0
+	return kind != "" and _holder == owner_family and closed_hours <= 0 and staffed
+
+
+## Open, with its whole block, waiting only for a racketeer.
+func needs_worker() -> bool:
+	return kind != "" and _holder == owner_family and not staffed
 
 
 ## "" if family f with `money` could set up `k` here now.
@@ -196,6 +261,7 @@ func build(f: int, k: String) -> void:
 	owner_family = f
 	kind = k
 	closed_hours = 0
+	startup = 0.0
 	luck = 0
 	queue_redraw()
 
@@ -217,11 +283,28 @@ func tick_hour() -> void:
 	if closed_hours > 0:
 		closed_hours -= 1
 		queue_redraw()
+	elif is_running() and startup < 1.0:
+		startup = minf(startup + 1.0 / GameData.STARTUP_HOURS, 1.0)
+		queue_redraw()
+
+
+## Where a racketeer goes in: the door of the ring building nearest to `from`.
+func door_near(from: Vector2) -> Vector2:
+	var best := center()
+	var best_d := INF
+	for b in ring:
+		if b.has_method("door"):
+			var d: float = b.door().distance_to(from)
+			if d < best_d:
+				best_d = d
+				best = b.door()
+	return best
 
 
 func pack() -> int:
 	var raid_bits := 0 if raid_progress < 0.0 else 1 + clampi(int(raid_progress * 14.0), 0, 14)
-	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9) | (raid_bits << 12) | (luck << 16)
+	var staff_bits := (1 if staffed else 0) | (clampi(int(round(startup * 15.0)), 0, 15) << 1) | (clampi(worker_talk, 0, 7) << 5)
+	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9) | (raid_bits << 12) | (luck << 16) | (staff_bits << 18)
 
 
 func unpack(v: int) -> void:
@@ -233,6 +316,15 @@ func unpack(v: int) -> void:
 	var raid_bits := (v >> 12) & 15
 	set_luck((v >> 16) & 3)
 	set_raid_progress(-1.0 if raid_bits == 0 else (raid_bits - 1) / 14.0)
+	var staff_bits := (v >> 18) & 255
+	var new_staffed := staff_bits & 1 == 1
+	var new_startup := ((staff_bits >> 1) & 15) / 15.0
+	var new_talk := maxi((staff_bits >> 5) & 7, 1)
+	if new_staffed != staffed or absf(new_startup - startup) > 0.03 or new_talk != worker_talk:
+		staffed = new_staffed
+		startup = new_startup
+		worker_talk = new_talk
+		queue_redraw()
 	if [new_owner, new_kind, new_closed, new_holder] != [owner_family, kind, closed_hours, _holder]:
 		owner_family = new_owner
 		kind = new_kind
@@ -269,9 +361,17 @@ func _draw() -> void:
 		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon.darkened(0.5))
 		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon, false, 2.0)
 		draw_string(font, Vector2(rect.position.x, rect.position.y + 25.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, neon.lightened(0.4))
-		if raid_progress < 0.0 or closed_hours > 0:
+		if (raid_progress < 0.0 or closed_hours > 0) and not (staffed and startup < 1.0 and closed_hours == 0):
 			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 12.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 26, neon.lightened(0.2))
-		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), "$%d/h" % income_per_hour(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, (Color(0.95, 0.45, 0.4) if luck == 2 else Color(0.95, 0.85, 0.4)) if lit else Color(0.5, 0.5, 0.5))
+		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), money_text(income_per_hour()) + "/h", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12,
+			(Color(0.95, 0.85, 0.4) if income_per_hour() >= 0 and luck != 2 else Color(1.0, 0.45, 0.4)) if lit else Color(0.5, 0.5, 0.5))
+		if not staffed and _holder == owner_family:
+			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 30.0), "NO RACKETEER", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, Color(0.95, 0.6, 0.35))
+		elif startup < 1.0 and closed_hours == 0:
+			var sbar := Rect2(rect.position + Vector2(14, 34.0), Vector2(rect.size.x - 28.0, 5.0))
+			draw_rect(sbar, Color(0, 0, 0, 0.6))
+			draw_rect(Rect2(sbar.position, Vector2(sbar.size.x * startup, sbar.size.y)), Color(0.95, 0.4, 0.3).lerp(Color(0.4, 0.85, 0.4), startup))
+			draw_string(font, Vector2(rect.position.x, sbar.end.y + 10.0), "STARTING UP %d%%" % roundi(startup * 100.0), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 9, Color(0.85, 0.8, 0.7))
 		if supply != 0:
 			draw_string(font, Vector2(rect.position.x, rect.end.y - 26.0), "SUPPLIED" if supply > 0 else "NO LIQUOR", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 10,
 				Color(0.62, 0.44, 0.22).lightened(0.35) if supply > 0 else Color(0.95, 0.5, 0.35))

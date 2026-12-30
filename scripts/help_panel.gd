@@ -241,6 +241,7 @@ static func types_text() -> String:
 	var t := "Recruits wait at your headquarters. Each type has its own strengths; on top of that every recruit rolls his own skills.\n\n"
 	var order: Array = GameData.UNIT_ORDER.duplicate()
 	order.append("hitman")
+	order.append("racketeer")
 	order.append("boss")
 	var uses := {
 		"lookout": "Send ahead of your crew to spot rivals before they spot you, find rival headquarters, and watch a chief's cops. Keep him out of fights.",
@@ -248,6 +249,10 @@ static func types_text() -> String:
 		"enforcer": "Goes in front and soaks up the shots. Guards the HQ, the boss and businesses you just took.",
 		"gunman": "Stands behind the Enforcers and does the killing. Fragile, keep him out of close range.",
 		"hitman": "One per family, from his own spot on the hire menu. Kills police chiefs and rival bosses from far away (his hits on them do %s damage). Misses more the further he shoots. Very expensive to hire and to keep (%s wage)." % [_x(GameData.CONTRACT_DAMAGE), _x(GameData.HITMAN_WAGE)],
+		"racketeer": ("Runs a Distillery, Numbers Den or Gambling Den: a racket earns nothing without one inside. Right-click the racket with him selected, or pick the racket and press %s. " +
+			"A new racket loses money at first (%d%% of its takings an hour) and earns its full takings after %d hours. Each Talk point above 1 adds %d%%. " +
+			"No gun: escort him. A police raid takes him to jail, and the next racketeer has to learn the ropes (the racket loses %d%% of its startup progress).") % [
+			Keys.hint("send_racketeer"), roundi(GameData.STARTUP_LOSS * 100.0), int(GameData.STARTUP_HOURS), roundi(GameData.RACKETEER_TALK_BONUS * 100.0), roundi(GameData.STARTUP_SETBACK * 100.0)],
 		"boss": "Your family's head. Never hired: if he is killed your family is out of the game. Keep him safe in the HQ when things get hot.",
 	}
 	var talent_names := func(id: String) -> String:
@@ -260,8 +265,11 @@ static func types_text() -> String:
 		var u: Dictionary = GameData.UNIT_TYPES[id]
 		t += "[cell][b]%s[/b][/cell]" % u["name"]
 		t += "[cell]%s[/cell]" % ("from $%d" % u["cost"] if u["cost"] > 0 else "-")
-		t += "[cell]%d[/cell][cell]%d every %.1f s[/cell]" % [int(u["hp"]), int(u["damage"]), u["cooldown"]]
-		t += "[cell]%d[/cell][cell]%d[/cell]" % [int(u["range"]), int(u["speed"])]
+		if u.get("unarmed", false):
+			t += "[cell]%d[/cell][cell]no gun[/cell][cell]-[/cell][cell]%d[/cell]" % [int(u["hp"]), int(u["speed"])]
+		else:
+			t += "[cell]%d[/cell][cell]%d every %.1f s[/cell]" % [int(u["hp"]), int(u["damage"]), u["cooldown"]]
+			t += "[cell]%d[/cell][cell]%d[/cell]" % [int(u["range"]), int(u["speed"])]
 		t += "[cell]%s[/cell]" % ("all %d" % GameData.BOSS_SKILLS[0] if id == "boss" else talent_names.call(id))
 	t += "[/table]\n[color=%s]Price is with the weakest skills; better recruits cost more. Damage is before the Shooting skill.[/color]\n\n" % DIM
 	for id in order:
