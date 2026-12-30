@@ -46,6 +46,8 @@ var highlighted := false:
 var block := 0
 ## Gangsters inside right now, per family (host side; streamed to clients).
 var inside := GameData.per_family(0)
+## Hired guards inside (the owner's), host side; streamed to clients.
+var guards := 0
 var owner_name := ""
 
 
@@ -263,6 +265,7 @@ func pack(buf: StreamPeerBuffer) -> void:
 	buf.put_u8(clampi(roundi(control * 2.55), 0, 255))
 	for f in range(0, GameData.MAX_FAMILIES, 2):
 		buf.put_u8(mini(inside[f], 15) | (mini(inside[f + 1], 15) << 4))
+	buf.put_u8(guards)
 
 
 ## Client side: take the host's latest state.
@@ -278,6 +281,10 @@ func unpack(buf: StreamPeerBuffer) -> void:
 		var pair := buf.get_u8()
 		new_inside.append(pair & 15)
 		new_inside.append(pair >> 4)
+	var new_guards := buf.get_u8()
+	if new_guards != guards:
+		guards = new_guards
+		queue_redraw()
 	if new_inside != inside:
 		inside = new_inside
 		queue_redraw()
@@ -366,11 +373,19 @@ func _draw() -> void:
 	# A hat for every gangster inside, in its family's colour.
 	var k := 0
 	for f in inside.size():
-		for n in mini(inside[f], 4):
+		var crew: int = inside[f] - (guards if f == owner_family else 0)
+		for n in mini(crew, 4):
 			var p := Vector2(body.position.x + 9.0 + k * 13.0, body.position.y + 7.0)
 			draw_circle(p, 5.0, GameData.FAMILY_COLORS[f])
 			draw_rect(Rect2(p + Vector2(-5, -2), Vector2(10, 2.5)), Color(0.05, 0.05, 0.05))
 			k += 1
+	# A small shield for every hired guard, down the right-hand side.
+	if owner_family >= 0:
+		for n in guards:
+			var c := Vector2(body.end.x - 9.0, body.position.y + 20.0 + n * 11.0)
+			var shield := PackedVector2Array([c + Vector2(-4, -4), c + Vector2(4, -4), c + Vector2(4, 0), c + Vector2(0, 5), c + Vector2(-4, 0)])
+			draw_colored_polygon(shield, GameData.FAMILY_COLORS[owner_family])
+			draw_polyline(shield + PackedVector2Array([shield[0]]), Color(0.05, 0.05, 0.05), 1.0)
 	if contested:
 		draw_rect(rect.grow(3.0), Color(1.0, 0.85, 0.3), false, 2.0)
 	if highlighted:

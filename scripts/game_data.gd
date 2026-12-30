@@ -101,9 +101,9 @@ static func apply_styles(slots: Array) -> void:
 ## The hiring board has one fixed slot per type, in this order (cheapest
 ## first), so every kind of gangster is always on offer in the same place.
 ## The hitman has his own slot after them (see HITMAN_SLOT). UNIT_KINDS is every type that travels over the network,
-## in order; it must stay under 8 entries.
+## in order; it must stay under 8 entries (7 would clash with the cop code 15).
 const UNIT_ORDER := ["lookout", "thug", "enforcer", "gunman"]
-const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss"]
+const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss", "guard"]
 const UNIT_TYPES := {
 	"thug": {
 		"name": "Thug", "letter": "T", "cost": 150, "build_time": 3.0,
@@ -144,6 +144,15 @@ const UNIT_TYPES := {
 		"speed": 135.0, "radius": 9.0, "spot": 420.0,
 		"role": "Fast scout, spots rivals",
 		"blurb": "A fast, sharp-eyed runner. Weak in a fight, but picks rivals out of the crowd from far off and finds hidden headquarters.",
+	},
+	# Hired at a building we own (not at the HQ) and stays inside it for good:
+	# shoots rivals coming to the door from the windows and fights anyone who
+	# gets in. Never walks the street and takes no orders.
+	"guard": {
+		"name": "Guard", "letter": "D", "cost": 150, "build_time": 0.0,
+		"hp": 120.0, "damage": 12.0, "range": 110.0, "cooldown": 1.0,
+		"speed": 0.0, "radius": 10.0, "spot": 150.0,
+		"role": "Hired to guard one building",
 	},
 	# One per family, never hired. If the boss is killed the family is out;
 	# arrested, he just sits in jail like anyone else.
@@ -328,6 +337,9 @@ const MAX_EXTORTERS := 3  # more crew than this doesn't lean any harder
 const OWNED_DRAIN_FACTOR := 0.5  # a taken-over business resists twice as long
 const EXTORT_ZONE := 34.0  # how close to the walls a click still picks a building
 const GUARD_RANGE := 110.0  # crew inside step out to fight rivals this close to the door
+const MAX_GUARDS := 5  # hired guards per building
+const GUARD_SKILLS := [2, 2, 1, 1]  # Eyes, Shooting, Stealth, Talk of a hired guard
+const GUARD_COVER := 0.75  # guards posted inside our own building take this share of damage
 const DOOR_REACH := 26.0  # how close to the door a gangster has to get to go in
 const HQ_HEAL_TIME := 30.0  # real seconds inside our HQ to heal from nearly dead to full health
 const HQ_REPAIR_RATE := 25.0  # HQ health a repair crew puts back each second
@@ -801,6 +813,11 @@ static func _roll(cap: int, rng: RandomNumberGenerator) -> int:
 	return clampi(1 + int(floor((rng.randf() + rng.randf()) / 2.0 * cap)), 1, cap)
 
 
+## Price of one hired guard; his daily wage is wage_of("guard", GUARD_SKILLS).
+static func guard_price() -> int:
+	return hire_price("guard", GUARD_SKILLS)
+
+
 static func hire_price(type_id: String, skills: Array) -> int:
 	var price: int = UNIT_TYPES[type_id]["cost"]
 	for lvl in skills:
@@ -896,13 +913,13 @@ const GIFT_AMOUNT := 500
 #   hunt: how close a spotted rival gangster must be to send idle crew after him (0 = never)
 #   all_in: army size to storm a known rival HQ (0 = never)   all_in_after: not before (s)
 const AI_LEVELS := [
-	{"name": "Easy", "think": 2.0, "queue": 1, "wages": 0.3, "army": 10, "crew": 2, "rivals": false,
+	{"name": "Easy", "think": 2.0, "queue": 1, "wages": 0.3, "army": 10, "crew": 2, "rivals": false, "guard_spots": 0, "guards": 0,
 		"rival_bonus": 0.0, "hunt": 0.0, "all_in": 0, "all_in_after": 0.0,
 		"tip": "Builds its rackets quietly and hardly ever attacks; only fights back."},
-	{"name": "Medium", "think": 1.0, "queue": 2, "wages": 0.5, "army": 40, "crew": 2, "rivals": true,
+	{"name": "Medium", "think": 1.0, "queue": 2, "wages": 0.5, "army": 40, "crew": 2, "rivals": true, "guard_spots": 3, "guards": 1,
 		"rival_bonus": 0.0, "hunt": 350.0, "all_in": 22, "all_in_after": 360.0,
 		"tip": "Takes rival businesses and attacks rival crews it runs into."},
-	{"name": "Hard", "think": 0.6, "queue": 3, "wages": 0.8, "army": 99, "crew": 3, "rivals": true,
+	{"name": "Hard", "think": 0.6, "queue": 3, "wages": 0.8, "army": 99, "crew": 3, "rivals": true, "guard_spots": 6, "guards": 2,
 		"rival_bonus": 25.0, "hunt": 900.0, "all_in": 12, "all_in_after": 180.0,
 		"tip": "Hires more, hunts rival crews, steals businesses and storms headquarters early."},
 ]
