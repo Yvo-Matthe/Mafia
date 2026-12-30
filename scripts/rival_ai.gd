@@ -66,6 +66,7 @@ func _physics_process(delta: float) -> void:
 	_pay_off_police()
 	_open_operation()
 	_use_bank()
+	_politics()
 	_buy_out()
 	_hire_guards()
 
@@ -425,6 +426,57 @@ func _use_bank() -> void:
 	var runner = _nearest(best.door(), runners)
 	if runner != null:
 		runner.command_move(best.door())
+
+
+## City Hall: with money to spare, pay the mayor of our home ward (to keep
+## the police off our rackets), back our man in the coming election, buy a
+## trade licence when we own enough businesses, and (Medium and Hard) tip
+## off the police about a rival racket now and then. One errand at a time.
+func _politics() -> void:
+	var ch = main.city_hall
+	var hq = main.hqs[family]
+	if ch == null or hq == null:
+		return
+	var spare: int = main.cash(family) - CASH_RESERVE * 4
+	var home: int = main.police.precinct_at(hq.position)
+	var w: int = ch.ward_of[home]
+	var d: Dictionary = ch.wards[w]
+	# A tip-off needs nobody on the spot.
+	if level["rivals"] and ch.tip_wait[family] <= 0.0 and spare > 3000 and _rng.randf() < 0.05:
+		for l in main.backlots:
+			if ch.tip_error(family, l) == "":
+				main._do_city(family, "tip", l.index)
+				break
+	if main.operations_of(family) > 0 and not main.police.covers(home, family) and d["payroll"] != family \
+			and not d["elected"] and spare > ch.bribe_cost(w, family) * 2:
+		if ch.bribe_error(w, family) == "":
+			main._do_city(family, "bribe", w)
+		else:
+			_send_runner(ch.official(w).position)
+		return
+	var votes_needed := 0
+	for f in main.active_families():
+		if f != family and main.is_enemy(family, f):
+			votes_needed = maxi(votes_needed, ch.votes(w, f) + 1)
+	var want_campaign: bool = ch.hours_to_election() < 24.0 and ch.votes(w, family) < votes_needed and spare > 4000
+	var want_licence: bool = not ch.has_permit(family, "trade") and main.businesses_held(family, true) >= 4 \
+			and main.legal_cash(family) - CASH_RESERVE > GameData.PERMITS["trade"]["cost"] * 2
+	if not (want_campaign or want_licence):
+		return
+	if not ch.crew_at_hall(family):
+		_send_runner(ch.hall_door())
+		return
+	if want_campaign:
+		main._do_city(family, "campaign", w)
+	if want_licence:
+		main._do_city(family, "permit", GameData.PERMIT_ORDER.find("trade"))
+
+
+func _send_runner(at: Vector2) -> void:
+	var runners: Array = main.get_units(family).filter(func(r): return not r.is_wanted() and r.type_id != "boss" and not r.is_inside() and not r.in_hq)
+	var runner = _nearest(at, runners)
+	if runner != null and runner.position.distance_to(at) > 40.0:
+		runner.command_move(at)
 
 
 ## Spare cash goes into taking over the best racket we already run.

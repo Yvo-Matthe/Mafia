@@ -30,6 +30,17 @@ var house := Vector2.ZERO
 ## Like a gangster inside a business, nobody can target him in there.
 var inside = null
 var _flash := 0.0
+## Where his office is (the station for a chief) and how the panel says it.
+var office := Vector2.ZERO
+var office_text := "the station"
+## Whether the local player can see him right now: on the street, only while
+## one of our team's crew is close enough (Main._update_sight). Indoors he is
+## never seen.
+var seen := false
+## Families (bitmask) that know which building he lives in: a Lookout of
+## theirs got close to it (Main._update_sight). Until then his home looks
+## like any other shop.
+var home_known := 0
 
 
 func setup(m: Node, p: Node, i: int, home) -> void:
@@ -38,7 +49,12 @@ func setup(m: Node, p: Node, i: int, home) -> void:
 	precinct = i
 	name = "Chief_%d" % i
 	z_index = 3
-	var door: Vector2 = police.precincts[i]["station"] + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0)
+	office = police.precincts[i]["station"]
+	_set_route(office + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0), home)
+	add_to_group("chiefs")
+
+
+func _set_route(door: Vector2, home) -> void:
 	home_business = home
 	house = home.center()
 	var front: Vector2 = home.door()
@@ -46,7 +62,6 @@ func setup(m: Node, p: Node, i: int, home) -> void:
 	for w in Nav.find_path(door, front):  # along the streets, round the corners
 		route.append(w)
 	position = door
-	add_to_group("chiefs")
 
 
 func is_alive() -> bool:
@@ -77,10 +92,12 @@ func where(hours: float) -> Array:
 	var walk_hours := minf(_route_length() / GameData.CHIEF_SPEED / per_hour, GameData.CHIEF_WALK_HOURS_MAX)
 	var pace := _route_length() / maxf(walk_hours * per_hour, 0.001)  # px per real second
 	if hours >= on.x and hours < on.x + walk_hours:
+		var d := (hours - on.x) * per_hour * GameData.CHIEF_SPEED
+		return [_along(_route_length() - d), "walking to " + office_text]
 		var d := (hours - on.x) * per_hour * pace
 		return [_along(_route_length() - d), "walking to the station"]
 	if hours >= on.x and hours < on.y:
-		return [police.precincts[precinct]["station"], "in his office at the station"]
+		return [office, "in his office at " + office_text]
 	if hours >= on.y and hours < on.y + walk_hours:
 		var d := (hours - on.y) * per_hour * pace
 		return [_along(d), "walking home"]
@@ -93,6 +110,16 @@ func house_rect() -> Rect2:
 
 func activity() -> String:
 	return where(main.clock_hours())[1]
+
+
+## Whether the local player's family knows where he lives.
+func home_known_by(f: int) -> bool:
+	return f >= 0 and (home_known >> f) & 1 == 1
+
+
+## Drawn and clickable for the local player: out on the street and seen.
+func shown() -> bool:
+	return hp > 0.0 and inside == null and seen
 
 
 func take_damage(amount: float, from: Node2D) -> void:
@@ -127,7 +154,7 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	_draw_home()
-	if hp <= 0.0 or inside != null:
+	if not shown():
 		return  # indoors: the station and the house show a lit window instead
 	var col := Color.WHITE if _flash > 0.0 else Color(0.16, 0.2, 0.42)
 	if main.selected_precinct == precinct:
@@ -153,6 +180,8 @@ func _draw() -> void:
 
 ## A small police sign on the building he lives in, lit while he's home.
 func _draw_home() -> void:
+	if not home_known_by(main.local_family):
+		return  # an ordinary shop until one of our Lookouts finds him out
 	var r: Rect2 = house_rect()
 	r.position -= position
 	var lit: bool = inside == "home" and hp > 0.0

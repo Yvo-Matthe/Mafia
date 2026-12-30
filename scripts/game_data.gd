@@ -231,6 +231,10 @@ const BRIBE_REACH := 110.0  # one of our crew must be this close to the chief
 ## One of our Lookouts this close to a cop (about a block away) can tell whose
 ## payroll he is on. Further off, a bought cop looks like any other.
 const LOOKOUT_NEAR := 470.0
+## A Lookout who walks this close to the building a chief, mayor or the
+## governor lives in finds out who lives there; until then it looks like any
+## other shop to his family.
+const HOME_SPOT := 260.0
 const CHIEF_HP := 120.0
 const HEAT_PER_CHIEF_KILL := 4.0  # on top of being wanted for shooting at him
 const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office
@@ -256,6 +260,8 @@ static var PRISON_CROSSING := Vector2i(8, 6)
 const LARGE_CITY_HALL_BLOCK := Vector2i(10, 4)
 static var CITY_HALL_BLOCK := LARGE_CITY_HALL_BLOCK
 const CITY_HALL_LOT := Vector2i(1, 0)
+## The governor's State House stands on the same block, across the middle lot.
+const STATE_HOUSE_LOT := Vector2i(1, 2)
 
 
 ## Public buildings that take one of the eight spots around a block's
@@ -275,6 +281,7 @@ static func special_lots() -> Array:
 			out.append({"kind": "station", "block": cross + Vector2i(0, -1), "lot": Vector2i(0, 2), "precinct": r * PRECINCT_COLS + c})
 	out.append({"kind": "prison", "block": PRISON_CROSSING + Vector2i(0, -1), "lot": Vector2i(0, 2)})
 	out.append({"kind": "city_hall", "block": CITY_HALL_BLOCK, "lot": CITY_HALL_LOT})
+	out.append({"kind": "state_house", "block": CITY_HALL_BLOCK, "lot": STATE_HOUSE_LOT})
 	for i in BANKS.size():
 		out.append({"kind": "bank", "block": BANKS[i]["block"], "lot": BANK_LOT, "bank": i})
 	return out
@@ -616,6 +623,56 @@ const BRIBE_HOURS_MAX := 96.0
 ## coming without anyone having to visit, at this share of the usual price.
 const RENEW_PRICE_FACTOR := 1.0
 const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this long
+# --- City Hall: mayors, the governor, permits, tip-offs, elections ------------
+# The precincts are grouped into wards of about four (Small 1 ward, Medium 2
+# of 3, Large 3 of 4, Extra large 5 of 4). Each ward has a mayor; paying him
+# off works like paying every chief in his ward at once: their cops leave
+# our crew alone and won't raid our rackets there. The governor covers every
+# ward in the city in one deal. Mayors work at City Hall, the governor at the
+# State House; both walk home at night like the chiefs, and are paid the same
+# way, by one of our crew meeting them. Bodyguards keep them from being shot.
+# Prices are the numbers below, cut by Talk like a chief's bribe.
+const WARD_SIZE := 4  # precincts per ward, about
+const MAYOR_BRIBE_COST := 3000
+const MAYOR_HOURS := 48.0  # game hours a mayor stays bought, plus Talk hours as chiefs
+const MAYOR_HOURS_MAX := 120.0
+## The governor costs this many times one mayor for every ward in the city.
+const GOVERNOR_FACTOR := 1.25
+const GOVERNOR_HOURS := 72.0
+const GOVERNOR_HOURS_MAX := 144.0
+## Shooting a cop in a ward also ends that family's deal with its mayor.
+# Permits, bought at City Hall with clean money (cash or bank), for a week:
+#   Trade licence: businesses we own outright take this much more.
+#   Building permit: buy-outs cost this much less.
+const PERMITS := {
+	"trade": {"name": "Trade licence", "cost": 2500, "hours": 168.0, "bonus": 0.25,
+		"blurb": "Businesses we own outright take 25% more"},
+	"build": {"name": "Building permit", "cost": 2000, "hours": 168.0, "bonus": 0.25,
+		"blurb": "Buy-outs cost 25% less"},
+}
+const PERMIT_ORDER := ["trade", "build"]
+## Our crew must be this close to the City Hall door for permits and campaigns.
+const HALL_REACH := 110.0
+# Tip-offs: pay an informer to send the police after a rival racket we know
+# of. If its family pays the chief, mayor or governor there, the tip goes
+# nowhere (and the money is gone).
+const TIP_COST := 800
+const TIP_COOLDOWN_HOURS := 6.0
+# Elections: every ELECTION_DAYS days at noon each ward elects its mayor.
+# Votes = campaign money given in that ward since the last election, plus
+# DISTRICT_VOTES for every district of the ward the family runs. The family
+# with the most votes gets its own man in: he works for it until the next
+# election and nobody can buy him away. No votes at all: an independent wins,
+# open to bribes. Campaign money is spent either way.
+const ELECTION_DAYS := 4
+const ELECTION_HOUR := 12
+const CAMPAIGN_STEP := 1000
+const DISTRICT_VOTES := 1500
+const MAYORS := [
+	"Mayor Whitfield", "Mayor Delancey", "Mayor Ashcombe", "Mayor Pruitt", "Mayor Carraway",
+	"Mayor Hollis", "Mayor Vanderhoff", "Mayor Thorne", "Mayor Ellery", "Mayor Kincaid",
+]
+const GOVERNORS := ["Governor Harland Pryce", "Governor Edmund Vale", "Governor Silas Brandt"]
 const CHIEFS := [
 	"Chief O'Malley", "Captain Brennan", "Chief Kowalski", "Captain Doyle",
 	"Chief Harrigan", "Captain Rourke", "Chief Lindqvist", "Captain Mahoney",

@@ -14,7 +14,8 @@ const DIM := "#b0b0b0"
 const TAB_SKILLS := 0
 const TAB_TYPES := 1
 const TAB_MONEY := 2
-const TAB_KEYS := 3
+const TAB_KEYS := 4
+const TAB_POLITICS := 3
 
 
 func _init() -> void:
@@ -41,6 +42,7 @@ func _init() -> void:
 	_page("Skills", skills_text())
 	_page("Gangster types", types_text())
 	_page("Money", money_text())
+	_page("City Hall", politics_text())
 	_keys_text = _page("Keys", "")
 
 	var close := Button.new()
@@ -206,6 +208,29 @@ static func money_text() -> String:
 
 	t += _h("The Treasury")
 	t += "Holding more than %s of dirty cash is risky: every game hour there is a %s chance that Treasury agents seize %s of it. Paying the police chief of your HQ's precinct keeps them away. Launder it or spend it before it piles up.\n" % [_m(GameData.DIRTY_SAFE), _pct(GameData.SEIZE_CHANCE * GameData.econ), _pct(GameData.SEIZE_SHARE)]
+	return t
+
+
+static func politics_text() -> String:
+	var t := ""
+	t += _h("Mayors and wards")
+	t += "The city's police precincts are grouped into [b]wards[/b] of about %d (Small map 1 ward, Medium 2, Large 3, Extra large 5). Each ward has a [b]mayor[/b]. He works at City Hall by day (in by 7:00, out after 19:00) and walks home at night, like a police chief.\n" % GameData.WARD_SIZE
+	t += "- Meet him with one of your crew and pay [b]%s[/b] (less with a good talker): for %d hours, plus %d per Talk point (most %d), the cops of every precinct in his ward leave your crew alone, add no heat for kills there and won't raid your rackets.\n" % [_m(GameData.MAYOR_BRIBE_COST), int(GameData.MAYOR_HOURS), int(GameData.BRIBE_HOURS_PER_TALK), int(GameData.MAYOR_HOURS_MAX)]
+	t += "- A rival can buy him away for %d times the price. Shooting a cop in his ward ends your deal with him.\n\n" % GameData.OUTBID_FACTOR
+	t += _h("The governor")
+	t += "He works at the [b]State House[/b], across the block from City Hall, and walks home at night too. One deal with him covers [b]every ward in the city[/b]: it costs %s times a mayor for every ward (%s on the Large map) and lasts %d hours plus Talk (most %d).\n\n" % [_x(GameData.GOVERNOR_FACTOR), _m(GameData.MAYOR_BRIBE_COST * GameData.GOVERNOR_FACTOR * 3), int(GameData.GOVERNOR_HOURS), int(GameData.GOVERNOR_HOURS_MAX)]
+	t += _h("Seeing them")
+	t += "Chiefs, mayors and the governor only show on the map while one of your crew can see them on the street. Where they live looks like any other shop until one of your [b]Lookouts[/b] walks close by; then the building gets their sign. Bodyguards keep mayors and the governor from being shot.\n\n"
+	t += _h("Elections")
+	t += "Every %d days at %d:00 each ward elects its mayor. Votes are the campaign money given at City Hall (%s a gift) plus %d for every district of the ward your family runs. Most votes wins: that mayor is [b]your own man[/b] until the next election and nobody can buy him. With no votes an independent wins, open to bribes. Campaign money is spent either way.\n\n" % [GameData.ELECTION_DAYS, GameData.ELECTION_HOUR, _m(GameData.CAMPAIGN_STEP), GameData.DISTRICT_VOTES]
+	t += _h("Permits")
+	t += "Bought at City Hall with clean money (one of your crew at the door), each for a week:\n"
+	for k in GameData.PERMIT_ORDER:
+		var info: Dictionary = GameData.PERMITS[k]
+		t += "- [b]%s[/b], %s: %s.\n" % [info["name"], _m(info["cost"]), info["blurb"]]
+	t += "\n"
+	t += _h("Tip-offs")
+	t += "Click a rival's racket and pay an informer %s: a police squad goes to raid it at once, unless its family pays the chief, the mayor or the governor there (then the money is lost). Your informer then lies low for %d hours.\n" % [_m(GameData.TIP_COST), int(GameData.TIP_COOLDOWN_HOURS)]
 	return t
 
 

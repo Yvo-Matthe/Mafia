@@ -77,6 +77,11 @@ var _lot_row: HBoxContainer
 var _lot_buttons := {}  # operation kind -> Button
 var _bank_row: HBoxContainer
 var _bank_buttons := {}  # "deposit" / "withdraw" -> Button
+## City Hall panel: one row per ward (label + bribe + campaign buttons) and
+## the permit buttons. Filled the first time it is shown.
+var _hall_box: VBoxContainer
+var _hall_rows: Array = []  # [Label, bribe Button, campaign Button] per ward
+var _permit_buttons: Array = []
 ## Shown whenever one of our crew stands at a bank door.
 var _bank_bar: PanelContainer
 var _bank_bar_label: Label
@@ -408,11 +413,13 @@ const MENU_ITEMS := {
 		["home", "Camera to our HQ", "home"],
 		["boss", "Select the boss", "boss"],
 		["find_bank", "Camera to the next bank", "find_bank"],
+		["city_hall", "Camera to City Hall", ""],
 	],
 	"Help": [
 		["help_skills", "Skills explained...", "help"],
 		["help_types", "Gangster types...", ""],
 		["help_money", "Money and banks...", ""],
+		["help_politics", "City Hall: mayors, governor, elections...", ""],
 		["help_keys", "Keys and mouse...", ""],
 	],
 }
@@ -536,6 +543,11 @@ func _on_menu_item(id: int, title: String) -> void:
 			open_help(HelpPanel.TAB_TYPES)
 		"help_money":
 			open_help(HelpPanel.TAB_MONEY)
+		"help_politics":
+			open_help(HelpPanel.TAB_POLITICS)
+		"city_hall":
+			main.center_camera(main.city_hall.hall_rect.get_center())
+			main.select_hall("hall")
 		"help_keys":
 			open_help(HelpPanel.TAB_KEYS)
 
@@ -762,6 +774,9 @@ func _build_business_panel(root: Control) -> void:
 		b.pressed.connect(func(): main.bank_selected(action))
 		_bank_row.add_child(b)
 		_bank_buttons[action] = b
+	_hall_box = VBoxContainer.new()
+	_hall_box.visible = false
+	col.add_child(_hall_box)
 	_build_bank_bar(root)
 
 
@@ -1041,7 +1056,11 @@ func _refresh_territory() -> void:
 
 
 func _on_panel_button() -> void:
-	if main.prison_selected:
+	if main.selected_hall == "state":
+		main.request_city("bribe", -1)
+	elif main.selected_lot != null:
+		main.request_city("tip", main.selected_lot.index)
+	elif main.prison_selected:
 		main.bail_selected()
 	elif main.selected_bank != null:
 		main.bank_selected("deal")
@@ -1187,7 +1206,7 @@ func _update_lot_panel() -> void:
 	var l = main.selected_lot
 	var p: int = main.local_family
 	var dname: String = main.districts[l.district].district_name
-	_biz_button.visible = false
+	_biz_button.visible = l.kind != "" and main.is_enemy(p, l.owner_family)
 	var lines := []
 	if l.kind == "":
 		_biz_title.text = "Vacant lot in %s" % dname
@@ -1280,23 +1299,154 @@ func _update_bank_panel() -> void:
 		_bank_buttons[a].tooltip_text = e
 
 
+func _fill_hall_box() -> void:
+	for w in main.city_hall.wards.size():
+		var info := _label(_hall_box, 13)
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info.custom_minimum_size = Vector2(420, 0)
+		var row := HBoxContainer.new()
+		_hall_box.add_child(row)
+		var bribe := Button.new()
+		bribe.focus_mode = Control.FOCUS_NONE
+		bribe.custom_minimum_size = Vector2(230, 30)
+		var ward: int = w
+		bribe.pressed.connect(func(): main.request_city("bribe", ward))
+		row.add_child(bribe)
+		var gift := Button.new()
+		gift.focus_mode = Control.FOCUS_NONE
+		gift.custom_minimum_size = Vector2(180, 30)
+		gift.text = "Campaign: give $%d" % GameData.CAMPAIGN_STEP
+		gift.pressed.connect(func(): main.request_city("campaign", ward))
+		row.add_child(gift)
+		_hall_rows.append([info, bribe, gift])
+	var head := _label(_hall_box, 14, Color(0.95, 0.85, 0.5))
+	head.text = "Permits (a week each, clean money):"
+	var prow := HBoxContainer.new()
+	_hall_box.add_child(prow)
+	for k in GameData.PERMIT_ORDER.size():
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(205, 30)
+		var idx: int = k
+		b.pressed.connect(func(): main.request_city("permit", idx))
+		prow.add_child(b)
+		_permit_buttons.append(b)
+
+
+## Who an official works for, in a few words, as this screen knows it.
+func _official_status(w: int) -> String:
+	var ch = main.city_hall
+	var d: Dictionary = ch.governor if w < 0 else ch.wards[w]
+	var shown: int = ch.shown_payer(w)
+	var p: int = main.local_family
+	if shown == p and p >= 0:
+		return ("our own man, elected, %d h until the next election" if d.get("elected", false) else "on our payroll for %d more hours") % ceili(d["time_left"])
+	if shown >= 0:
+		return ("elected for the %ss" if d.get("elected", false) else "on the %s payroll") % GameData.FAMILY_SHORT[shown]
+	if d["payroll"] >= 0:
+		return "a Lookout of ours near him could tell who pays him"
+	return "nobody pays him"
+
+
+func _update_hall_panel() -> void:
+	var ch = main.city_hall
+	var p: int = main.local_family
+	if _hall_rows.is_empty():
+		_fill_hall_box()
+	_biz_title.text = "City Hall"
+	var h: int = ch.next_election_hour()
+	var lines := [
+		"Each ward's mayor works here by day and walks home at night. Pay him off",
+		"(meet him with one of our crew) and the cops of his whole ward leave our",
+		"crew alone and won't raid our rackets there. Rivals can buy him away.",
+		"Election: %s %02d:00, in %d hours. Votes = campaign gifts + %d per district" % [
+			GameData.WEEKDAYS[(h / 24) % 7], h % 24, ceili(ch.hours_to_election()), GameData.DISTRICT_VOTES],
+		"we run in the ward. The winner's man works for them until the next one.",
+	]
+	var ours := []
+	for k in GameData.PERMIT_ORDER:
+		if ch.has_permit(p, k):
+			ours.append("%s %d h" % [GameData.PERMITS[k]["name"], ceili(ch.permits[p][k])])
+	lines.append("Our permits: " + (", ".join(ours) if not ours.is_empty() else "none"))
+	if not ch.crew_at_hall(p):
+		lines.append("Gifts and permits need one of our crew at the door.")
+	_biz_info.text = "\n".join(lines)
+	_biz_button.visible = false
+	for w in _hall_rows.size():
+		var row: Array = _hall_rows[w]
+		var o = ch.official(w)
+		var votes := []
+		for f in main.active_families():
+			var v: int = ch.votes(w, f)
+			if v > 0:
+				votes.append("%s %d" % [GameData.FAMILY_SHORT[f], v])
+		row[0].text = "%s%s (%s): %s, %s. %s. Votes: %s" % [
+			"> " if main.selected_ward == w else "", ch.wards[w]["name"], ch.ward_precincts_text(w), o.official_name(), o.activity(),
+			_official_status(w).capitalize().substr(0, 1) + _official_status(w).substr(1), "none yet" if votes.is_empty() else ", ".join(votes)]
+		var err: String = ch.bribe_error(w, p)
+		row[1].text = "%s: $%d, %d h" % ["Buy him away" if ch.wards[w]["payroll"] >= 0 and ch.wards[w]["payroll"] != p else ("Pay him again" if ch.wards[w]["payroll"] == p else "Bribe the mayor"), ch.bribe_cost(w, p), int(ch.bribe_hours(w, p))]
+		row[1].disabled = err != ""
+		row[1].tooltip_text = err
+		var e2: String = ch.campaign_error(p, w)
+		row[2].disabled = e2 != ""
+		row[2].tooltip_text = e2 if e2 != "" else "Votes in %s at the next election" % ch.wards[w]["name"]
+	for k in _permit_buttons.size():
+		var kind: String = GameData.PERMIT_ORDER[k]
+		var info: Dictionary = GameData.PERMITS[kind]
+		var e3: String = ch.permit_error(p, kind)
+		_permit_buttons[k].text = "%s: $%d" % [info["name"], info["cost"]]
+		_permit_buttons[k].disabled = e3 != ""
+		_permit_buttons[k].tooltip_text = (e3 + "\n" if e3 != "" else "") + info["blurb"] + " for a week"
+
+
+func _update_state_panel() -> void:
+	var ch = main.city_hall
+	var p: int = main.local_family
+	var o = ch.official(-1)
+	_biz_title.text = "State House"
+	var lines := [
+		"%s works here by day and walks home at night. He is %s." % [o.official_name(), o.activity()],
+		"Right now %s." % _official_status(-1),
+		("Paid off, he covers all %d wards: every cop in the city leaves our crew" % ch.wards.size()) if ch.wards.size() > 1 else "Paid off, he covers the whole city: every cop in it leaves our crew",
+		"alone and nobody raids our rackets, like having every mayor at once.",
+		"Meet him with one of our crew to hand him the envelope.",
+	]
+	_biz_info.text = "\n".join(lines)
+	var err: String = ch.bribe_error(-1, p)
+	_biz_button.visible = true
+	_biz_button.disabled = err != ""
+	_biz_button.text = "%s: $%d for %d hours  [%s]" % ["Buy him away" if ch.governor["payroll"] >= 0 and ch.governor["payroll"] != p else "Bribe the governor", ch.bribe_cost(-1, p), int(ch.bribe_hours(-1, p)), Keys.hint("bribe")]
+	_biz_button.tooltip_text = err
+
+
 func _update_business_panel() -> void:
 	if main.selected_cop != null and not (is_instance_valid(main.selected_cop) and main.selected_cop.hp > 0.0):
 		main.selected_cop = null
 	# Hide only the rows the shown panel doesn't use. Hiding a button and showing it
 	# again in the same frame cancels a click in progress, so a row that stays on
 	# screen must never be switched off and back on here.
-	var showing := "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
+	var showing := "hall" if main.selected_hall == "hall" else "state" if main.selected_hall == "state" else "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
 	if showing != "lot":
 		_lot_row.visible = false
 	if showing != "bank":
 		_bank_row.visible = false
+	if showing != "hall":
+		_hall_box.visible = false
 	if showing != "precinct":
 		_renew_button.visible = false
 	if showing != "business":
 		_guards_button.visible = false
 		_guard_row.visible = false
 	_hp_bar.visible = showing == "unit" or showing == "cop"
+	if showing == "hall":
+		_biz_panel.visible = true
+		_hall_box.visible = true
+		_update_hall_panel()
+		return
+	if showing == "state":
+		_biz_panel.visible = true
+		_update_state_panel()
+		return
 	if main.selected_bank != null:
 		_biz_panel.visible = true
 		_update_bank_panel()
@@ -1331,11 +1481,15 @@ func _update_business_panel() -> void:
 	_biz_title.text = b.business_name
 	var lines := [
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
+		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost(p)],
 		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.hourly_takings(), b.protection(), b.takeover_cost()],
 	]
 	for ch in main.police.chiefs:
-		if ch.home_business == b and ch.hp > 0.0:
+		if ch.home_business == b and ch.hp > 0.0 and ch.home_known_by(p):
 			lines.append("%s of the %s lives upstairs (%s)" % [main.police.precincts[ch.precinct]["chief"], main.police.precincts[ch.precinct]["name"], ch.activity()])
+	for o in main.city_hall.officials:
+		if o.home_business == b and o.home_known_by(p):
+			lines.append("%s lives upstairs (%s)" % [o.official_name(), o.activity()])
 	if not b.meter_visible():
 		lines.append("None of our crew is close enough to see who leans on it")
 	elif b.contested:
@@ -1380,7 +1534,7 @@ func _update_business_panel() -> void:
 	var err: String = b.takeover_error(p, main.legal_cash(p))
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
-	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(), Keys.hint("takeover")]
+	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(p), Keys.hint("takeover")]
 	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
 	_guards_button.visible = crew_in > 0
 	_guards_button.text = "Call our %d crew out  [%s]" % [crew_in, Keys.hint("guards_out")]
@@ -1636,7 +1790,7 @@ func _process(delta: float) -> void:
 	_notice.visible = _notice_time > 0.0
 	_minimap.refresh(delta)
 	var zi: int = main.police.hovered if main.police.hovered >= 0 else main.police.precinct_at(main.camera.position)
-	_zone.text = "%s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi)]
+	_zone.text = "%s · %s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi), main.city_hall.wards[main.city_hall.ward_of[zi]]["name"]]
 
 
 ## "Wanted by the police: ..." naming our wanted crew, or "" if none.
