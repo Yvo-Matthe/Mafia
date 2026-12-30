@@ -183,7 +183,8 @@ func bribe_cost(w: int, f: int) -> int:
 	var p: int = _deal(w)["payroll"]
 	if p >= 0 and p != f:
 		base *= GameData.OUTBID_FACTOR
-	return int(round(base * GameData.bribe_mult(_talk_of(f, w)) / 10.0)) * 10
+	# Scaled by the money pace like a chief's bribe: it buys game hours.
+	return maxi(10, int(round(base * GameData.econ * GameData.bribe_mult(_talk_of(f, w)) / 10.0)) * 10)
 
 
 func bribe_hours(w: int, f: int) -> float:
@@ -273,8 +274,8 @@ func permit_error(f: int, kind: String) -> String:
 	if f < 0 or main.eliminated[f]:
 		return "No family"
 	var info: Dictionary = GameData.PERMITS[kind]
-	if main.legal_cash(f) < info["cost"]:
-		return "A %s costs $%d of clean money (cash or bank)" % [info["name"].to_lower(), info["cost"]]
+	if main.legal_cash(f) < permit_cost(kind):
+		return "A %s costs $%d of clean money (cash or bank)" % [info["name"].to_lower(), permit_cost(kind)]
 	if not crew_at_hall(f):
 		return "Send one of our crew to the City Hall door first"
 	return ""
@@ -285,11 +286,17 @@ func buy_permit(f: int, kind: String) -> String:
 	if err != "":
 		return err
 	var info: Dictionary = GameData.PERMITS[kind]
-	main.pay_legal(f, info["cost"])
+	main.pay_legal(f, permit_cost(kind))
 	permits[f][kind] += info["hours"]
 	if main.autoplay:
 		print("AUTOPLAY: %s bought a %s at %.0fs" % [GameData.FAMILY_SHORT[f], info["name"], main.match_time])
 	return ""
+
+
+## A week's permit, at the money pace of the clock (GameData.econ), like a
+## chief's bribe: it buys game hours.
+func permit_cost(kind: String) -> int:
+	return maxi(10, roundi(GameData.PERMITS[kind]["cost"] * GameData.econ / 10.0) * 10)
 
 
 ## Share of a buy-out family f pays with its permits.

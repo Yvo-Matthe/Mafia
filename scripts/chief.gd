@@ -92,10 +92,8 @@ func where(hours: float) -> Array:
 	var walk_hours := minf(_route_length() / GameData.CHIEF_SPEED / per_hour, GameData.CHIEF_WALK_HOURS_MAX)
 	var pace := _route_length() / maxf(walk_hours * per_hour, 0.001)  # px per real second
 	if hours >= on.x and hours < on.x + walk_hours:
-		var d := (hours - on.x) * per_hour * GameData.CHIEF_SPEED
-		return [_along(_route_length() - d), "walking to " + office_text]
 		var d := (hours - on.x) * per_hour * pace
-		return [_along(_route_length() - d), "walking to the station"]
+		return [_along(_route_length() - d), "walking to " + office_text]
 	if hours >= on.x and hours < on.y:
 		return [office, "in his office at " + office_text]
 	if hours >= on.y and hours < on.y + walk_hours:

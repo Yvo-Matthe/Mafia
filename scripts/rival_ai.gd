@@ -460,7 +460,7 @@ func _politics() -> void:
 			votes_needed = maxi(votes_needed, ch.votes(w, f) + 1)
 	var want_campaign: bool = ch.hours_to_election() < 24.0 and ch.votes(w, family) < votes_needed and spare > 4000
 	var want_licence: bool = not ch.has_permit(family, "trade") and main.businesses_held(family, true) >= 4 \
-			and main.legal_cash(family) - CASH_RESERVE > GameData.PERMITS["trade"]["cost"] * 2
+			and main.legal_cash(family) - CASH_RESERVE > ch.permit_cost("trade") * 2
 	if not (want_campaign or want_licence):
 		return
 	if not ch.crew_at_hall(family):

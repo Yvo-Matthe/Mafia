@@ -108,9 +108,9 @@ var _guard_test := -1
 var _hired_guards := 0  # --hired-guards=N: the guard test hires N guards too
 var _guard_test_state := {}
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
-var _wheel_test := "--wheel-test" in OS.get_cmdline_user_args()
 var _ally_test := "--ally-takeover-test" in OS.get_cmdline_user_args()
 var _ally_test_state := {}
+var _wheel_test := "--wheel-test" in OS.get_cmdline_user_args()
 var _sound_test := "--sound-test" in OS.get_cmdline_user_args()
 ## Test switch: `--clock-test=5` sets the clock to 5 game min/s 10 s into the
 ## match (a joined player asks the host); the host also saves to slot 3.
@@ -1104,11 +1104,6 @@ func _tallies() -> Dictionary:
 	var income := []
 	for f in n:
 		income.append({"hq": 0, "protection": 0, "owned": 0, "bonus": 0, "illegal": 0})
-	var out := {"hq": 0, "protection": 0, "owned": 0, "bonus": 0, "illegal": 0}
-	for l in backlots:
-		out["illegal"] += l.income_for(family)
-	if hqs[family] != null and hqs[family].hp > 0.0:
-		out["hq"] = GameData.hourly(GameData.HQ_INCOME)
 	for b in businesses:
 		var f: int = b.owner_family
 		if f >= 0 and f < n:
@@ -1119,9 +1114,19 @@ func _tallies() -> Dictionary:
 			else:
 				income[f]["protection"] += b.income()
 	for d in districts:
-		if d.controller == family:
-			out["bonus"] += GameData.hourly(d.bonus)
-	return out
+		var f: int = d.controller
+		if f >= 0 and f < n:
+			dists[f] += 1
+			income[f]["bonus"] += GameData.hourly(d.bonus)
+	for f in n:
+		for l in backlots:
+			income[f]["illegal"] += l.income_for(f)
+		if f < hqs.size() and hqs[f] != null and hqs[f].hp > 0.0:
+			income[f]["hq"] = GameData.hourly(GameData.HQ_INCOME)
+		if city_hall != null:
+			income[f]["owned"] = roundi(income[f]["owned"] * city_hall.trade_mult(f))  # trade licence
+	_tally = {"held": held, "owned": owned, "districts": dists, "income": income}
+	return _tally
 
 
 ## Districts the family runs.
@@ -1641,6 +1646,73 @@ func _step_ally_test() -> void:
 	elif match_time > st["until"]:
 		print("AUTOPLAY: ally takeover test: crew never got inside")
 		get_tree().quit()
+
+
+## Test switch (--politics-test): lists the wards, then walks one gangster
+## of the first two families to the mayors and the governor and tries every
+## City Hall action, an election and a tip-off, printing what happened.
+func _run_politics_test() -> void:
+	_politics_test = false
+	var ch = city_hall
+	print("AUTOPLAY: politics: map %s, %d precincts, %d wards" % [GameData.map_size_name(GameData.map_size), police.precincts.size(), ch.wards.size()])
+	for w in ch.wards.size():
+		print("AUTOPLAY: politics: %s = %s, %s lives above %s" % [ch.wards[w]["name"], ch.ward_precincts_text(w), ch.official_name(w), ch.official(w).home_business.business_name])
+	print("AUTOPLAY: politics: %s lives above %s; City Hall %s, State House %s" % [ch.official_name(-1), ch.official(-1).home_business.business_name, ch.hall_rect, ch.state_rect])
+	var fams: Array = active_families().slice(0, 2)
+	var a: int = fams[0]
+	var b: int = fams[1]
+	for f in fams:
+		money[f] += 40000
+		dirty[f] += 40000
+	var ua = get_units(a).filter(func(u): return u.type_id != "boss")[0]
+	var ub = get_units(b).filter(func(u): return u.type_id != "boss")[0]
+	ua.position = ch.official(0).position
+	print("AUTOPLAY: politics: %s mayor 0 bribe: '%s' (cost was %d) covers p%d=%s" % [GameData.FAMILY_SHORT[a], _do_city(a, "bribe", 0), ch.bribe_cost(0, a), ch.wards[0]["precincts"][0], police.covers(ch.wards[0]["precincts"][0], a)])
+	ub.position = ch.official(0).position
+	print("AUTOPLAY: politics: %s buys mayor 0 away for %d: '%s', payroll now %d" % [GameData.FAMILY_SHORT[b], ch.bribe_cost(0, b), _do_city(b, "bribe", 0), ch.wards[0]["payroll"]])
+	ua.position = ch.official(-1).position
+	print("AUTOPLAY: politics: %s governor bribe for %d: '%s'; covers every precinct: %s" % [GameData.FAMILY_SHORT[a], ch.bribe_cost(-1, a), _do_city(a, "bribe", -1), range(police.precincts.size()).all(func(i): return police.covers(i, a))])
+	ua.position = ch.hall_door()
+	var before: int = income_breakdown(a)["owned"]
+	print("AUTOPLAY: politics: permits '%s' '%s'; trade mult %.2f buyout mult %.2f (owned income %d)" % [_do_city(a, "permit", 0), _do_city(a, "permit", 1), ch.trade_mult(a), ch.buyout_mult(a), before])
+	print("AUTOPLAY: politics: campaign '%s' '%s' votes ward0 %d" % [_do_city(a, "campaign", 0), _do_city(a, "campaign", 0), ch.votes(0, a)])
+	ub.position = ch.hall_door()
+	print("AUTOPLAY: politics: %s campaign far from... '%s'" % [GameData.FAMILY_SHORT[b], _do_city(b, "campaign", 1 if ch.wards.size() > 1 else 0)])
+	ch._hold_elections()
+	print("AUTOPLAY: politics: after election ward0 payroll %d elected %s; %s tries to buy: '%s'" % [ch.wards[0]["payroll"], ch.wards[0]["elected"], GameData.FAMILY_SHORT[b], ch.bribe_error(0, b)])
+	print("AUTOPLAY: politics: next election at hour %d (now %.1f)" % [ch.next_election_hour(), total_hours()])
+	# A tip-off on a racket of b's, then one on a racket nobody covers.
+	var lot = null
+	for l in backlots:
+		if l.kind == "":
+			lot = l
+			break
+	lot.owner_family = b
+	lot.kind = "numbers"
+	lot.owner_family = a
+	print("AUTOPLAY: politics: %s tips on %s racket (governor pays): '%s' raids %d" % [GameData.FAMILY_SHORT[b], GameData.FAMILY_SHORT[a], _do_city(b, "tip", lot.index), police.raids.size()])
+	ch.governor["payroll"] = GameData.NEUTRAL
+	ch.tip_wait[b] = 0.0
+	for w in ch.wards.size():
+		ch.wards[w]["payroll"] = GameData.NEUTRAL
+	police.precincts[police.precinct_at(lot.center())]["payroll"] = GameData.NEUTRAL
+	print("AUTOPLAY: politics: uncovered tip: '%s' raids %d; again: '%s'" % [_do_city(b, "tip", lot.index), police.raids.size(), _do_city(b, "tip", lot.index)])
+	var save := make_save()
+	print("AUTOPLAY: politics: save has city_hall %s" % str(save["city_hall"]).substr(0, 160))
+	# Sight: a lookout next to an official's home learns it.
+	var lk = spawn_unit(local_family, "lookout", ch.official(1 if ch.wards.size() > 1 else 0).house)
+	_update_sight()
+	print("AUTOPLAY: politics: lookout at mayor's home -> known %s; chief 0 seen %s" % [ch.official(1 if ch.wards.size() > 1 else 0).home_known_by(local_family), police.chiefs[0].seen])
+	lk.hp = 0.0
+	select_hall("hall", 0)
+	hud._update_business_panel()
+	print("AUTOPLAY: politics: hall panel: %s | %s" % [hud._biz_title.text, hud._biz_info.text.replace("\n", " / ")])
+	for r in hud._hall_rows:
+		print("AUTOPLAY: politics:   %s [%s] [%s]" % [r[0].text, r[1].text, r[2].text])
+	select_hall("state")
+	hud._update_business_panel()
+	print("AUTOPLAY: politics: state panel: %s | %s [%s]" % [hud._biz_title.text, hud._biz_info.text.replace("\n", " / "), hud._biz_button.text])
+	get_tree().quit(0)
 
 
 ## Test switch (--deselect-test): click a shop, a bank, a lot and our HQ
@@ -2299,10 +2371,10 @@ func _physics_process(delta: float) -> void:
 		_run_guard_test()
 	if autoplay and _deselect_test and match_time >= 3.0:
 		_run_deselect_test()
-	if autoplay and _wheel_test and match_time >= 3.0:
-		_run_wheel_test()
 	if autoplay and _ally_test and match_time >= 3.0:
 		_step_ally_test()
+	if autoplay and _wheel_test and match_time >= 3.0:
+		_run_wheel_test()
 	if autoplay and _sound_test and match_time >= 3.0:
 		_run_sound_test()
 	if autoplay and _bank_test and match_time >= 10.0:
@@ -2349,7 +2421,7 @@ func _on_hour() -> void:
 		print("AUTOPLAY: kill marks on the ground at hour %d: %d" % [int(clock_hours()), kill_marks.size()])
 	for l in backlots:
 		l.tick_hour()
-		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
+		if l.is_running() and not police.covers(police.precinct_at(l.center()), l.owner_family):
 			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"] * GameData.econ and police.start_raid(l):
 				_announce_lot(l, "A police raid is on its way to the %s %s in %s. Stop the squad or it shuts for %d hours" % [
 					GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
@@ -2434,13 +2506,23 @@ func _update_extortion(delta: float) -> void:
 				u.gain_xp(GameData.TALK, GameData.XP_EXTORT * delta)
 	var nobody := GameData.per_family(0)
 	var no_power := GameData.per_family(0.0)
+	# Businesses with crew inside update every tick. The empty rest (most of
+	# the city) take turns, a slice each tick with that many ticks' time, and
+	# are skipped once their meter is at rest.
+	for b in counts:
+		b.update_extortion(delta, counts[b], teams, power[b])
+	_extort_turn = (_extort_turn + 1) % EXTORT_TURNS
+	for i in range(_extort_turn, businesses.size(), EXTORT_TURNS):
+		var b = businesses[i]
+		if counts.has(b) or b.is_settled():
+			continue
+		b.update_extortion(delta * EXTORT_TURNS, nobody, teams, no_power)
 	for b in businesses:
-		b.update_extortion(delta, counts.get(b, nobody), teams, power.get(b, no_power))
 		b.guards = 0
-	for u in get_units():
+	for u in crew:
 		if u.type_id == "guard" and u.inside != null:
 			u.inside.guards += 1
-	for u in get_units():
+	for u in crew:
 		var b = u.inside
 		if b != null and not u.stationed and not b.contested and b.owner_family >= 0 and teams[b.owner_family] == teams[u.family] and b.control >= 99.9:
 			u.leave_building()
@@ -2801,7 +2883,7 @@ func _make_state() -> Array:
 	var ks := PackedInt32Array()
 	for k in banks:
 		ks.append(k.launderer)
-	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), payday_in, ls, known_hqs.duplicate(), dirty.duplicate(), savings.duplicate(), ks, game_hours, clock_speed]
+	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), payday_in, ls, known_hqs.duplicate(), dirty.duplicate(), savings.duplicate(), ks, game_hours, clock_speed, city_hall.pack()]
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
@@ -2869,6 +2951,8 @@ func _receive_state(s: Array) -> void:
 	if not is_equal_approx(clock_speed, s[13]):
 		_apply_clock_speed(s[13])  # normally already told by _net_clock_speed
 	payday_in = s[6]
+	if s.size() > 14:
+		city_hall.unpack(s[14])
 
 
 @rpc("authority", "call_remote", "reliable")
