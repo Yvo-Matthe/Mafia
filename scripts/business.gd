@@ -116,8 +116,12 @@ func protection() -> int:
 	return maxi(1, roundi(takings * GameData.PROTECTION_SHARE))
 
 
-func takeover_cost() -> int:
-	return takings * GameData.TAKEOVER_PRICE
+## What buying it out costs family f (a building permit makes it cheaper).
+func takeover_cost(f := -1) -> int:
+	var c: int = takings * GameData.TAKEOVER_PRICE
+	if f >= 0 and main != null and main.city_hall != null:
+		c = roundi(c * main.city_hall.buyout_mult(f))
+	return c
 
 
 ## What the business pays its family every income interval.
@@ -181,8 +185,8 @@ func takeover_error(f: int, money: float) -> String:
 		return "We already own %s" % business_name
 	if contested or control < 99.9:
 		return "%s isn't safely ours yet" % business_name
-	if money < takeover_cost():
-		return "Buying out %s costs $%d of clean money (cash or bank)" % [business_name, takeover_cost()]
+	if money < takeover_cost(f):
+		return "Buying out %s costs $%d of clean money (cash or bank)" % [business_name, takeover_cost(f)]
 	return ""
 
 

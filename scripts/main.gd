@@ -65,6 +65,12 @@ signal hour_passed(hour: int, day: int)
 ## This week's events for the newspaper (host side). Per family unless noted.
 var week := {}
 var police: Police
+## Mayors, the governor, permits, tip-offs and elections.
+var city_hall: CityHall
+## "hall" (City Hall or a mayor), "state" (State House or the governor), or "".
+var selected_hall := ""
+## The mayor picked in the City Hall panel (clicked on the street or at home), or -1.
+var selected_ward := -1
 ## Arrested gangsters: {family, type, time} with time left in jail.
 var jail: Array = []
 ## Per family: how many of its gangsters sit in jail (streamed to clients).
@@ -79,6 +85,7 @@ var _wanted_test := "--wanted-test" in OS.get_cmdline_user_args()
 var _save_test := "--save-test" in OS.get_cmdline_user_args()
 var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
+var _politics_test := "--politics-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
@@ -212,6 +219,9 @@ func _ready() -> void:
 	police = Police.new()
 	police.setup(self)
 	world.add_child(police)
+	city_hall = CityHall.new()
+	city_hall.setup(self)
+	world.add_child(city_hall)
 	_spawn_families(loaded)
 	if loaded:
 		_apply_save(save)
@@ -456,6 +466,31 @@ func can_see(viewer: int, u) -> bool:
 	return teams[u.family] == teams[viewer] or (u.spotted >> teams[viewer]) & 1 == 1
 
 
+## Chiefs, mayors and the governor show on the street only while one of our
+## team's crew can see them, and each family finds out where one lives once
+## one of its Lookouts comes close to his home (it then shows its sign).
+func _update_official_sight(units: Array, spotters: Array) -> void:
+	var team: int = teams[local_family] if local_family >= 0 else -1
+	var all: Array = police.chiefs + city_hall.officials
+	for c in all:
+		var seen := team < 0
+		if not seen and c.hp > 0.0 and c.inside == null:
+			for s in spotters:
+				if s[0] == team and c.position.distance_squared_to(s[1]) <= s[2] * s[2]:
+					seen = true
+					break
+		c.seen = seen
+	for u in units:
+		if not Police.is_lookout(u):
+			continue
+		for c in all:
+			if not c.home_known_by(u.family) and u.position.distance_squared_to(c.house) <= GameData.HOME_SPOT * GameData.HOME_SPOT:
+				c.home_known |= 1 << u.family
+				if u.family == local_family and _city_ready:
+					var who: String = c.official_name() if c is Official else police.precincts[c.precinct]["chief"]
+					hud.notify("Our Lookout found out where %s lives: above %s" % [who, c.home_business.business_name])
+
+
 ## Whether family `viewer` knows where family `f`'s headquarters stands.
 func knows_hq(viewer: int, f: int) -> bool:
 	return viewer < 0 or viewer == GameData.POLICE or (known_hqs[viewer] >> f) & 1 == 1
@@ -473,6 +508,7 @@ func _update_sight() -> void:
 	for h in hqs:
 		if h != null and h.hp > 0.0:
 			spotters.append([teams[h.family], h.position, GameData.HQ_SPOT, h.family])
+	_update_official_sight(units, spotters)
 	for u in units:
 		var mask := 0
 		var my_team: int = teams[u.family]
@@ -842,7 +878,7 @@ func _launder(f: int) -> void:
 func _treasury_check(f: int) -> void:
 	if dirty[f] <= GameData.DIRTY_SAFE or hqs[f] == null:
 		return
-	if police.precincts[police.precinct_at(hqs[f].position)]["payroll"] == f:
+	if police.covers(police.precinct_at(hqs[f].position), f):
 		return
 	if randf() >= GameData.SEIZE_CHANCE:
 		return
@@ -880,6 +916,8 @@ func income_breakdown(family: int) -> Dictionary:
 	for d in districts:
 		if d.controller == family:
 			out["bonus"] += d.bonus
+	if city_hall != null:
+		out["owned"] = roundi(out["owned"] * city_hall.trade_mult(family))
 	return out
 
 
@@ -1343,6 +1381,73 @@ func _start_bank_test() -> void:
 		u.position = k.door()
 		var errs := [_do_bank(f, k.index, "deal"), _do_bank(f, k.index, "deposit")]
 		print("AUTOPLAY: bank test: %s at %s: deal '%s', deposit '%s'; %s" % [GameData.FAMILY_SHORT[f], k.bank_name, errs[0], errs[1], save_summary()])
+
+
+## Test switch (--politics-test): lists the wards, then walks one gangster
+## of the first two families to the mayors and the governor and tries every
+## City Hall action, an election and a tip-off, printing what happened.
+func _run_politics_test() -> void:
+	_politics_test = false
+	var ch = city_hall
+	print("AUTOPLAY: politics: map %s, %d precincts, %d wards" % [GameData.map_size_name(GameData.map_size), police.precincts.size(), ch.wards.size()])
+	for w in ch.wards.size():
+		print("AUTOPLAY: politics: %s = %s, %s lives above %s" % [ch.wards[w]["name"], ch.ward_precincts_text(w), ch.official_name(w), ch.official(w).home_business.business_name])
+	print("AUTOPLAY: politics: %s lives above %s; City Hall %s, State House %s" % [ch.official_name(-1), ch.official(-1).home_business.business_name, ch.hall_rect, ch.state_rect])
+	var fams: Array = active_families().slice(0, 2)
+	var a: int = fams[0]
+	var b: int = fams[1]
+	for f in fams:
+		money[f] += 40000
+		dirty[f] += 40000
+	var ua = get_units(a).filter(func(u): return u.type_id != "boss")[0]
+	var ub = get_units(b).filter(func(u): return u.type_id != "boss")[0]
+	ua.position = ch.official(0).position
+	print("AUTOPLAY: politics: %s mayor 0 bribe: '%s' (cost was %d) covers p%d=%s" % [GameData.FAMILY_SHORT[a], _do_city(a, "bribe", 0), ch.bribe_cost(0, a), ch.wards[0]["precincts"][0], police.covers(ch.wards[0]["precincts"][0], a)])
+	ub.position = ch.official(0).position
+	print("AUTOPLAY: politics: %s buys mayor 0 away for %d: '%s', payroll now %d" % [GameData.FAMILY_SHORT[b], ch.bribe_cost(0, b), _do_city(b, "bribe", 0), ch.wards[0]["payroll"]])
+	ua.position = ch.official(-1).position
+	print("AUTOPLAY: politics: %s governor bribe for %d: '%s'; covers every precinct: %s" % [GameData.FAMILY_SHORT[a], ch.bribe_cost(-1, a), _do_city(a, "bribe", -1), range(police.precincts.size()).all(func(i): return police.covers(i, a))])
+	ua.position = ch.hall_door()
+	var before: int = income_breakdown(a)["owned"]
+	print("AUTOPLAY: politics: permits '%s' '%s'; trade mult %.2f buyout mult %.2f (owned income %d)" % [_do_city(a, "permit", 0), _do_city(a, "permit", 1), ch.trade_mult(a), ch.buyout_mult(a), before])
+	print("AUTOPLAY: politics: campaign '%s' '%s' votes ward0 %d" % [_do_city(a, "campaign", 0), _do_city(a, "campaign", 0), ch.votes(0, a)])
+	ub.position = ch.hall_door()
+	print("AUTOPLAY: politics: %s campaign far from... '%s'" % [GameData.FAMILY_SHORT[b], _do_city(b, "campaign", 1 if ch.wards.size() > 1 else 0)])
+	ch._hold_elections()
+	print("AUTOPLAY: politics: after election ward0 payroll %d elected %s; %s tries to buy: '%s'" % [ch.wards[0]["payroll"], ch.wards[0]["elected"], GameData.FAMILY_SHORT[b], ch.bribe_error(0, b)])
+	print("AUTOPLAY: politics: next election at hour %d (now %.1f)" % [ch.next_election_hour(), total_hours()])
+	# A tip-off on a racket of b's, then one on a racket nobody covers.
+	var lot = null
+	for l in backlots:
+		if l.kind == "":
+			lot = l
+			break
+	lot.owner_family = b
+	lot.kind = "numbers"
+	lot.owner_family = a
+	print("AUTOPLAY: politics: %s tips on %s racket (governor pays): '%s' raids %d" % [GameData.FAMILY_SHORT[b], GameData.FAMILY_SHORT[a], _do_city(b, "tip", lot.index), police.raids.size()])
+	ch.governor["payroll"] = GameData.NEUTRAL
+	ch.tip_wait[b] = 0.0
+	for w in ch.wards.size():
+		ch.wards[w]["payroll"] = GameData.NEUTRAL
+	police.precincts[police.precinct_at(lot.center())]["payroll"] = GameData.NEUTRAL
+	print("AUTOPLAY: politics: uncovered tip: '%s' raids %d; again: '%s'" % [_do_city(b, "tip", lot.index), police.raids.size(), _do_city(b, "tip", lot.index)])
+	var save := make_save()
+	print("AUTOPLAY: politics: save has city_hall %s" % str(save["city_hall"]).substr(0, 160))
+	# Sight: a lookout next to an official's home learns it.
+	var lk = spawn_unit(local_family, "lookout", ch.official(1 if ch.wards.size() > 1 else 0).house)
+	_update_sight()
+	print("AUTOPLAY: politics: lookout at mayor's home -> known %s; chief 0 seen %s" % [ch.official(1 if ch.wards.size() > 1 else 0).home_known_by(local_family), police.chiefs[0].seen])
+	lk.hp = 0.0
+	select_hall("hall", 0)
+	hud._update_business_panel()
+	print("AUTOPLAY: politics: hall panel: %s | %s" % [hud._biz_title.text, hud._biz_info.text.replace("\n", " / ")])
+	for r in hud._hall_rows:
+		print("AUTOPLAY: politics:   %s [%s] [%s]" % [r[0].text, r[1].text, r[2].text])
+	select_hall("state")
+	hud._update_business_panel()
+	print("AUTOPLAY: politics: state panel: %s | %s [%s]" % [hud._biz_title.text, hud._biz_info.text.replace("\n", " / "), hud._biz_button.text])
+	get_tree().quit(0)
 
 
 ## Test switch (--deselect-test): click a shop, a bank, a lot and our HQ
@@ -1851,6 +1956,8 @@ func _physics_process(delta: float) -> void:
 		_run_sound_test()
 	if autoplay and _bank_test and match_time >= 10.0:
 		_start_bank_test()
+	if autoplay and _politics_test and match_time >= 8.0:
+		_run_politics_test()
 	if autoplay and _cop_intel_test and match_time >= 5.0:
 		_run_cop_intel_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
@@ -1881,12 +1988,13 @@ func _physics_process(delta: float) -> void:
 ## On the hour: rackets pay out and the police may raid an operation.
 func _on_hour() -> void:
 	refresh_supply()
+	city_hall.on_hour(_last_hour)
 	_prune_kill_marks()
 	if autoplay and is_authority:
 		print("AUTOPLAY: kill marks on the ground at hour %d: %d" % [int(clock_hours()), kill_marks.size()])
 	for l in backlots:
 		l.tick_hour()
-		if l.is_running() and police.precincts[police.precinct_at(l.center())]["payroll"] != l.owner_family:
+		if l.is_running() and not police.covers(police.precinct_at(l.center()), l.owner_family):
 			if randf() < GameData.ILLEGAL_TYPES[l.kind]["raid"] and police.start_raid(l):
 				_announce_lot(l, "A police raid is on its way to the %s %s in %s. Stop the squad or it shuts for %d hours" % [
 					GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
@@ -2083,6 +2191,9 @@ func _eliminate(f: int) -> void:
 	for i in police.precincts.size():
 		if police.precincts[i]["payroll"] == f:
 			police.precincts[i]["time_left"] = 0.0
+	for d in city_hall.wards + [city_hall.governor]:
+		if d["payroll"] == f:
+			d["time_left"] = 0.0
 	if online:
 		_net_eliminated.rpc(f)
 	_announce_elimination(f)
@@ -2277,7 +2388,7 @@ func _make_state() -> Array:
 	var ks := PackedInt32Array()
 	for k in banks:
 		ks.append(k.launderer)
-	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), payday_in, ls, known_hqs.duplicate(), dirty.duplicate(), savings.duplicate(), ks]
+	return [match_time, money.duplicate(), ds.data_array, hs, jail_counts.duplicate(), police.pack(), payday_in, ls, known_hqs.duplicate(), dirty.duplicate(), savings.duplicate(), ks, city_hall.pack()]
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
@@ -2341,6 +2452,8 @@ func _receive_state(s: Array) -> void:
 	savings = s[10]
 	for i in banks.size():
 		banks[i].set_launderer(s[11][i])
+	if s.size() > 12:
+		city_hall.unpack(s[12])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -2610,6 +2723,103 @@ func _net_bribe(i: int) -> void:
 		_do_bribe(f, i)
 
 
+# --- City Hall: mayors, the governor, permits, campaigns, tip-offs ----------------
+
+## Host side: family f asks for a City Hall action. `action` is "bribe"
+## (arg = ward, -1 = the governor), "permit" (arg = index in PERMIT_ORDER),
+## "campaign" (arg = ward) or "tip" (arg = back lot index).
+func _do_city(f: int, action: String, arg: int) -> String:
+	if f < 0 or eliminated[f] or game_over:
+		return "No"
+	match action:
+		"bribe":
+			return city_hall.bribe(arg, f)
+		"permit":
+			if arg < 0 or arg >= GameData.PERMIT_ORDER.size():
+				return "No such permit"
+			return city_hall.buy_permit(f, GameData.PERMIT_ORDER[arg])
+		"campaign":
+			return city_hall.campaign(f, arg)
+		"tip":
+			if arg < 0 or arg >= backlots.size():
+				return "No such racket"
+			return city_hall.tip_off(f, backlots[arg])
+	return "Unknown"
+
+
+## The local player pressed a City Hall button: check here, act on the host.
+func request_city(action: String, arg: int) -> void:
+	if game_over:
+		return
+	var err := city_error(local_family, action, arg)
+	if err != "":
+		hud.notify(err)
+		return
+	match action:
+		"bribe":
+			hud.notify("We slipped %s an envelope" % city_hall.official_name(arg))
+		"permit":
+			hud.notify("We bought a %s" % GameData.PERMITS[GameData.PERMIT_ORDER[arg]]["name"].to_lower())
+		"campaign":
+			hud.notify("We gave $%d to our man's campaign in %s" % [GameData.CAMPAIGN_STEP, city_hall.wards[arg]["name"]])
+		"tip":
+			hud.notify("We paid an informer to tip off the police about the %s %s" % [GameData.FAMILY_SHORT[backlots[arg].owner_family], backlots[arg].type_name()])
+	if is_authority:
+		_do_city(local_family, action, arg)
+	else:
+		_net_city.rpc_id(1, action, arg)
+
+
+func city_error(f: int, action: String, arg: int) -> String:
+	match action:
+		"bribe":
+			return city_hall.bribe_error(arg, f)
+		"permit":
+			return city_hall.permit_error(f, GameData.PERMIT_ORDER[arg]) if arg >= 0 and arg < GameData.PERMIT_ORDER.size() else "No such permit"
+		"campaign":
+			return city_hall.campaign_error(f, arg)
+		"tip":
+			return city_hall.tip_error(f, backlots[arg]) if arg >= 0 and arg < backlots.size() else "No such racket"
+	return "Unknown"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_city(action: String, arg: int) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_city(f, action, arg)
+
+
+## Host side: tell family f something about its City Hall dealings.
+func city_note(f: int, text: String) -> void:
+	if f >= 0:
+		_money_note(f, text)
+
+
+## Host side: news for the whole city (election results).
+func city_news(text: String) -> void:
+	if autoplay:
+		return
+	if online:
+		_net_city_news.rpc(text)
+	hud.notify(text)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_city_news(text: String) -> void:
+	hud.notify(text)
+
+
+## Host side: a tip-off sent a raid squad after a rival racket.
+func on_tip_raid(l, by: int) -> void:
+	_announce_lot(l, "Acting on a tip, the police raid the %s %s in %s. Stop the squad or it shuts for %d hours" % [
+		GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name, GameData.RAID_CLOSED_HOURS])
+	_ping_family(l.owner_family, l.center())
+	city_note(by, "Our tip worked: a police squad is on its way to the %s %s" % [GameData.FAMILY_SHORT[l.owner_family], l.type_name()])
+	if autoplay:
+		print("AUTOPLAY: %s tipped off a raid on the %s %s at %.0fs" % [GameData.FAMILY_SHORT[by], GameData.FAMILY_SHORT[l.owner_family], l.type_name(), match_time])
+
+
 # --- Banks ---------------------------------------------------------------------
 
 ## "" if family f can do `action` ("deal", "deposit" or "withdraw") at bank
@@ -2836,7 +3046,7 @@ func _do_takeover(family: int, index: int) -> String:
 	var b = businesses[index]
 	var err: String = b.takeover_error(family, legal_cash(family))
 	if err == "":
-		pay_legal(family, b.takeover_cost())
+		pay_legal(family, b.takeover_cost(family))
 		b.take_over(family)
 	return err
 
@@ -3047,6 +3257,8 @@ func make_save() -> Dictionary:
 		"units": units,
 		"precincts": precincts,
 		"police_timers": [police._spawn, police._tip],
+		"city_hall": city_hall.save_state(),
+		"chief_homes": police.chiefs.map(func(c): return c.home_known),
 		"camera": SaveGame.vec(camera.position),
 		"camera_zoom": camera.zoom.x,
 	}
@@ -3126,6 +3338,10 @@ func _apply_save(s: Dictionary) -> void:
 		p["renew"] = bool(e[4]) if e.size() > 4 else false
 		p["grudge"] = int(e[2])
 		p["grudge_left"] = float(e[3])
+	city_hall.load_state(s.get("city_hall"))
+	var homes: Array = s.get("chief_homes", [])
+	for k in mini(homes.size(), police.chiefs.size()):
+		police.chiefs[k].home_known = int(homes[k])
 	police._spawn = float(s["police_timers"][0])
 	police._tip = float(s["police_timers"][1])
 	police.queue_redraw()
@@ -3245,6 +3461,8 @@ func set_selection(units: Array, select_hq := false) -> void:
 	for u in get_units(local_family):
 		u.reselect = false  # a new selection: crew still inside stay out of it
 	selected = units.duplicate()
+	selected_hall = ""
+	selected_ward = -1
 	if not selected.is_empty() or select_hq:
 		selected_cop = null
 	if not selected.is_empty():
@@ -3398,6 +3616,12 @@ func _handle_key(event: InputEventKey) -> void:
 				bail_selected()
 			elif selected_bank != null:
 				bank_action(selected_bank, "deal")
+			elif selected_hall == "state":
+				request_city("bribe", -1)
+			elif selected_hall == "hall" and selected_ward >= 0:
+				request_city("bribe", selected_ward)
+			elif selected_lot != null and selected_lot.kind != "":
+				request_city("tip", selected_lot.index)
 			else:
 				bribe_selected()
 		"bank_deposit":
@@ -3445,6 +3669,8 @@ func clear_selection() -> void:
 	select_bank(null)
 	prison_selected = false
 	selected_cop = null
+	selected_hall = ""
+	selected_ward = -1
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
@@ -3508,8 +3734,29 @@ func _finish_selection(wp: Vector2, additive: bool) -> void:
 			Sfx.building_selected("hq")
 			return
 		elif not additive:
+			for o in city_hall.officials:
+				if o.shown() and wp.distance_to(o.position) < o.radius + 6.0:
+					select_hall("state" if o.ward < 0 else "hall", o.ward)
+					Sfx.chief_selected()
+					return
+			for o in city_hall.officials:
+				if o.home_known_by(local_family) and o.house_rect().has_point(wp):
+					if selected_hall != "" and selected_ward == o.ward:
+						clear_selection()
+						return
+					select_hall("state" if o.ward < 0 else "hall", o.ward)
+					Sfx.building_selected("station")
+					return
+			if city_hall.hall_at(wp) or city_hall.state_house_at(wp):
+				var kind := "hall" if city_hall.hall_at(wp) else "state"
+				if selected_hall == kind:
+					clear_selection()
+					return
+				select_hall(kind, -1)
+				Sfx.building_selected("bank")
+				return
 			for c in police.chiefs:
-				if c.hp > 0.0 and wp.distance_to(c.position) < c.radius + 6.0:
+				if c.shown() and wp.distance_to(c.position) < c.radius + 6.0:
 					set_selection([])
 					select_precinct(c.precinct)
 					Sfx.chief_selected()
@@ -3593,7 +3840,7 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 	var target = find_enemy_near(wp, local_family, 14.0)
 	if target == null:
 		for c in police.cops() + police.chiefs:
-			if c.hp > 0.0 and c.get("inside") == null and wp.distance_to(c.position) < c.radius + 6.0:
+			if c.hp > 0.0 and c.get("inside") == null and (not c is Chief or c.shown()) and wp.distance_to(c.position) < c.radius + 6.0:
 				target = c
 	if target != null:
 		request_attack(selected, target)
@@ -3629,6 +3876,14 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 	request_move(selected, wp, attack_move)
 	Sfx.unit_ordered(selected, "attack" if attack_move else "move")
 	markers.append({"pos": wp, "age": 0.0, "attack": attack_move})
+
+
+## Show the City Hall panel ("hall", with mayor w picked if w >= 0) or the
+## State House panel ("state").
+func select_hall(kind: String, w := -1) -> void:
+	clear_selection()
+	selected_hall = kind
+	selected_ward = w if kind == "hall" else -1
 
 
 func select_business(b) -> void:
