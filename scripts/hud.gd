@@ -165,7 +165,7 @@ func _ready() -> void:
 	screens.add_child(_out_btn)
 	_repair_btn = Button.new()
 	_key_button(_repair_btn, "Repair HQ", "repair_hq")
-	_repair_btn.tooltip_text = "Builders patch up the headquarters for $%d per point of damage, %d points a second, paid from dirty money first. They down tools while the HQ is under fire and stop when it is whole or the money runs out. A burned-down HQ can't be repaired." % [int(GameData.HQ_REPAIR_COST), int(GameData.HQ_REPAIR_RATE)]
+	_repair_btn.tooltip_text = "Builders patch up the headquarters for $%d per point of damage, %d points a second, paid from dirty money first. They down tools while the HQ is under fire and stop when it is whole or the money runs out. A burned-down HQ can't be repaired: its lot reopens as an ordinary business anyone can take." % [int(GameData.HQ_REPAIR_COST), int(GameData.HQ_REPAIR_RATE)]
 	_repair_btn.focus_mode = Control.FOCUS_NONE
 	_repair_btn.pressed.connect(func(): main.request_repair_hq())
 	_repair_btn.visible = false

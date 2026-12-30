@@ -51,6 +51,8 @@ func _draw() -> void:
 		if b.contested and b.meter_visible():
 			draw_rect(r, Color(1, 0.85, 0.3), false, 1.0)
 	for hq in main.hqs:
+		if hq != null and hq.retired:
+			continue  # burned down and rebuilt as a shop: drawn with the businesses
 		if hq != null and not main.knows_hq(main.local_family, hq.family):
 			# A rival HQ we haven't found looks like any other shop.
 			draw_rect(Rect2(_to_map(hq.position - hq.size / 2.0), _to_map(hq.size)).grow(-1.0), Color(0.36, 0.35, 0.33))
