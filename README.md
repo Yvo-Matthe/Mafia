@@ -298,17 +298,17 @@ the owner."). Each gangster keeps one of four voices; the boss has his own deep
 voice, cops tell you to move along and chiefs ask what you want. Clicking a
 building plays its own sound: a shop bell, the bank's till, a police whistle at
 a station, the clank of the prison gate, a crate on a back lot and a knock on
-your HQ door. Under it all the city hums: traffic, chatter, horns and tram
-bells by day, crickets, dogs and the odd far-off siren at night.
+your HQ door. Under it all the city hums: real street recordings of traffic
+and people by day, and a quieter city with crickets at night.
 
 **Game > Settings: controls and sound** has a slider for all sound, crew
 voices, building clicks and street noise; **F8** (or **Game > Sound on / off**)
 mutes everything. The choice is kept in `settings.cfg`.
 
-Every sound is made by `tools/make_sounds.py`, no recordings: voices are spoken
-by espeak-ng with the MBROLA voices and given an old-radio tone, the rest is
-synthesised. Edit its `LINES` table to change what the crew say and run it
-again (it lists the packages it needs at the top).
+The crew voices are spoken by the Kokoro speech model (`tools/make_voices.py`;
+edit its `LINES` table to change what they say), the street noise is real
+recordings (`tools/make_street.py`) and the building clicks are synthesised
+(`tools/make_sounds.py`). Sources and licences are in `sounds/CREDITS.md`.
 
 ## Saving and loading
 
@@ -361,7 +361,7 @@ scripts/game_paths.gd  Where saves and settings live (the game folder)
 scripts/hud.gd         Top bar, recruit panel, business panel, territory screen, end screen
 scripts/minimap.gd     Clickable city overview
 scripts/sfx.gd         Autoload: crew voices, building clicks, street noise, volume settings
-sounds/                The sound files, made by tools/make_sounds.py
+sounds/                Sound files; sources and licences in sounds/CREDITS.md (tools/make_*.py)
 scripts/overlay.gd     Selection box and order markers
 ```
 

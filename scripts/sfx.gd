@@ -2,7 +2,9 @@ extends Node
 ## Sound (autoload "Sfx"): what the crew say when picked and when given an
 ## order, a sound for each kind of building you click, and the street noise
 ## of the city that changes from day to night.
-## Every file in res://sounds/ is made by tools/make_sounds.py; no recordings.
+## Voices are spoken by the Kokoro speech model (tools/make_voices.py), the
+## street is real recordings (tools/make_street.py, sounds/CREDITS.md) and the
+## building clicks are synthesised (tools/make_sounds.py).
 ## Volumes are 0..1 per group, kept in the [audio] section of settings.cfg in
 ## the game folder (GamePaths.settings_path()). Each group has its own audio
 ## bus under Master.
@@ -21,8 +23,6 @@ const GANG_VOICES := ["v1", "v2", "v3", "v4"]
 ## Never two lines closer than this, so a drag-select or a burst of orders
 ## doesn't stutter.
 const VOICE_GAP := 0.35
-## Seconds between street sounds (horn, tram bell, dog, siren).
-const STREET_EVENT := Vector2(7.0, 20.0)
 
 var volume := DEFAULTS.duplicate()
 var muted := false
@@ -36,9 +36,7 @@ var _voice_at := -10.0
 var _click: AudioStreamPlayer
 var _day: AudioStreamPlayer
 var _night: AudioStreamPlayer
-var _event: AudioStreamPlayer
 var _main: Node = null
-var _next_event := 0.0
 
 
 func _ready() -> void:
@@ -51,7 +49,6 @@ func _ready() -> void:
 			AudioServer.set_bus_send(i, "Master")
 	_voice = _player("voices")
 	_click = _player("buildings")
-	_event = _player("street")
 	_day = _player("street")
 	_night = _player("street")
 	_load()
@@ -101,7 +98,7 @@ func cop_selected() -> void:
 
 ## A precinct chief was clicked.
 func chief_selected() -> void:
-	_say("boss", "chief")
+	_say("chief", "chief")
 
 
 func _voice_of(u) -> String:
@@ -145,14 +142,12 @@ func start_street(main: Node) -> void:
 	_night.volume_db = linear_to_db(0.001)
 	_day.play()
 	_night.play()
-	_next_event = randf_range(STREET_EVENT.x, STREET_EVENT.y)
 
 
 func stop_street() -> void:
 	_main = null
 	_day.stop()
 	_night.stop()
-	_event.stop()
 
 
 ## For tests: is the street loop for day and night running.
@@ -167,7 +162,7 @@ func _looped(s: AudioStream) -> AudioStream:
 	return s
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if _main == null:
 		return
 	if not is_instance_valid(_main):
@@ -177,17 +172,6 @@ func _process(delta: float) -> void:
 	# Fade between the busy day and the quiet night with the light.
 	_day.volume_db = linear_to_db(maxf(1.0 - dark, 0.001))
 	_night.volume_db = linear_to_db(maxf(dark, 0.001))
-	if _main.get_tree().paused:
-		return
-	_next_event -= delta
-	if _next_event <= 0.0:
-		_next_event = randf_range(STREET_EVENT.x, STREET_EVENT.y) * (1.6 if dark > 0.5 else 1.0)
-		var pool := ["horn", "horn", "tram_bell", "siren", "dog"] if dark < 0.5 else ["dog", "siren", "horn"]
-		var s := _pick("street", pool[randi() % pool.size()])
-		if s != null:
-			_event.stream = s
-			_event.volume_db = randf_range(-8.0, -2.0)  # some near, some streets away
-			_event.play()
 
 
 # --- Files ------------------------------------------------------------------
@@ -261,6 +245,6 @@ func _save() -> void:
 
 func _exit_tree() -> void:
 	_cache.clear()  # let the sounds go before the engine shuts down
-	for p in [_voice, _click, _day, _night, _event]:
+	for p in [_voice, _click, _day, _night]:
 		p.stop()
 		p.stream = null
