@@ -181,15 +181,42 @@ const CIVILIANS := 2000  # passers-by at the busiest hour (drawn locally)
 
 # --- Day and night ----------------------------------------------------------------
 # The city clock runs at the clock speed picked in the lobby, in game minutes
-# per real second: at 1 an hour takes a real minute and a day 24 minutes; at
-# 2 an hour takes 30 seconds; at 0.5 two minutes. Matches start in the
-# morning. At night everyone sees less far, and the streets empty out. Every
+# per real second: at 4.8 (the default) a day takes 5 real minutes (an hour
+# 12.5 s); at 1 an hour takes a real minute and a day 24 minutes. The
+# speed can be changed during the match from the Game menu. Matches start in
+# the morning. At night everyone sees less far, and the streets empty out. Every
 # Sunday at midnight the newspaper sums up the week.
-const CLOCK_SPEEDS := [0.5, 1.0, 2.0]
-const DEFAULT_CLOCK_SPEED := 1
+const CLOCK_SPEEDS := [0.5, 1.0, 2.0, 4.8, 10.0]
+const DEFAULT_CLOCK_SPEED := 3  # index: 4.8 game minutes per real second, a day in 5 minutes
+## Money pace. Everything paid or rolled per game hour or day (income,
+## laundering, wages, bank interest, bribes, raid and Treasury chances) is
+## scaled by `econ`, so a fast clock doesn't flood the city with money: up to
+## ECONOMY_PACE game minutes per second amounts are as listed in this file;
+## faster than that they shrink so money comes in no faster in real time than
+## at 1 game minute per second (the old default). At the default 4.8 that is
+## about a fifth (21%), at 10 a tenth. One-off prices (hiring, buy-outs,
+## rackets, bank managers) never change.
+const ECONOMY_PACE := 1.0
+static var econ := 1.0
+
+
+static func set_econ(clock_speed: float) -> void:
+	econ = minf(1.0, ECONOMY_PACE / maxf(clock_speed, 0.01))
+
+
+## A per-hour (or per-day) amount at the current money pace; never below 1.
+static func hourly(v: float) -> int:
+	return 0 if v <= 0.0 else maxi(1, roundi(v * econ))
+
+
+## Chiefs walk to work and home at most this many game hours; on a fast clock
+## they hurry (otherwise a long walk would eat the whole working day).
+const CHIEF_WALK_HOURS_MAX := 2.0
 const WEEKDAYS := ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const NEWSPAPER := "The City Gazette"
 const START_HOUR := 8.0
+
+
 const NIGHT_SIGHT := 0.65  # spot ranges are this much shorter at night
 const CHIEF_OFFICE_HOURS := Vector2(7.0, 19.0)  # leaves home, leaves the office
 ## Everyone on foot walks at this share of the speeds listed here (gangster
@@ -207,6 +234,16 @@ const LOOKOUT_NEAR := 470.0
 const CHIEF_HP := 120.0
 const HEAT_PER_CHIEF_KILL := 4.0  # on top of being wanted for shooting at him
 const CHIEF_REPLACE_TIME := 90.0  # seconds before a new chief takes office
+
+
+## How long one game day takes in real time at this clock speed: "5 min", "2 min 24 s".
+static func clock_day_text(speed: float) -> String:
+	var secs := roundi(24.0 * 60.0 / speed)
+	if secs < 60:
+		return "%d s" % secs
+	if secs % 60 == 0:
+		return "%d min" % (secs / 60)
+	return "%d min %d s" % [secs / 60, secs % 60]
 
 # --- Prison -----------------------------------------------------------------------
 # Arrested gangsters sit in the city prison, then walk home from its gate.
@@ -676,7 +713,7 @@ static func wage_of(type_id: String, skills: Array, specialty := "") -> int:
 		w *= SPECIALIST_WAGE
 	if type_id == "hitman":
 		w *= HITMAN_WAGE
-	return int(round(w / 5.0)) * 5
+	return maxi(5, int(round(w * econ / 5.0)) * 5)
 
 
 # --- The hitman ------------------------------------------------------------------

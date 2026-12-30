@@ -74,14 +74,15 @@ func _along(d: float) -> Vector2:
 func where(hours: float) -> Array:
 	var on := GameData.CHIEF_OFFICE_HOURS
 	var per_hour: float = main.seconds_per_hour()
-	var walk_hours := _route_length() / GameData.CHIEF_SPEED / per_hour
+	var walk_hours := minf(_route_length() / GameData.CHIEF_SPEED / per_hour, GameData.CHIEF_WALK_HOURS_MAX)
+	var pace := _route_length() / maxf(walk_hours * per_hour, 0.001)  # px per real second
 	if hours >= on.x and hours < on.x + walk_hours:
-		var d := (hours - on.x) * per_hour * GameData.CHIEF_SPEED
+		var d := (hours - on.x) * per_hour * pace
 		return [_along(_route_length() - d), "walking to the station"]
 	if hours >= on.x and hours < on.y:
 		return [police.precincts[precinct]["station"], "in his office at the station"]
 	if hours >= on.y and hours < on.y + walk_hours:
-		var d := (hours - on.y) * per_hour * GameData.CHIEF_SPEED
+		var d := (hours - on.y) * per_hour * pace
 		return [_along(d), "walking home"]
 	return [house, "at home"]
 

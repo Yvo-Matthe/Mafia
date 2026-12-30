@@ -108,6 +108,9 @@ func _recruit(hq) -> void:
 		var c: Array = hq.board[i]
 		if not early and not _can_afford_wages(GameData.wage_of(c[0], c[2])):
 			continue
+		# Never hire with the money the next payday needs.
+		if main.cash(family) - c[3] < main.wages_of(family) + GameData.wage_of(c[0], c[2]):
+			continue
 		var score: float = -c[3] if early else float(GameData.skill_total(c[2]) + GameData.UNIT_ORDER.find(c[0]) * 2) * 100.0 / c[3]
 		if want_lookout and c[0] == "lookout":
 			score = INF  # someone has to find the rival headquarters
@@ -116,6 +119,11 @@ func _recruit(hq) -> void:
 			best = i
 	if best >= 0:
 		hq.enqueue(best)
+
+
+## Cash kept back: a cushion for recruiting plus the next payday's wages.
+func _reserve() -> int:
+	return CASH_RESERVE + main.wages_of(family)
 
 
 ## Keep the daily wage bill well under what a day brings in.
@@ -127,7 +135,7 @@ func _can_afford_wages(extra: int) -> bool:
 
 ## A veteran becomes a specialist in what he's best at.
 func _promote() -> void:
-	if main.cash(family) < GameData.PROMOTE_COST + CASH_RESERVE:
+	if main.cash(family) < GameData.PROMOTE_COST + _reserve():
 		return
 	for u in main.get_units(family):
 		if not u.is_veteran():
@@ -347,10 +355,10 @@ func _pay_off_police() -> void:
 		if u.is_hunted() and not main.police.is_covered(u):
 			var i: int = main.police.precinct_at(u.position)
 			var chief = main.police.chiefs[i]
-			if chief.hp <= 0.0 or main.cash(family) - CASH_RESERVE < main.police.bribe_cost(i, family):
+			if chief.hp <= 0.0 or main.cash(family) - _reserve() < main.police.bribe_cost(i, family):
 				return
 			if main.police.courier(i, family) != null:
-				if main.police.bribe_error(i, family, main.cash(family) - CASH_RESERVE) == "":
+				if main.police.bribe_error(i, family, main.cash(family) - _reserve()) == "":
 					main._do_bribe(family, i)
 					main.police.set_renew(i, family, true)
 				return
@@ -366,7 +374,7 @@ func _pay_off_police() -> void:
 ## A whole block of ours with an empty middle lot gets the best operation we
 ## can afford.
 func _open_operation() -> void:
-	var cash: float = main.cash(family) - CASH_RESERVE
+	var cash: float = main.cash(family) - _reserve()
 	for l in main.backlots:
 		if l.holder() != family or l.kind != "":
 			continue
@@ -397,7 +405,7 @@ func _use_bank() -> void:
 	for k in main.banks:
 		if k.launderer >= 0 and not main.is_enemy(family, k.launderer):
 			continue
-		if main.cash(family) - CASH_RESERVE < k.deal_cost(family):
+		if main.cash(family) - _reserve() < k.deal_cost(family):
 			continue
 		if best == null or (k.launderer < 0 and best.launderer >= 0) or (
 				(k.launderer < 0) == (best.launderer < 0) and k.door().distance_to(hq.position) < best.door().distance_to(hq.position)):
@@ -417,7 +425,7 @@ func _use_bank() -> void:
 func _buy_out() -> void:
 	var best = null
 	for b in main.businesses:
-		if b.takeover_error(family, main.legal_cash(family) - CASH_RESERVE) == "" and (best == null or b.takings > best.takings):
+		if b.takeover_error(family, main.legal_cash(family) - _reserve()) == "" and (best == null or b.takings > best.takings):
 			best = b
 	if best != null:
 		main._do_takeover(family, best.index)

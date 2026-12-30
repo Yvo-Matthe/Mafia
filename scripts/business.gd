@@ -114,8 +114,15 @@ func observe(visible: bool) -> bool:
 	return changed
 
 
+## What it pays a protecting family per hour (at the current money pace).
 func protection() -> int:
-	return maxi(1, roundi(takings * GameData.PROTECTION_SHARE))
+	return GameData.hourly(takings * GameData.PROTECTION_SHARE)
+
+
+## What it pays its owner per hour (at the current money pace). `takings`
+## itself is the base value, which also sets the buy-out price.
+func hourly_takings() -> int:
+	return GameData.hourly(takings)
 
 
 func takeover_cost() -> int:
@@ -128,7 +135,7 @@ func income() -> int:
 		Status.PROTECTED:
 			return protection()
 		Status.OWNED:
-			return takings
+			return hourly_takings()
 	return 0
 
 
@@ -339,9 +346,9 @@ func _draw() -> void:
 	draw_string(font, Vector2(body.position.x, top + 14.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 20, col.lightened(0.4))
 	draw_string(font, Vector2(body.position.x, top + 30.0), owner_name, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text)
 	draw_string(font, Vector2(body.position.x, top + 43.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text.darkened(0.15))
-	var tag := "$%d/h" % takings
+	var tag := "$%d/h" % hourly_takings()
 	if who != GameData.NEUTRAL:
-		tag = "$%d / %d" % [maxi(1, roundi(takings * GameData.PROTECTION_SHARE)) if how != Status.OWNED else takings, takings]
+		tag = "$%d / %d" % [protection() if how != Status.OWNED else hourly_takings(), hourly_takings()]
 	draw_string(font, Vector2(body.position.x, top + 58.0), tag, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 12, Color(0.95, 0.85, 0.4))
 
 	if who != GameData.NEUTRAL:
