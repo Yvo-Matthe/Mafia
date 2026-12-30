@@ -48,14 +48,30 @@ jobs:
             templates/windows_release_x86_64.exe templates/windows_release_x86_64_console.exe -d "$dest"
           rm /tmp/godot.zip /tmp/templates.tpz
 
+      # Godot puts icon.ico into Mafia.exe with rcedit, which runs under Wine here.
+      - name: Install Wine and rcedit (for the .exe icon)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wine64 python3-pefile
+          mkdir -p ~/tools
+          curl -sSL --retry 5 -o ~/tools/rcedit-x64.exe \
+            https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+          WINEDEBUG=-all wineboot -i || true
+
       - name: Export Mafia.exe
         run: |
           godot=~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64
           $godot --headless --import 2>&1 | tee import.log
           if grep -q "SCRIPT ERROR" import.log; then echo "Script errors, not exporting"; exit 1; fi
+          settings=~/.config/godot/editor_settings-${GODOT_VERSION}.tres
+          sed -i '/^export\/windows\/rcedit =/d; /^export\/windows\/wine =/d' "$settings"
+          echo "export/windows/rcedit = \"$HOME/tools/rcedit-x64.exe\"" >> "$settings"
+          echo "export/windows/wine = \"$(command -v wine)\"" >> "$settings"
           mkdir -p export/windows
-          $godot --headless --export-release "Windows Desktop" export/windows/Mafia.exe
+          WINEDEBUG=-all $godot --headless --export-release "Windows Desktop" export/windows/Mafia.exe
           test -s export/windows/Mafia.exe
+          python3 tools/check_exe_icon.py export/windows/Mafia.exe icon.ico \
+            || echo "::warning::Mafia.exe still has the default Godot icon"
           cd export/windows && zip -9 ../Mafia.zip Mafia.exe
 
       - name: Upload workflow artifact
