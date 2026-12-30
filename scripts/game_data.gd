@@ -617,6 +617,7 @@ const STARTUP_HOURS := 24.0  # in-game hours from opening to full income
 const STARTUP_LOSS := 0.6  # first hour: minus this share of the income
 const STARTUP_SETBACK := 0.5  # share of the progress lost with the racketeer
 const RACKETEER_TALK_BONUS := 0.06  # income per Talk point above 1
+const SPARE_RACKETEERS := 1  # racketeers allowed beyond one per racket (they don't count as crew)
 const RACKETEER_SLOT := 5  # recruit slot number, after the hitman (key Shift+6)
 
 

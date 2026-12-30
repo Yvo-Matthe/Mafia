@@ -1793,8 +1793,8 @@ func _update_racketeer_button(hq) -> void:
 	b.text = "RACKETEER  $%d  [%s]   %s\n%s · Talk %d (+%d%% takings)\nWage $%d/day · no gun, can't fight" % [
 		c[3], Keys.hint("hire_racketeer"), GameData.gangster_name(c[1]), st["role"], sk[3], roundi((GameData.racketeer_mult(sk[3]) - 1.0) * 100.0), GameData.wage_of("racketeer", sk)]
 	b.tooltip_text = ("%s, racketeer\n%s\nRight-click one of our rackets with him selected (or pick the racket and press %s) and he walks there and runs it.\n" +
-		"A new racket loses money at first and earns its full takings after %d hours. A raid takes the racketeer to jail.\nEyes %d · Shooting %d · Stealth %d · Talk %d · HP %d · Speed %d") % [
-		GameData.gangster_name(c[1]), st["blurb"], Keys.hint("send_racketeer"), int(GameData.STARTUP_HOURS), sk[0], sk[1], sk[2], sk[3], st["hp"], roundi(st["speed"] * GameData.MOVE_SPEED)]
+		"Doesn't count as crew: one per racket plus %d spare.\nA new racket loses money at first and earns its full takings after %d hours. A raid takes the racketeer to jail.\nEyes %d · Shooting %d · Stealth %d · Talk %d · HP %d · Speed %d") % [
+		GameData.gangster_name(c[1]), st["blurb"], Keys.hint("send_racketeer"), GameData.SPARE_RACKETEERS, int(GameData.STARTUP_HOURS), sk[0], sk[1], sk[2], sk[3], st["hp"], roundi(st["speed"] * GameData.MOVE_SPEED)]
 	var err: String = hq.enqueue_error(GameData.RACKETEER_SLOT)
 	b.disabled = err != ""
 	if err != "":
@@ -1818,7 +1818,11 @@ func _process(delta: float) -> void:
 		main.income_of(p), main.clean_income_of(p), main.launder_capacity(p), main.wages_of(p), int(ceil(main.payday_in / main.day_seconds * 24.0))]
 	_districts.text = "Districts %d / %d" % [main.districts_owned(p), main.districts.size()]
 	_rackets.text = "Businesses %d (%d owned)" % [main.businesses_held(p), main.businesses_held(p, true)]
-	_army.text = "Crew %d / %d" % [units.size(), GameData.POP_CAP]
+	var crew_n: int = units.filter(func(u): return u.type_id != "racketeer").size()
+	_army.text = "Crew %d / %d" % [crew_n, GameData.POP_CAP]
+	var racketeers: int = units.size() - crew_n
+	if racketeers > 0:
+		_army.text += " · %d racketeer%s" % [racketeers, "" if racketeers == 1 else "s"]
 	var wanted := units.filter(func(u): return u.is_wanted()).size()
 	if main.jailed(p) > 0:
 		_army.text += " · %d in jail" % main.jailed(p)

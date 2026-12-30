@@ -119,7 +119,7 @@ func _recruit(hq) -> void:
 	if hq.queue.size() >= int(level["queue"]):
 		return
 	var crew: Array = _crew().filter(func(u): return u.type_id != "guard")
-	if crew.size() + hq.queue.size() >= int(level["army"]):
+	if crew.size() + hq.queue.filter(func(q): return q[0] != "racketeer").size() >= int(level["army"]):
 		return
 	var early: bool = crew.size() < 5
 	var lookouts: int = crew.filter(func(u): return u.type_id == "lookout").size() \

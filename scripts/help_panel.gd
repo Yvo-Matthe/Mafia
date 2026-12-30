@@ -251,8 +251,8 @@ static func types_text() -> String:
 		"hitman": "One per family, from his own spot on the hire menu. Kills police chiefs and rival bosses from far away (his hits on them do %s damage). Misses more the further he shoots. Very expensive to hire and to keep (%s wage)." % [_x(GameData.CONTRACT_DAMAGE), _x(GameData.HITMAN_WAGE)],
 		"racketeer": ("Runs a Distillery, Numbers Den or Gambling Den: a racket earns nothing without one inside. Right-click the racket with him selected, or pick the racket and press %s. " +
 			"A new racket loses money at first (%d%% of its takings an hour) and earns its full takings after %d hours. Each Talk point above 1 adds %d%%. " +
-			"No gun: escort him. A police raid takes him to jail, and the next racketeer has to learn the ropes (the racket loses %d%% of its startup progress).") % [
-			Keys.hint("send_racketeer"), roundi(GameData.STARTUP_LOSS * 100.0), int(GameData.STARTUP_HOURS), roundi(GameData.RACKETEER_TALK_BONUS * 100.0), roundi(GameData.STARTUP_SETBACK * 100.0)],
+			"He doesn't count toward the crew limit: you can keep one per racket plus %d spare. No gun: escort him. A police raid takes him to jail, and the next racketeer has to learn the ropes (the racket loses %d%% of its startup progress).") % [
+			Keys.hint("send_racketeer"), roundi(GameData.STARTUP_LOSS * 100.0), int(GameData.STARTUP_HOURS), roundi(GameData.RACKETEER_TALK_BONUS * 100.0), GameData.SPARE_RACKETEERS, roundi(GameData.STARTUP_SETBACK * 100.0)],
 		"boss": "Your family's head. Never hired: if he is killed your family is out of the game. Keep him safe in the HQ when things get hot.",
 	}
 	var talent_names := func(id: String) -> String:
