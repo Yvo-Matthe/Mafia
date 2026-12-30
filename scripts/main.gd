@@ -101,6 +101,7 @@ var _last_holder := {}
 var end_score: Array = []
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _politics_test := "--politics-test" in OS.get_cmdline_user_args()
+var _den_test := "--den-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 ## --guard-test=N: N of our crew guard a building, 3 rivals come to take it.
@@ -1102,12 +1103,17 @@ func _tallies() -> Dictionary:
 	var owned := GameData.per_family(0)
 	var dists := GameData.per_family(0)
 	var income := []
+	var by_district := []  # [district][family] businesses held
+	for d in districts:
+		by_district.append(GameData.per_family(0))
 	for f in n:
 		income.append({"hq": 0, "protection": 0, "owned": 0, "bonus": 0, "illegal": 0})
 	for b in businesses:
 		var f: int = b.owner_family
 		if f >= 0 and f < n:
 			held[f] += 1
+			if b.district >= 0 and b.district < by_district.size():
+				by_district[b.district][f] += 1
 			if b.status == Business.Status.OWNED:
 				owned[f] += 1
 				income[f]["owned"] += b.income()
@@ -1125,7 +1131,7 @@ func _tallies() -> Dictionary:
 			income[f]["hq"] = GameData.hourly(GameData.HQ_INCOME)
 		if city_hall != null:
 			income[f]["owned"] = roundi(income[f]["owned"] * city_hall.trade_mult(f))  # trade licence
-	_tally = {"held": held, "owned": owned, "districts": dists, "income": income}
+	_tally = {"held": held, "owned": owned, "districts": dists, "income": income, "by_district": by_district}
 	return _tally
 
 
@@ -1223,6 +1229,7 @@ func refresh_supply() -> void:
 	var stills := {}
 	var dens := []
 	for l in backlots:
+		l.set_runners(runners_for(l))
 		if l.kind == "distillery" and l.is_running():
 			stills[l.owner_family] = stills.get(l.owner_family, 0) + GameData.DISTILLERY_SUPPLIES
 		elif l.needs_supply():
@@ -1232,8 +1239,8 @@ func refresh_supply() -> void:
 	dens.sort_custom(func(a, b):
 		if a.is_running() != b.is_running():
 			return a.is_running()
-		var ia: int = GameData.ILLEGAL_TYPES[a.kind]["income"]
-		var ib: int = GameData.ILLEGAL_TYPES[b.kind]["income"]
+		var ia: float = a.base_income()
+		var ib: float = b.base_income()
 		if ia != ib:
 			return ia > ib
 		return a.index < b.index)
@@ -1242,6 +1249,43 @@ func refresh_supply() -> void:
 		l.set_supply(1 if left > 0 else -1)
 		if left > 0:
 			stills[l.owner_family] = left - 1
+
+
+## Businesses the den's family holds in its district outside the den's own
+## block: the shops where a Numbers Den's runners sell tickets.
+func runners_for(l) -> int:
+	return runners_if_opened(l.owner_family, l) if l.has_runners() else 0
+
+
+## Runners a Numbers Den opened by family f on lot l would have now.
+func runners_if_opened(f: int, l) -> int:
+	if f < 0 or f >= GameData.MAX_FAMILIES:
+		return 0
+	var by_district: Array = _tallies()["by_district"]
+	if l.district < 0 or l.district >= by_district.size():
+		return 0
+	return maxi(0, by_district[l.district][f] - l.held_count(f))
+
+
+## Host side, each evening: every running Gambling Den draws its luck for
+## the next 24 hours, and its family hears about a lucky or unlucky night.
+func roll_luck() -> void:
+	for l in backlots:
+		if not l.has_high_rollers():
+			continue
+		if not l.is_running():
+			l.set_luck(0)
+			continue
+		var r := randf()
+		var v := 1 if r < GameData.LUCKY_CHANCE else (2 if r < GameData.LUCKY_CHANCE + GameData.UNLUCKY_CHANCE else 0)
+		l.set_luck(v)
+		var where: String = districts[l.district].district_name
+		if v == 1:
+			_money_note(l.owner_family, "Lucky night at our Gambling Den in %s: it pays %d times as much until tomorrow evening." % [where, roundi(GameData.LUCKY_MULT)])
+		elif v == 2:
+			_money_note(l.owner_family, "A high roller broke the bank at our Gambling Den in %s: it loses money every hour until tomorrow evening." % where)
+		if autoplay and v != 0:
+			print("AUTOPLAY: %s Gambling Den in %s has a %s night ($%d/h)" % [GameData.FAMILY_SHORT[l.owner_family], where, "lucky" if v == 1 else "unlucky", l.income_per_hour()])
 
 
 ## Dens of the family that no Distillery supplies.
@@ -1646,6 +1690,51 @@ func _step_ally_test() -> void:
 	elif match_time > st["until"]:
 		print("AUTOPLAY: ally takeover test: crew never got inside")
 		get_tree().quit()
+
+
+## Test switch (--den-test): hands the first family a whole district, the
+## richest and the poorest block it can find, and compares a Numbers Den with
+## a Gambling Den on each (runners, high rollers), then draws nights of luck.
+func _run_den_test() -> void:
+	_den_test = false
+	var f: int = active_families()[0]
+	money[f] += 50000
+	var by_wealth := backlots.duplicate()
+	by_wealth.sort_custom(func(a, b): return a.wealth > b.wealth)
+	var rich = by_wealth[0]
+	var poor = by_wealth[-1]
+	for l in [rich, poor]:
+		for b in businesses:
+			if b.block == l.index:
+				b.set_owner_family(f, Business.Status.OWNED)
+		l.recompute()
+		print("AUTOPLAY: den test: %s wealth %.1f, runners if opened %d: Numbers $%d, Gambling $%d (before liquor and the clock)" % [
+			districts[l.district].district_name, l.wealth, runners_if_opened(f, l), l.value_of("numbers", runners_if_opened(f, l)), l.value_of("gambling", 0)])
+	# Now take the rest of the rich block's district too.
+	for b in businesses:
+		if b.district == rich.district:
+			b.set_owner_family(f, Business.Status.OWNED)
+	_tally = {}
+	print("AUTOPLAY: den test: whole %s held, runners if opened %d: Numbers $%d vs Gambling $%d" % [
+		districts[rich.district].district_name, runners_if_opened(f, rich), rich.value_of("numbers", runners_if_opened(f, rich)), rich.value_of("gambling", 0)])
+	print("AUTOPLAY: den test: build numbers '%s' on %s, gambling '%s' on %s" % [_do_build(f, rich.index, "numbers"), districts[rich.district].district_name, _do_build(f, poor.index, "gambling"), districts[poor.district].district_name])
+	refresh_supply()
+	print("AUTOPLAY: den test: Numbers runners %d supply %d -> $%d/h; poor Gambling x%.2f supply %d -> $%d/h" % [rich.runners, rich.supply, rich.income_per_hour(), poor.high_roller_mult(), poor.supply, poor.income_per_hour()])
+	var counts := [0, 0, 0]
+	var total := 0
+	for i in 200:
+		roll_luck()
+		counts[poor.luck] += 1
+		total += poor.income_per_hour()
+	print("AUTOPLAY: den test: 200 nights ordinary/lucky/unlucky %s, average $%d/h" % [counts, total / 200])
+	poor.set_luck(2)
+	_tally = {}
+	var m0: float = money[f]
+	dirty[f] = 0.0
+	_on_hour()
+	print("AUTOPLAY: den test: unlucky hour with no dirty cash: dirty %.0f, clean %.0f -> %.0f (den $%d/h)" % [dirty[f], m0, money[f], poor.income_per_hour()])
+	print("AUTOPLAY: den test: pack/unpack luck %d" % ((poor.pack() >> 16) & 3))
+	get_tree().quit()
 
 
 ## Test switch (--politics-test): lists the wards, then walks one gangster
@@ -2381,6 +2470,8 @@ func _physics_process(delta: float) -> void:
 		_start_bank_test()
 	if autoplay and _politics_test and match_time >= 8.0:
 		_run_politics_test()
+	if autoplay and _den_test and match_time >= 3.0:
+		_run_den_test()
 	if autoplay and _cop_intel_test and match_time >= 5.0:
 		_run_cop_intel_test()
 	if autoplay and _hq_burn_test > 0 and match_time >= 5.0:
@@ -2419,6 +2510,8 @@ func _on_hour() -> void:
 	_prune_kill_marks()
 	if autoplay and is_authority:
 		print("AUTOPLAY: kill marks on the ground at hour %d: %d" % [int(clock_hours()), kill_marks.size()])
+	if int(clock_hours()) == GameData.LUCK_HOUR:
+		roll_luck()
 	for l in backlots:
 		l.tick_hour()
 		if l.is_running() and not police.covers(police.precinct_at(l.center()), l.owner_family):
@@ -2432,6 +2525,9 @@ func _on_hour() -> void:
 		var clean := clean_income_of(f)
 		money[f] += clean
 		dirty[f] += income_of(f) - clean
+		if dirty[f] < 0.0:  # an unlucky night at the tables ate more than the dirty cash
+			money[f] = maxf(0.0, money[f] + dirty[f])
+			dirty[f] = 0.0
 		score.add(f, "clean", clean)
 		score.add(f, "dirty", income_of(f) - clean)
 		_launder(f)

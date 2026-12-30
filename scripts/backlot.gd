@@ -35,6 +35,14 @@ var highlighted := false:
 ## Main.refresh_supply().
 var supply := 0
 
+## For a Numbers Den: businesses its family holds in the district outside
+## this block, each adding GameData.RUNNER_BONUS to its income. Set by
+## Main.refresh_supply().
+var runners := 0
+## For a Gambling Den: tonight's luck, 0 ordinary, 1 lucky, 2 unlucky (a big
+## winner). Drawn on the host each evening, see Main.roll_luck().
+var luck := 0
+
 var _holder := GameData.NEUTRAL
 
 
@@ -83,7 +91,61 @@ func recompute() -> bool:
 func income_per_hour() -> int:
 	if kind == "":
 		return 0
-	return GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult())
+	# Luck goes on last: hourly() never goes below 0, an unlucky night does.
+	return roundi(GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult() * kind_mult()) * luck_mult())
+
+
+## Income per hour before liquor and luck, with runners and high rollers
+## counted: what the den is worth, for ranking which dens a Distillery supplies.
+func base_income() -> float:
+	return value_of(kind, runners) if kind != "" else 0.0
+
+
+## What racket k would earn here per hour (before liquor, luck and the clock)
+## with r runners: compare a Numbers Den with a Gambling Den on this lot.
+func value_of(k: String, r: int) -> float:
+	return GameData.ILLEGAL_TYPES[k]["income"] * wealth * GameData.racket_mult(k, wealth, r)
+
+
+## Runners for a Numbers Den, high rollers for a Gambling Den.
+func kind_mult() -> float:
+	return GameData.racket_mult(kind, wealth, runners)
+
+
+func has_high_rollers() -> bool:
+	return kind in GameData.HIGH_ROLLER_TYPES
+
+
+func high_roller_mult() -> float:
+	return GameData.racket_mult(kind, wealth, 0) if has_high_rollers() else 1.0
+
+
+func luck_mult() -> float:
+	match luck:
+		1: return GameData.LUCKY_MULT
+		2: return GameData.UNLUCKY_MULT
+	return 1.0
+
+
+func set_luck(v: int) -> void:
+	if v != luck:
+		luck = v
+		queue_redraw()
+
+
+func has_runners() -> bool:
+	return kind in GameData.RUNNER_TYPES
+
+
+## How the runners selling tickets round the district raise the income.
+func runner_mult() -> float:
+	return GameData.racket_mult(kind, wealth, runners) if has_runners() else 1.0
+
+
+func set_runners(v: int) -> void:
+	if v != runners:
+		runners = v
+		queue_redraw()
 
 
 ## How a Distillery behind this den (or the lack of one) changes its income.
@@ -134,6 +196,7 @@ func build(f: int, k: String) -> void:
 	owner_family = f
 	kind = k
 	closed_hours = 0
+	luck = 0
 	queue_redraw()
 
 
@@ -158,7 +221,7 @@ func tick_hour() -> void:
 
 func pack() -> int:
 	var raid_bits := 0 if raid_progress < 0.0 else 1 + clampi(int(raid_progress * 14.0), 0, 14)
-	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9) | (raid_bits << 12)
+	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9) | (raid_bits << 12) | (luck << 16)
 
 
 func unpack(v: int) -> void:
@@ -168,6 +231,7 @@ func unpack(v: int) -> void:
 	var new_closed := (v >> 5) & 15
 	var new_holder := ((v >> 9) & 7) - 1
 	var raid_bits := (v >> 12) & 15
+	set_luck((v >> 16) & 3)
 	set_raid_progress(-1.0 if raid_bits == 0 else (raid_bits - 1) / 14.0)
 	if [new_owner, new_kind, new_closed, new_holder] != [owner_family, kind, closed_hours, _holder]:
 		owner_family = new_owner
@@ -207,7 +271,7 @@ func _draw() -> void:
 		draw_string(font, Vector2(rect.position.x, rect.position.y + 25.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, neon.lightened(0.4))
 		if raid_progress < 0.0 or closed_hours > 0:
 			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 12.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 26, neon.lightened(0.2))
-		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), "$%d/h" % income_per_hour(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, Color(0.95, 0.85, 0.4) if lit else Color(0.5, 0.5, 0.5))
+		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), "$%d/h" % income_per_hour(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, (Color(0.95, 0.45, 0.4) if luck == 2 else Color(0.95, 0.85, 0.4)) if lit else Color(0.5, 0.5, 0.5))
 		if supply != 0:
 			draw_string(font, Vector2(rect.position.x, rect.end.y - 26.0), "SUPPLIED" if supply > 0 else "NO LIQUOR", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 10,
 				Color(0.62, 0.44, 0.22).lightened(0.35) if supply > 0 else Color(0.95, 0.5, 0.35))
