@@ -23,15 +23,20 @@ from kokoro_onnx import Kokoro
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sounds", "voices")
 
-# folder -> (Kokoro voice, language, speed)
+# folder -> (voice, language, speed, pitch in semitones)
+# A voice is a Kokoro voice name or a blend {name: weight}. The crew and the
+# boss speak English with an Italian accent: Kokoro's Italian voice
+# im_nicola reading English, blended with a little of an American voice and
+# pitched so the four men and the boss don't sound alike. Cops and chiefs
+# are plain American / British.
 VOICES = {
-    "v1": ("am_fenrir", "en-us", 1.0),
-    "v2": ("am_michael", "en-us", 1.0),
-    "v3": ("am_puck", "en-us", 1.05),
-    "v4": ("bm_george", "en-gb", 1.0),
-    "boss": ("am_onyx", "en-us", 0.88),
-    "cop": ("am_eric", "en-us", 1.05),
-    "chief": ("bm_fable", "en-gb", 0.95),
+    "v1": ("im_nicola", "en-us", 1.0, 0),
+    "v2": ({"im_nicola": 0.7, "am_fenrir": 0.3}, "en-us", 1.0, -2),
+    "v3": ({"im_nicola": 0.75, "am_puck": 0.25}, "en-us", 1.08, 2),
+    "v4": ({"im_nicola": 0.7, "am_michael": 0.3}, "en-us", 0.95, -1),
+    "boss": ({"im_nicola": 0.8, "am_onyx": 0.2}, "en-us", 0.85, -4),
+    "cop": ("am_eric", "en-us", 1.05, 0),
+    "chief": ("bm_fable", "en-gb", 0.95, 0),
 }
 
 GANG = ["v1", "v2", "v3", "v4"]
@@ -61,15 +66,25 @@ FILTER = ("highpass=f=80,aecho=0.8:0.4:28:0.08,"
           "loudnorm=I=-16:TP=-1.5")
 
 
+def style(k, voice):
+    if isinstance(voice, str):
+        return voice
+    return sum(k.get_voice_style(name) * w for name, w in voice.items())
+
+
 def speak(k, folder, kind, i, text):
-    voice, lang, speed = VOICES[folder]
-    samples, sr = k.create(text, voice=voice, speed=speed, lang=lang)
+    voice, lang, speed, semitones = VOICES[folder]
+    samples, sr = k.create(text, voice=style(k, voice), speed=speed, lang=lang)
     out = os.path.join(ROOT, folder, "%s_%d.ogg" % (kind, i))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         raw = f.name
     sf.write(raw, samples, sr)
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", raw, "-af", FILTER, "-ar", "24000",
+    af = FILTER
+    if semitones:
+        r = 2 ** (semitones / 12.0)  # shift pitch, keep the length
+        af = "asetrate=%d,aresample=%d,atempo=%.4f,%s" % (sr * r, sr, 1 / r, FILTER)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", raw, "-af", af, "-ar", "24000",
                     "-ac", "1", "-c:a", "libvorbis", "-q:a", "5", out], check=True)
     os.remove(raw)
 
