@@ -182,11 +182,12 @@ const DEFAULT_CLOCK_SPEED := 3  # index: 4.8 game minutes per real second, a day
 ## Money pace. Everything paid or rolled per game hour or day (income,
 ## laundering, wages, bank interest, bribes, raid and Treasury chances) is
 ## scaled by `econ`, so a fast clock doesn't flood the city with money: up to
-## ECONOMY_PACE game minutes per second (the default clock) amounts are as
-## listed in this file; faster than that they shrink so money comes in no
-## faster in real time (at 10 min/s to 48%). One-off prices
-## (hiring, buy-outs, rackets, bank managers) never change.
-const ECONOMY_PACE := 4.8
+## ECONOMY_PACE game minutes per second amounts are as listed in this file;
+## faster than that they shrink so money comes in no faster in real time than
+## at 1 game minute per second (the old default). At the default 4.8 that is
+## about a fifth (21%), at 10 a tenth. One-off prices (hiring, buy-outs,
+## rackets, bank managers) never change.
+const ECONOMY_PACE := 1.0
 static var econ := 1.0
 
 
