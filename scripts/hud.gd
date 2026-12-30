@@ -1253,7 +1253,13 @@ func _update_lot_panel() -> void:
 			lines.append("Earns nothing until its family holds the whole block again")
 		if l.owner_family != p:
 			lines.append("Take all %d businesses around it and it's ours" % l.ring.size())
-		lines.append("%s chance of a raid each hour unless the precinct chief is paid" % _pct_text(GameData.ILLEGAL_TYPES[l.kind]["raid"] * GameData.econ))
+		lines.append("%s chance of a raid each hour unless the chief, mayor or governor is paid" % _pct_text(GameData.ILLEGAL_TYPES[l.kind]["raid"] * GameData.econ))
+		if main.is_enemy(p, l.owner_family):
+			lines.append("Tip off the police and a raid squad goes now, unless its family pays them here.")
+			var terr: String = main.city_hall.tip_error(p, l)
+			_biz_button.disabled = terr != ""
+			_biz_button.text = "Tip off the police: $%d  [%s]" % [GameData.TIP_COST, Keys.hint("bribe")]
+			_biz_button.tooltip_text = terr
 	_biz_info.text = "\n".join(lines)
 	_lot_row.visible = l.kind == "" and l.holder() == p
 	for k in _lot_buttons:
@@ -1407,7 +1413,7 @@ func _update_hall_panel() -> void:
 		var kind: String = GameData.PERMIT_ORDER[k]
 		var info: Dictionary = GameData.PERMITS[kind]
 		var e3: String = ch.permit_error(p, kind)
-		_permit_buttons[k].text = "%s: $%d" % [info["name"], info["cost"]]
+		_permit_buttons[k].text = "%s: $%d" % [info["name"], ch.permit_cost(kind)]
 		_permit_buttons[k].disabled = e3 != ""
 		_permit_buttons[k].tooltip_text = (e3 + "\n" if e3 != "" else "") + info["blurb"] + " for a week"
 
@@ -1494,8 +1500,7 @@ func _update_business_panel() -> void:
 	_biz_title.text = b.business_name
 	var lines := [
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
-		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.takings, b.protection(), b.takeover_cost(p)],
-		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.hourly_takings(), b.protection(), b.takeover_cost()],
+		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.hourly_takings(), b.protection(), b.takeover_cost(p)],
 	]
 	for ch in main.police.chiefs:
 		if ch.home_business == b and ch.hp > 0.0 and ch.home_known_by(p):
@@ -1518,12 +1523,11 @@ func _update_business_panel() -> void:
 	var lot = main.backlots[b.block]
 	lines.append("Block: we hold %d of %d%s" % [lot.held_count(p), lot.ring.size(), "  (the middle lot is open to us)" if lot.holder() == p else ""])
 	var allys: bool = b.is_allys(p)
-	if allys:
-		lines.append("Our allies the %ss hold it. Send crew inside, then take it over for free" % GameData.FAMILY_SHORT[b.owner_family])
-	elif b.owner_family != p:
 	var ours: bool = b.owner_family >= 0 and main.teams[b.owner_family] == main.teams[p]
 	var crew_in: int = b.inside[p] - (b.guards if b.owner_family == p else 0)
-	if not ours:
+	if allys:
+		lines.append("Our allies the %ss hold it. Send crew inside, then take it over for free" % GameData.FAMILY_SHORT[b.owner_family])
+	elif not ours:
 		lines.append("Select crew and right-click it: they go inside and take it over")
 		if b.meter_visible() and b.owner_family >= 0 and b.inside[b.owner_family] > 0:
 			lines.append("Guarded: beat everyone inside before it can be taken")
@@ -1537,6 +1541,15 @@ func _update_business_panel() -> void:
 		else:
 			lines.append("Hire guards, or right-click it with crew to post them inside")
 	_biz_info.text = "\n".join(lines)
+	_guards_button.visible = crew_in > 0
+	_guards_button.text = "Call our %d crew out  [%s]" % [crew_in, Keys.hint("guards_out")]
+	_guard_row.visible = b.owner_family == p
+	var gerr: String = main.guard_error(p, b)
+	_hire_guard_button.disabled = gerr != ""
+	_hire_guard_button.text = "Hire a guard $%d  [%s]" % [GameData.guard_price(), Keys.hint("hire_guard")]
+	_hire_guard_button.tooltip_text = gerr if gerr != "" else "Stays inside for good, then $%d a day like the rest of the crew" % GameData.wage_of("guard", GameData.GUARD_SKILLS)
+	_dismiss_guard_button.disabled = b.guards <= 0
+	_dismiss_guard_button.text = "Let one go  [%s]" % Keys.hint("dismiss_guard")
 	if allys:
 		var ally_err: String = b.ally_takeover_error(p)
 		_biz_button.visible = true
@@ -1548,16 +1561,7 @@ func _update_business_panel() -> void:
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
 	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(p), Keys.hint("takeover")]
-	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
-	_guards_button.visible = crew_in > 0
-	_guards_button.text = "Call our %d crew out  [%s]" % [crew_in, Keys.hint("guards_out")]
-	_guard_row.visible = b.owner_family == p
-	var gerr: String = main.guard_error(p, b)
-	_hire_guard_button.disabled = gerr != ""
-	_hire_guard_button.text = "Hire a guard $%d  [%s]" % [GameData.guard_price(), Keys.hint("hire_guard")]
-	_hire_guard_button.tooltip_text = gerr if gerr != "" else "Stays inside for good, then $%d a day like the rest of the crew" % GameData.wage_of("guard", GameData.GUARD_SKILLS)
-	_dismiss_guard_button.disabled = b.guards <= 0
-	_dismiss_guard_button.text = "Let one go  [%s]" % Keys.hint("dismiss_guard")
+	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.hourly_takings(), b.protection()]
 
 
 func _panel_style() -> StyleBoxFlat:

@@ -631,7 +631,10 @@ const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this
 # ward in the city in one deal. Mayors work at City Hall, the governor at the
 # State House; both walk home at night like the chiefs, and are paid the same
 # way, by one of our crew meeting them. Bodyguards keep them from being shot.
-# Prices are the numbers below, cut by Talk like a chief's bribe.
+# Prices are the numbers below, cut by Talk like a chief's bribe, and like it
+# scaled by the money pace (econ: about a fifth on the default 5-minute day).
+# Permits are scaled the same way; tip-offs and campaign gifts are one-off
+# payments and are not.
 const WARD_SIZE := 4  # precincts per ward, about
 const MAYOR_BRIBE_COST := 3000
 const MAYOR_HOURS := 48.0  # game hours a mayor stays bought, plus Talk hours as chiefs
@@ -657,7 +660,7 @@ const HALL_REACH := 110.0
 # of. If its family pays the chief, mayor or governor there, the tip goes
 # nowhere (and the money is gone).
 const TIP_COST := 800
-const TIP_COOLDOWN_HOURS := 6.0
+const TIP_COOLDOWN_HOURS := 24.0  # a game day (5 real minutes on the default clock)
 # Elections: every ELECTION_DAYS days at noon each ward elects its mayor.
 # Votes = campaign money given in that ward since the last election, plus
 # DISTRICT_VOTES for every district of the ward the family runs. The family
