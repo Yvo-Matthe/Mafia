@@ -4,7 +4,8 @@ extends Node2D
 ## when idle or attack-moving, and takes over a business by walking in its
 ## door and staying inside until it's ours. Gangsters inside can't be seen or
 ## shot from the street, but rival crews inside the same building shoot it
-## out.
+## out. Crew sent into a building we already hold stay inside as guards:
+## a rival can only take it once every guard inside is dead.
 ## Kills build up heat; a gangster with enough heat is wanted by the police.
 ## Each gangster has a name and four skills (see GameData) that grow with use.
 
@@ -31,6 +32,11 @@ var attack_target: Node2D = null
 var enter_target = null
 ## The business this gangster is inside, or null out on the street.
 var inside = null
+## Posted inside one of our own buildings to guard it: stays in, and fights
+## rivals who come in, until ordered out.
+var stationed := false
+## Sent to enter_target to guard it (it was ours when the order was given).
+var guard_order := false
 ## Hiding inside the family's own headquarters, out of harm's way.
 var in_hq := false
 ## Was selected when it went inside: rejoins the selection on the way out.
@@ -225,11 +231,15 @@ func activity_text() -> String:
 		return "Hiding in our headquarters"
 	if inside != null:
 		var where = inside.get("business_name")
+		if stationed and where != null:
+			return "Guarding %s" % where
 		return "Inside %s" % where if where != null else "Inside a building"
 	if hq_bound:
 		return "Heading home to the headquarters"
 	if enter_target != null:
 		var where = enter_target.get("business_name")
+		if where != null and guard_order:
+			return "Walking to %s to guard it" % where
 		return "Walking to %s to go in" % where if where != null else "Walking to a door"
 	if has_attack_target():
 		var t = attack_target
@@ -266,6 +276,12 @@ func command_enter_hq() -> void:
 func command_enter(b) -> void:
 	_set_move(b.door(), false)
 	enter_target = b
+	guard_order = _ours(b)
+
+
+## Whether our side holds this building.
+func _ours(b) -> bool:
+	return b.owner_family >= 0 and main.teams[b.owner_family] == main.teams[family]
 
 
 func has_attack_target() -> bool:
@@ -321,6 +337,8 @@ func take_damage(amount: float, from: Node2D) -> void:
 	if hp - amount <= 0.0 and from != null and is_instance_valid(from) and from.get("family") == GameData.POLICE and family != GameData.POLICE:
 		main.arrest(self)
 		return
+	if stationed and inside != null:
+		amount *= GameData.GUARD_COVER  # dug in behind the counter
 	hp -= amount
 	_flash = 0.12
 	if hp <= 0.0:
@@ -344,8 +362,10 @@ func _set_move(p: Vector2, attacking: bool) -> void:
 	_auto_target = false
 
 
-func _go_inside(b) -> void:
+func _go_inside(b, guard := false) -> void:
 	inside = b
+	stationed = guard
+	guard_order = false
 	enter_target = null
 	has_move_order = false
 	attack_target = null
@@ -379,6 +399,7 @@ func leave_building() -> void:
 		return
 	position = inside.door() + Vector2(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0)) * Vector2(absf(inside.facing.y), absf(inside.facing.x))
 	inside = null
+	stationed = false
 	visible = true
 	main.on_unit_left(self)
 
@@ -455,7 +476,7 @@ func _physics_process(delta: float) -> void:
 		gain_xp(GameData.STEALTH, GameData.XP_SHOOK_OFF)
 	if inside != null:
 		_guard_timer -= delta
-		if _guard_timer <= 0.0:
+		if not stationed and _guard_timer <= 0.0:
 			_guard_timer = 0.3
 			var rival = _rival_at_door()
 			if rival != null:
@@ -484,6 +505,9 @@ func _physics_process(delta: float) -> void:
 			_go_into_hq(hq)
 			return
 	if enter_target != null and position.distance_to(enter_target.door()) <= GameData.DOOR_REACH:
+		if guard_order:
+			_go_inside(enter_target, true)  # posted here: stay in and guard it
+			return
 		if enter_target.is_secured_by(family) and not enter_target.contested:
 			command_stop()  # nothing to do in there, it's already ours
 		else:

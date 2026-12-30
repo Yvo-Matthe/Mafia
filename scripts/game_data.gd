@@ -291,6 +291,7 @@ const MAX_EXTORTERS := 3  # more crew than this doesn't lean any harder
 const OWNED_DRAIN_FACTOR := 0.5  # a taken-over business resists twice as long
 const EXTORT_ZONE := 34.0  # how close to the walls a click still picks a building
 const GUARD_RANGE := 110.0  # crew inside step out to fight rivals this close to the door
+const GUARD_COVER := 0.75  # guards posted inside our own building take this share of damage
 const DOOR_REACH := 26.0  # how close to the door a gangster has to get to go in
 const HQ_HEAL_TIME := 30.0  # real seconds inside our HQ to heal from nearly dead to full health
 const HQ_REPAIR_RATE := 25.0  # HQ health a repair crew puts back each second

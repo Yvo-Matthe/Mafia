@@ -81,6 +81,9 @@ var _hitman_test := "--hitman-test" in OS.get_cmdline_user_args()
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
+## --guard-test=N: N of our crew guard a building, 3 rivals come to take it.
+var _guard_test := -1
+var _guard_test_state := {}
 var _deselect_test := "--deselect-test" in OS.get_cmdline_user_args()
 var _sound_test := "--sound-test" in OS.get_cmdline_user_args()
 var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
@@ -177,6 +180,8 @@ func _ready() -> void:
 			Net.match_seed = int(arg.substr(7))
 		elif arg.begins_with("--clock-speed="):
 			clock_speed = float(arg.substr(14))  # any speed, for testing
+		elif arg.begins_with("--guard-test="):
+			_guard_test = int(arg.substr(13))
 	day_seconds = 60.0 if "--short-days" in OS.get_cmdline_user_args() else 24.0 * seconds_per_hour()
 	payday_in = day_seconds
 	_reset_week()
@@ -1404,6 +1409,62 @@ func _anything_selected() -> bool:
 			or selected_precinct >= 0 or prison_selected or not selected.is_empty()
 
 
+## Test switch (--guard-test=N): 2 s in we hold a building and post N fresh
+## gangsters inside as guards; 3 rival gangsters then walk in to take it.
+## Prints who is inside, the meter and the owner every 2 s, and at 50 s
+## calls the guards out.
+func _run_guard_test() -> void:
+	var st := _guard_test_state
+	var f := local_family
+	var r := 1 if f != 1 else 0
+	if st.is_empty():
+		if match_time < 2.0:
+			return
+		var b = null
+		for x in businesses:
+			if x.owner_family == GameData.NEUTRAL and x.position.distance_to(hqs[f].position) > 600.0:
+				b = x
+				break
+		b.set_owner_family(f)
+		b.control = 100.0
+		st["b"] = b
+		st["guards"] = []
+		st["rivals"] = []
+		for i in _guard_test:
+			var g = spawn_unit(f, "thug", Nav.nearest_walkable(b.door() + Vector2(i * 12.0, 0)))
+			st["guards"].append(g)
+		request_enter(st["guards"], b)
+		st["next"] = match_time
+		st["phase"] = 0
+		print("AUTOPLAY: guard test: %s held by %s, %d guards sent in" % [b.business_name, GameData.FAMILY_SHORT[f], _guard_test])
+		return
+	var b = st["b"]
+	if st["phase"] == 0 and match_time >= 6.0:
+		st["phase"] = 1
+		for i in 3:
+			var u = spawn_unit(r, "thug", Nav.nearest_walkable(b.door() + Vector2(0, 200.0 + i * 12.0)))
+			st["rivals"].append(u)
+			u.command_enter(b)
+		print("AUTOPLAY: guard test: 3 %s gangsters head for the door" % GameData.FAMILY_SHORT[r])
+	if match_time >= st["next"]:
+		st["next"] = match_time + 2.0
+		var gs: Array = st["guards"].filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
+		var rs: Array = st["rivals"].filter(func(u): return is_instance_valid(u) and u.hp > 0.0)
+		print("AUTOPLAY: guard test %.0fs: guards alive %d (%s), rivals alive %d (%s), inside %s, owner %s, meter %s %d, contested %s" % [
+			match_time, gs.size(), ", ".join(gs.map(func(u): return "%s %d hp" % [u.activity_text(), ceili(u.hp)])),
+			rs.size(), ", ".join(rs.map(func(u): return "%s %d hp" % [u.activity_text(), ceili(u.hp)])),
+			str(b.inside), GameData.FAMILY_SHORT[b.owner_family] if b.owner_family >= 0 else "nobody",
+			GameData.FAMILY_SHORT[b.control_family] if b.control_family >= 0 else "-", int(b.control), b.contested])
+	if st["phase"] == 1 and match_time >= 50.0:
+		st["phase"] = 2
+		select_business(b)
+		guards_out_selected()
+		print("AUTOPLAY: guard test: called guards out, %d selected, %d of ours still inside" % [selected.size(), units_inside(b).filter(func(u): return u.family == f).size()])
+	if match_time >= 56.0:
+		_guard_test = -1
+		get_tree().quit()
+
+
 ## Test switch (--hq-pick-test): 5 s in, our whole crew hides in the HQ,
 ## we pick two of them (click, Shift+click, Shift+click a third and again
 ## to unpick it) and send only those out. Also reports whether rival HQs
@@ -1845,6 +1906,8 @@ func _physics_process(delta: float) -> void:
 		_start_hitman_test()
 	if autoplay and _hq_pick_test and match_time >= 5.0:
 		_run_hq_pick_test()
+	if autoplay and _guard_test >= 0:
+		_run_guard_test()
 	if autoplay and _deselect_test and match_time >= 3.0:
 		_run_deselect_test()
 	if autoplay and _sound_test and match_time >= 3.0:
@@ -1968,7 +2031,7 @@ func _update_extortion(delta: float) -> void:
 		b.update_extortion(delta, counts.get(b, nobody), teams, power.get(b, no_power))
 	for u in get_units():
 		var b = u.inside
-		if b != null and not b.contested and b.owner_family >= 0 and teams[b.owner_family] == teams[u.family] and b.control >= 99.9:
+		if b != null and not u.stationed and not b.contested and b.owner_family >= 0 and teams[b.owner_family] == teams[u.family] and b.control >= 99.9:
 			u.leave_building()
 			if u.family == local_family and not autoplay and b.owner_family == u.family:
 				hud.notify("We took over %s" % b.business_name)
@@ -2796,6 +2859,37 @@ func _net_enter(ids: PackedInt32Array, index: int) -> void:
 		issue_enter(_own_units(f, ids), businesses[index])
 
 
+## Our crew guarding the selected building step out and are selected.
+func guards_out_selected() -> void:
+	var b = selected_business
+	if b == null:
+		return
+	if is_authority:
+		_do_guards_out(local_family, b.index)
+	else:
+		_net_guards_out.rpc_id(1, b.index)
+
+
+func _do_guards_out(f: int, index: int) -> void:
+	if index < 0 or index >= businesses.size():
+		return
+	var out := []
+	for u in units_inside(businesses[index]):
+		if u.family == f:
+			u.leave_building()
+			u.command_stop()
+			out.append(u)
+	if f == local_family and not out.is_empty():
+		set_selection(out)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_guards_out(index: int) -> void:
+	var f := _sender_family()
+	if f >= 0:
+		_do_guards_out(f, index)
+
+
 func request_build(l, k: String) -> void:
 	if is_authority:
 		_do_build(local_family, l.index, k)
@@ -3000,7 +3094,7 @@ func make_save() -> Dictionary:
 			"gangster": u.skill_state() if not u is Cop else {},
 			"inside": u.inside.index if u.inside != null else -1,
 			"enter": u.enter_target.index if u.enter_target != null else -1,
-			"in_hq": u.in_hq, "hq_bound": u.hq_bound,
+			"in_hq": u.in_hq, "hq_bound": u.hq_bound, "stationed": u.stationed,
 		})
 	var biz := []
 	for b in businesses:
@@ -3151,7 +3245,7 @@ func _apply_save(s: Dictionary) -> void:
 		var enter_i := int(e.get("enter", -1))
 		if inside_i >= 0 and inside_i < businesses.size():
 			u.command_stop()
-			u._go_inside(businesses[inside_i])
+			u._go_inside(businesses[inside_i], bool(e.get("stationed", false)))
 		elif enter_i >= 0 and enter_i < businesses.size():
 			u.command_enter(businesses[enter_i])
 		elif bool(e.get("in_hq", false)) and hqs[f] != null and hqs[f].hp > 0.0:
@@ -3391,6 +3485,8 @@ func _handle_key(event: InputEventKey) -> void:
 			center_camera(hqs[local_family].position)
 		"takeover":
 			takeover_selected()
+		"guards_out":
+			guards_out_selected()
 		"renew":
 			toggle_renew_selected()
 		"bribe":
@@ -3609,9 +3705,10 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		return
 	var b = business_at(wp, 0.0)
 	if b != null:
-		# Send the crew in through the front door to take it over.
-		if b.is_secured_by(local_family) and not b.contested:
-			hud.notify("%s is already ours" % b.business_name)
+		# Send the crew in through the front door: to take it over, or to
+		# guard it if it's already ours.
+		if b.owner_family >= 0 and teams[b.owner_family] == teams[local_family]:
+			hud.notify("Posting guards in %s: they stay inside until you call them out [%s]" % [b.business_name, Keys.hint("guards_out")])
 		request_enter(selected, b)
 		Sfx.unit_ordered(selected, "enter")
 		select_business(b)

@@ -68,6 +68,7 @@ var _biz_info: Label
 ## Health bar in the info panel, shown for a selected gangster or cop.
 var _hp_bar: ProgressBar
 var _biz_button: Button
+var _guards_button: Button
 var _renew_button: CheckButton
 var _lot_row: HBoxContainer
 var _lot_buttons := {}  # operation kind -> Button
@@ -687,6 +688,11 @@ func _build_business_panel(root: Control) -> void:
 	_biz_button.focus_mode = Control.FOCUS_NONE
 	_biz_button.pressed.connect(_on_panel_button)
 	col.add_child(_biz_button)
+	_guards_button = Button.new()
+	_guards_button.focus_mode = Control.FOCUS_NONE
+	_guards_button.pressed.connect(func(): main.guards_out_selected())
+	_guards_button.visible = false
+	col.add_child(_guards_button)
 	_renew_button = CheckButton.new()
 	_renew_button.focus_mode = Control.FOCUS_NONE
 	_renew_button.text = "Keep him on the payroll: pay again when the deal runs out  [%s]" % Keys.hint("renew")
@@ -1247,6 +1253,8 @@ func _update_business_panel() -> void:
 		_bank_row.visible = false
 	if showing != "precinct":
 		_renew_button.visible = false
+	if showing != "business":
+		_guards_button.visible = false
 	_hp_bar.visible = showing == "unit" or showing == "cop"
 	if main.selected_bank != null:
 		_biz_panel.visible = true
@@ -1275,6 +1283,7 @@ func _update_business_panel() -> void:
 		return
 	_biz_panel.visible = b != null
 	if b == null:
+		_guards_button.visible = false
 		return
 	var p: int = main.local_family
 	_biz_title.text = b.business_name
@@ -1299,14 +1308,23 @@ func _update_business_panel() -> void:
 		lines.append("Inside: " + ", ".join(ins))
 	var lot = main.backlots[b.block]
 	lines.append("Block: we hold %d of %d%s" % [lot.held_count(p), lot.ring.size(), "  (the middle lot is open to us)" if lot.holder() == p else ""])
-	if b.owner_family != p:
+	var ours: bool = b.owner_family >= 0 and main.teams[b.owner_family] == main.teams[p]
+	if not ours:
 		lines.append("Select crew and right-click it: they go inside and take it over")
+		if b.meter_visible() and b.owner_family >= 0 and b.inside[b.owner_family] > 0:
+			lines.append("Guarded: beat the crew inside before it can be taken")
+	elif b.inside[p] > 0:
+		lines.append("%d of our crew guard it: rivals must kill them all to take it" % b.inside[p])
+	else:
+		lines.append("Select crew and right-click it to post them inside as guards")
 	_biz_info.text = "\n".join(lines)
 	var err: String = b.takeover_error(p, main.legal_cash(p))
 	_biz_button.visible = b.owner_family == p and b.status != Business.Status.OWNED
 	_biz_button.disabled = err != ""
 	_biz_button.text = "Buy it out for $%d  [%s]" % [b.takeover_cost(), Keys.hint("takeover")]
 	_biz_button.tooltip_text = err if err != "" else "Pays its full takings ($%d) instead of protection ($%d)" % [b.takings, b.protection()]
+	_guards_button.visible = b.inside[p] > 0
+	_guards_button.text = "Call our %d out  [%s]" % [b.inside[p], Keys.hint("guards_out")]
 
 
 func _panel_style() -> StyleBoxFlat:
