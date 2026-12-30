@@ -49,7 +49,7 @@ const ACTIONS := [
 	["group_save_7", "Save selection as group 7", ["Ctrl+7"]],
 	["group_save_8", "Save selection as group 8", ["Ctrl+8"]],
 	["group_save_9", "Save selection as group 9", ["Ctrl+9"]],
-	["takeover", "Buy out a business", ["T"]],
+	["takeover", "Buy out a business (or take one over from an ally)", ["T"]],
 	["bribe", "Bribe a chief / bail out / buy a bank manager", ["B"]],
 	["bank_deposit", "Deposit clean money at a bank", ["D"]],
 	["bank_withdraw", "Withdraw money from a bank", ["W"]],
