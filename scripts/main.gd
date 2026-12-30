@@ -120,6 +120,11 @@ var _cop_intel_test := "--cop-intel-test" in OS.get_cmdline_user_args()
 ## the business that opens on its lot.
 var _hq_burn_test := 1 if "--hq-burn-test" in OS.get_cmdline_user_args() else 0
 var _hq_burn_shop = null
+## Test switch (--racketeer-test): the first family gets a whole block with a
+## Gambling Den near its HQ; its racketeer, the startup and a raid are logged.
+var _racketeer_test := "--racketeer-test" in OS.get_cmdline_user_args()
+var _racketeer_lot = null
+var _racketeer_raided := false
 var _crowd_test := "--crowd-test" in OS.get_cmdline_user_args() or "--crowd-test-cops" in OS.get_cmdline_user_args()
 var _crowd: Dictionary = {}
 var _save_test_at := 90.0
@@ -2385,6 +2390,8 @@ func _physics_process(delta: float) -> void:
 		_run_cop_intel_test()
 	if autoplay and _hq_burn_test > 0 and match_time >= 5.0:
 		_run_hq_burn_test()
+	if autoplay and _racketeer_test and match_time >= 3.0:
+		_run_racketeer_test()
 	if autoplay and _wanted_test and match_time >= 120.0:
 		# Test switch: put every gangster on the run once to exercise the police.
 		_wanted_test = false
@@ -2419,6 +2426,10 @@ func _on_hour() -> void:
 	_prune_kill_marks()
 	if autoplay and is_authority:
 		print("AUTOPLAY: kill marks on the ground at hour %d: %d" % [int(clock_hours()), kill_marks.size()])
+	if _racketeer_test and _racketeer_lot != null:
+		var tl = _racketeer_lot
+		print("AUTOPLAY: racketeer test %02d:00 lot staffed %s startup %d%% income %d/h closed %d raid %.2f" % [
+			int(clock_hours()), tl.staffed, roundi(tl.startup * 100.0), tl.income_for(tl.owner_family), tl.closed_hours, tl.raid_progress])
 	for l in backlots:
 		l.tick_hour()
 		if l.is_running() and not police.covers(police.precinct_at(l.center()), l.owner_family):
@@ -2431,9 +2442,13 @@ func _on_hour() -> void:
 			continue
 		var clean := clean_income_of(f)
 		money[f] += clean
-		dirty[f] += income_of(f) - clean
+		var street := income_of(f) - clean
+		if street >= 0:
+			dirty[f] += street
+			score.add(f, "dirty", street)
+		else:
+			pay(f, -street)  # rackets still starting up cost more than they bring
 		score.add(f, "clean", clean)
-		score.add(f, "dirty", income_of(f) - clean)
 		_launder(f)
 		_treasury_check(f)
 	if autoplay:
@@ -2445,9 +2460,16 @@ func on_raid_ended(l, how: String) -> void:
 	var who := "%s %s in %s" % [GameData.FAMILY_SHORT[l.owner_family], l.type_name(), districts[l.district].district_name]
 	match how:
 		"raided":
+			var w = l.worker
+			var jailed_name := ""
+			if w != null and is_instance_valid(w) and w.hp > 0.0:
+				jailed_name = w.display_name()
+				arrest(w)  # leaves the racket without a racketeer
+			l.clear_worker()
 			l.raid()
 			raids += 1
-			_announce_lot(l, "The cops raided the %s: shut for %d hours" % [who, GameData.RAID_CLOSED_HOURS])
+			_announce_lot(l, "The cops raided the %s: shut for %d hours%s" % [who, GameData.RAID_CLOSED_HOURS,
+				", and the racketeer %s went to jail" % jailed_name if jailed_name != "" else ""])
 		"beaten":
 			_announce_lot(l, "The raid on the %s was fought off. It stays open" % who)
 		_:
@@ -2848,13 +2870,27 @@ func _send_snapshot(with_state := false) -> void:
 		_receive_state.rpc(_make_state())
 
 
+## One byte for who a unit is: family in bits 4-6, type in bits 0-2 (cop =
+## 15 in the low nibble), bit 3 = out of sight inside, bit 7 = add 7 to the
+## type (UNIT_KINDS index 7 and up, so the racketeer inside isn't a cop).
+func _kind_byte(u) -> int:
+	if u.type_id == "cop":
+		return u.family * 16 + 15
+	var k := GameData.UNIT_KINDS.find(u.type_id)
+	var ext := 0
+	if k >= 7:
+		k -= 7
+		ext = 0x80
+	return ext | (u.family * 16) | k | (8 if u.is_inside() else 0)
+
+
 ## Units and cops go as raw bytes, 16 each, so four full families and the
 ## police (150 or so) stay within a couple of network packets.
 func _pack_units() -> PackedByteArray:
 	var buf := StreamPeerBuffer.new()
 	for u in get_units() + police.cops():
 		buf.put_u16(u.net_id & 0xFFFF)
-		buf.put_u8(u.family * 16 + (15 if u.type_id == "cop" else GameData.UNIT_KINDS.find(u.type_id) | (8 if u.is_inside() else 0)))
+		buf.put_u8(_kind_byte(u))
 		buf.put_u16(clampi(int(u.position.x), 0, 65535))
 		buf.put_u16(clampi(int(u.position.y), 0, 65535))
 		buf.put_u8(clampi(int(ceil(u.hp / u.stats["hp"] * 255.0)), 1, 255))
@@ -2876,7 +2912,7 @@ func _make_state() -> Array:
 		b.pack(ds)
 	var hs := []
 	for h in hqs:
-		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to, h.board, h.hitman, h.repairing])
+		hs.append([] if h == null else [h.hp, Array(h.queue), h.build_progress, h.rally_point, h.shots, h.shot_to, h.board, h.hitman, h.repairing, h.racketeer])
 	var ls := PackedInt32Array()
 	for l in backlots:
 		ls.append(l.pack())
@@ -2903,8 +2939,10 @@ func _receive_units(data: PackedByteArray) -> void:
 		var heat := buf.get_u8() / 20.0
 		var skill_bits := buf.get_u16()
 		var name_id := buf.get_u16()
-		var type_id: String = "cop" if kind % 16 == 15 else GameData.UNIT_KINDS[kind % 8]
-		var is_in := kind % 16 != 15 and kind & 8 != 0
+		var is_cop := kind & 0x8F == 15
+		var type_id: String = "cop" if is_cop else GameData.UNIT_KINDS[(kind & 7) + (7 if kind & 0x80 else 0)]
+		var is_in := not is_cop and kind & 8 != 0
+		kind &= 0x7F  # the family is in bits 4-6
 		seen[id] = true
 		var u = _units_by_id.get(id)
 		if u == null or not is_instance_valid(u):
@@ -3495,6 +3533,122 @@ func on_bribe_renewed(i: int, family: int, cost: int) -> void:
 		hud.notify("Our envelope reached %s again: $%d for another %d hours" % [p["chief"], cost, int(p["time_left"])])
 
 
+## Send a racketeer to run racket `l`.
+func request_work(units: Array, l) -> void:
+	if is_authority:
+		issue_work(units, l)
+	else:
+		_net_work.rpc_id(1, _ids(units), l.index)
+
+
+func issue_work(units: Array, l) -> void:
+	for u in units:
+		u.command_work(l)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_work(ids: PackedInt32Array, index: int) -> void:
+	var f := _sender_family()
+	if f >= 0 and index >= 0 and index < backlots.size():
+		issue_work(_own_units(f, ids), backlots[index])
+
+
+## Our racketeers that aren't running a racket or already on their way to one.
+func free_racketeers(f: int) -> Array:
+	return get_units(f).filter(func(u): return u.type_id == "racketeer" and u.works_at == null and u.work_target == null and (u.visible or u.in_hq))
+
+
+## "" if family f could send a racketeer to racket `l` now.
+func send_racketeer_error(f: int, l) -> String:
+	var err: String = l.work_error(f)
+	if err != "":
+		return err
+	if get_units(f).any(func(u): return u.type_id == "racketeer" and u.work_target == l):
+		return "A racketeer is already on his way"
+	if free_racketeers(f).is_empty():
+		return "No free racketeer: hire one at the headquarters [%s]" % Keys.hint("hire_racketeer")
+	return ""
+
+
+## Lot panel button: the nearest free racketeer heads to the selected racket.
+func send_racketeer_selected() -> void:
+	var l = selected_lot
+	if l == null or game_over:
+		return
+	var err := send_racketeer_error(local_family, l)
+	if err != "":
+		hud.notify(err)
+		return
+	var free := free_racketeers(local_family)
+	var u = free[0]
+	for r in free:
+		if r.position.distance_to(l.center()) < u.position.distance_to(l.center()):
+			u = r
+	request_work([u], l)
+	hud.notify("%s is on his way to run the %s. Keep him safe: he can't fight." % [u.display_name(), l.type_name()])
+
+
+func _run_racketeer_test() -> void:
+	var f := 0
+	if _racketeer_lot == null:
+		var home: Vector2 = hqs[f].position
+		var best = null
+		for l in backlots:
+			if l.ring.size() == 8 and l.ring.all(func(b): return b is Business) and (best == null or l.center().distance_to(home) < best.center().distance_to(home)):
+				best = l
+		_racketeer_lot = best
+		for b in best.ring:
+			b.set_owner_family(f, Business.Status.OWNED)
+		best.recompute()
+		dirty[f] += 5000
+		var err := _do_build(f, best.index, "gambling")
+		print("AUTOPLAY: racketeer test: gambling den on lot %d, %.0f from the HQ: %s" % [best.index, best.center().distance_to(home), err if err != "" else "ok"])
+		return
+	var l = _racketeer_lot
+	if not _racketeer_raided and l.staffed and l.startup >= 0.5:
+		_racketeer_raided = true
+		print("AUTOPLAY: racketeer test: sending a raid at startup %d%%: %s" % [roundi(l.startup * 100.0), police.start_raid(l)])
+	if match_time >= 400.0:
+		print("AUTOPLAY: racketeer test done: staffed %s, startup %d%%, closed %d, income %d, jailed racketeers %d" % [
+			l.staffed, roundi(l.startup * 100.0), l.closed_hours, l.income_for(f), jail.filter(func(j): return j["type"] == "racketeer").size()])
+		get_tree().quit()
+
+
+## Host side: a racketeer went in and took over the running of a racket.
+func on_work_started(u, l) -> void:
+	if autoplay:
+		print("AUTOPLAY: %s racketeer %s starts running the %s at lot %d at %.0fs (startup %d%%)" % [
+			GameData.FAMILY_SHORT[u.family], u.display_name(), l.type_name(), l.index, match_time, roundi(l.startup * 100.0)])
+	_tally.clear()
+	_tell_family(u.family, "%s is running the %s in %s now" % [u.display_name(), l.type_name(), districts[l.district].district_name])
+
+
+## Host side: a racketeer walked out because his family lost the block.
+func on_work_lost(u, l) -> void:
+	_tally.clear()
+	_tell_family(u.family, "We lost the block: %s walked out of the %s" % [u.display_name(), l.type_name()])
+
+
+func on_work_refused(u, _l, err: String) -> void:
+	_tell_family(u.family, "%s: %s" % [u.display_name(), err])
+
+
+## Host side: a message for one family's player, wherever they sit.
+func _tell_family(f: int, text: String) -> void:
+	if f == local_family and not autoplay:
+		hud.notify(text)
+	elif online:
+		var seat: Dictionary = Net.slots[f] if f >= 0 and f < Net.slots.size() else {}
+		var peer := int(seat.get("peer", -1)) if seat.get("kind", "") == "human" else -1
+		if peer > 1:
+			_net_notify_family.rpc_id(peer, text)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_notify_family(text: String) -> void:
+	hud.notify(text)
+
+
 func request_enter(units: Array, b) -> void:
 	if is_authority:
 		issue_enter(units, b)
@@ -3842,6 +3996,8 @@ func make_save() -> Dictionary:
 			"inside": u.inside.index if u.inside != null else -1,
 			"enter": u.enter_target.index if u.enter_target != null else -1,
 			"in_hq": u.in_hq, "hq_bound": u.hq_bound, "stationed": u.stationed,
+			"works_at": u.works_at.index if u.get("works_at") != null else -1,
+			"work_target": u.work_target.index if u.get("work_target") != null else -1,
 		})
 	var biz := []
 	for b in businesses:
@@ -3849,7 +4005,7 @@ func make_save() -> Dictionary:
 	var hq_data := []
 	for h in hqs:
 		hq_data.append(null if h == null else {
-			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "hitman": Array(h.hitman), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point), "repair": h.repairing})
+			"hp": h.hp, "queue": Array(h.queue), "board": Array(h.board), "hitman": Array(h.hitman), "racketeer": Array(h.racketeer), "build": h.build_progress, "rally": SaveGame.vec(h.rally_point), "repair": h.repairing})
 	var precincts := []
 	for p in police.precincts:
 		precincts.append([p["payroll"], p["time_left"], p["grudge"], p["grudge_left"], p["renew"]])
@@ -3886,6 +4042,7 @@ func make_save() -> Dictionary:
 		"hq_burned": _hq_burned.duplicate(),
 		"hq_shops": hq_shops.duplicate(),
 		"lots": Array(backlots.map(func(l): return l.pack())),
+		"lot_startup": Array(backlots.map(func(l): return snappedf(l.startup, 0.001))),
 		"jail": jail.duplicate(true),
 		"businesses": biz,
 		"hqs": hq_data,
@@ -3961,8 +4118,12 @@ func _apply_save(s: Dictionary) -> void:
 		d.recompute()
 	var lots: Array = s.get("lots", [])
 	if lots.size() == backlots.size():
+		var starts: Array = s.get("lot_startup", [])
 		for i in backlots.size():
 			backlots[i].unpack(int(lots[i]))
+			# Saves from before racketeers: their rackets were already up and running.
+			backlots[i].startup = float(starts[i]) if starts.size() == backlots.size() else 1.0
+			backlots[i].clear_worker(false)  # the racketeers below take their places again
 	else:
 		for l in backlots:
 			l.recompute()
@@ -3976,6 +4137,8 @@ func _apply_save(s: Dictionary) -> void:
 		h.board.assign(e.get("board", []).map(_candidate_from_save))
 		var hm: Array = e.get("hitman", [])
 		h.hitman = _candidate_from_save(hm) if hm.size() == 4 else []
+		var rk: Array = e.get("racketeer", [])
+		h.racketeer = _candidate_from_save(rk) if rk.size() == 4 else []
 		h.build_progress = float(e["build"])
 		h.rally_point = SaveGame.to_vec(e["rally"])
 		h.repairing = bool(e.get("repair", false))
@@ -4031,6 +4194,14 @@ func _apply_save(s: Dictionary) -> void:
 			u._go_into_hq(hqs[f])
 		elif bool(e.get("hq_bound", false)):
 			u.command_enter_hq()
+		var work_i := int(e.get("works_at", -1))
+		var walk_i := int(e.get("work_target", -1))
+		if t == "racketeer" and work_i >= 0 and work_i < backlots.size() and backlots[work_i].work_error(f) == "":
+			u.command_stop()
+			u._work_door = backlots[work_i].door_near(u.position)
+			u._start_work(backlots[work_i])
+		elif t == "racketeer" and walk_i >= 0 and walk_i < backlots.size():
+			u.command_work(backlots[walk_i])
 
 
 ## JSON turns every number into a float: put a hiring candidate
@@ -4060,6 +4231,8 @@ func recruit(slot: int) -> void:
 	request_recruit(slot)
 	if c[0] == "hitman":
 		hud.notify("Hired the hitman %s. Right-click a police chief or a rival boss to put out a contract." % GameData.gangster_name(c[1]))
+	elif c[0] == "racketeer":
+		hud.notify("Hired the racketeer %s. Right-click one of our rackets to send him there to run it." % GameData.gangster_name(c[1]))
 	else:
 		hud.notify("Hired %s" % GameData.gangster_name(c[1]))
 
@@ -4246,6 +4419,10 @@ func _handle_key(event: InputEventKey) -> void:
 			recruit(3)
 		"hire_hitman":
 			recruit(GameData.HITMAN_SLOT)
+		"hire_racketeer":
+			recruit(GameData.RACKETEER_SLOT)
+		"send_racketeer":
+			send_racketeer_selected()
 		"boss":
 			select_boss()
 		"boss_hq":
@@ -4539,6 +4716,24 @@ func _order_at(wp: Vector2, attack_move: bool) -> void:
 		select_business(b)
 		markers.append({"pos": b.door(), "age": 0.0, "attack": false})
 		return
+	var lot = lot_at(wp)
+	if lot != null:
+		var racketeers := selected.filter(func(u): return u.is_unarmed())
+		if not racketeers.is_empty():
+			# Racketeers go in to run the place; the rest of the crew walk them to the door.
+			var err: String = lot.work_error(local_family)
+			if err != "":
+				hud.notify(err)
+			else:
+				request_work(racketeers.slice(0, 1), lot)
+				var door: Vector2 = lot.door_near(racketeers[0].position)
+				var escort := selected.filter(func(u): return u != racketeers[0])
+				if not escort.is_empty():
+					request_move(escort, door, true)
+				Sfx.unit_ordered(selected, "enter")
+				select_lot(lot)
+				markers.append({"pos": door, "age": 0.0, "attack": false})
+				return
 	var fake = disguise_at(wp)
 	if fake != null:
 		# A rival HQ posing as a shop: the crew head for its door like any
@@ -4611,7 +4806,8 @@ func build_selected(k: String) -> void:
 		hud.notify(err)
 		return
 	request_build(l, k)
-	hud.notify("We opened a %s in %s" % [GameData.ILLEGAL_TYPES[k]["name"], districts[l.district].district_name])
+	hud.notify("We opened a %s in %s. It needs a racketeer inside to run: hire one at the HQ [%s] and send him here [%s]" % [
+		GameData.ILLEGAL_TYPES[k]["name"], districts[l.district].district_name, Keys.hint("hire_racketeer"), Keys.hint("send_racketeer")])
 
 
 func select_precinct(i: int) -> void:

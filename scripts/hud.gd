@@ -76,6 +76,9 @@ var _hire_guard_button: Button
 var _dismiss_guard_button: Button
 var _renew_button: CheckButton
 var _lot_row: HBoxContainer
+var _send_racketeer_btn: Button
+var _racketeer_button: Button
+var _racketeer_info: Label
 var _lot_buttons := {}  # operation kind -> Button
 var _bank_row: HBoxContainer
 var _bank_buttons := {}  # "deposit" / "withdraw" -> Button
@@ -270,6 +273,21 @@ func _ready() -> void:
 	_hitman_button.pressed.connect(main.recruit.bind(GameData.HITMAN_SLOT))
 	row.add_child(VSeparator.new())
 	row.add_child(_hitman_button)
+	# The racketeer on a row of his own below: he runs rackets, he doesn't fight.
+	var row2 := HBoxContainer.new()
+	col.add_child(row2)
+	_racketeer_button = Button.new()
+	_racketeer_button.custom_minimum_size = Vector2(HIRE_BUTTON_SIZE.x * 2.0, 0)
+	_racketeer_button.clip_text = true
+	_racketeer_button.focus_mode = Control.FOCUS_NONE
+	_racketeer_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_racketeer_button.add_theme_font_size_override("font_size", 12)
+	_racketeer_button.add_theme_color_override("font_color", Color(0.8, 0.95, 0.75))
+	_racketeer_button.pressed.connect(main.recruit.bind(GameData.RACKETEER_SLOT))
+	row2.add_child(_racketeer_button)
+	_racketeer_info = _label(row2, 12, Color(0.8, 0.85, 0.75))
+	_racketeer_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_racketeer_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(HSeparator.new())
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -629,14 +647,14 @@ func _refresh_key_hints() -> void:
 	_help.text = ("Left-drag: select · Right-click: move / attack / send crew inside a business or our HQ\n" +
 		"%s + click: attack-move · %s: stop · %s: select all · %s: hire · %s: save group, %s: pick it\n" +
 		"%s: boss · %s: boss hides in HQ · %s: all out of HQ · %s: picked crew out · %s: repair HQ · %s: home · %s: hide this menu\n" +
-		"Click a business: details, %s: buy it out · Click a middle lot: start a racket\n" +
+		"Click a business: details, %s: buy it out · Click a middle lot: start a racket, %s: send a racketeer to run it\n" +
 		"Click a station or chief, %s: bribe · Click the prison, %s: bail out our crew\n" +
 		"Banks (%s finds one): send crew to the door, then %s deposit, %s withdraw, %s buy the manager to launder\n" +
 		"Rivals look like civilians until spotted · %s: territory · %s / Esc: pause · %s/%s: quick save/load · %s: saves") % [
-		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_hitman"),
+		h.call("attack_move"), h.call("stop"), h.call("select_all"), _range_hint("hire_1", "hire_racketeer"),
 		_range_hint("group_save_1", "group_save_9"), _range_hint("group_1", "group_9"),
 		h.call("boss"), h.call("boss_hq"), h.call("all_out"), h.call("picked_out"), h.call("repair_hq"), h.call("home"), h.call("hire_menu"),
-		h.call("takeover"), h.call("bribe"), h.call("bribe"),
+		h.call("takeover"), h.call("send_racketeer"), h.call("bribe"), h.call("bribe"),
 		h.call("find_bank"), h.call("bank_deposit"), h.call("bank_withdraw"), h.call("bribe"),
 		h.call("territory"), h.call("pause"), h.call("quick_save"), h.call("quick_load"), h.call("saves")]
 	if not main.allies_of(main.local_family).is_empty():
@@ -775,6 +793,11 @@ func _build_business_panel(root: Control) -> void:
 		b.pressed.connect(func(): main.build_selected(k))
 		_lot_row.add_child(b)
 		_lot_buttons[k] = b
+	_send_racketeer_btn = Button.new()
+	_send_racketeer_btn.focus_mode = Control.FOCUS_NONE
+	_send_racketeer_btn.visible = false
+	_send_racketeer_btn.pressed.connect(func(): main.send_racketeer_selected())
+	col.add_child(_send_racketeer_btn)
 	_bank_row = HBoxContainer.new()
 	_bank_row.visible = false
 	col.add_child(_bank_row)
@@ -1231,6 +1254,8 @@ func _update_lot_panel() -> void:
 			lines.append("Numbers and Gambling dens earn %d%% more with one of our Distilleries" % roundi((GameData.SUPPLIED_MULT - 1.0) * 100.0))
 			lines.append("behind them (each supplies %d dens), %d%% less without." % [GameData.DISTILLERY_SUPPLIES, roundi((1.0 - GameData.UNSUPPLIED_MULT) * 100.0)])
 			lines.append("Pay off the precinct chief and the cops won't raid it.")
+			lines.append("It needs a racketeer inside to run. It loses money at first and makes its")
+			lines.append("full takings after %d hours of running." % int(GameData.STARTUP_HOURS))
 		else:
 			lines.append("Take over all %d businesses around this lot to open" % l.ring.size())
 			lines.append("an illegal racket here. We hold %d of %d." % [l.held_count(p), l.ring.size()])
@@ -1240,7 +1265,14 @@ func _update_lot_panel() -> void:
 				lines.append("The %ss hold the whole block." % GameData.FAMILY_SHORT[l.holder()])
 	else:
 		_biz_title.text = "%s in %s" % [l.type_name(), dname]
-		lines.append("Run by the %ss · $%d per hour" % [GameData.FAMILY_SHORT[l.owner_family], l.income_per_hour()])
+		lines.append("Run by the %ss · %s per hour" % [GameData.FAMILY_SHORT[l.owner_family], BackLot.money_text(l.income_per_hour())])
+		if l.owner_family == p or not main.is_enemy(p, l.owner_family):
+			if not l.staffed:
+				lines.append("No racketeer inside: it earns nothing. Hire one at the headquarters and send him here.")
+			else:
+				lines.append("A racketeer runs it (Talk %d: +%d%% takings)" % [l.worker_talk, roundi((GameData.racketeer_mult(l.worker_talk) - 1.0) * 100.0)])
+			if l.startup < 1.0:
+				lines.append("Starting up: %d%% of the way to full takings%s" % [roundi(l.startup * 100.0), " (still losing money)" if GameData.startup_mult(l.startup) < 0.0 else ""])
 		if l.supply > 0:
 			lines.append("Gets its liquor from a %s Distillery: +%d%% income" % [GameData.FAMILY_SHORT[l.owner_family], roundi((GameData.SUPPLIED_MULT - 1.0) * 100.0)])
 		elif l.supply < 0:
@@ -1262,6 +1294,14 @@ func _update_lot_panel() -> void:
 			_biz_button.tooltip_text = terr
 	_biz_info.text = "\n".join(lines)
 	_lot_row.visible = l.kind == "" and l.holder() == p
+	var show_send: bool = l.kind != "" and l.owner_family == p and not l.staffed
+	if show_send:
+		var serr: String = main.send_racketeer_error(p, l)
+		_send_racketeer_btn.text = "Send a racketeer to run it  [%s]" % Keys.hint("send_racketeer")
+		_send_racketeer_btn.disabled = serr != ""
+		_send_racketeer_btn.tooltip_text = serr
+	if _send_racketeer_btn.visible != show_send:
+		_send_racketeer_btn.visible = show_send
 	for k in _lot_buttons:
 		var err: String = l.build_error(p, k, main.cash(p))
 		_lot_buttons[k].disabled = err != ""
@@ -1447,6 +1487,8 @@ func _update_business_panel() -> void:
 	var showing := "hall" if main.selected_hall == "hall" else "state" if main.selected_hall == "state" else "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
 	if showing != "lot":
 		_lot_row.visible = false
+		if _send_racketeer_btn.visible:
+			_send_racketeer_btn.visible = false
 	if showing != "bank":
 		_bank_row.visible = false
 	if showing != "hall":
@@ -1715,6 +1757,32 @@ func _update_hitman_button(hq) -> void:
 		b.tooltip_text += "\n" + err
 
 
+## The racketeer: hired like the rest, sent to run one of our rackets.
+func _update_racketeer_button(hq) -> void:
+	var b := _racketeer_button
+	var c: Array = hq.racketeer
+	var p: int = main.local_family
+	var waiting: int = main.backlots.filter(func(l): return l.owner_family == p and l.needs_worker()).size()
+	var free: int = main.free_racketeers(p).size()
+	_racketeer_info.text = "Rackets only earn with a racketeer inside. %s" % (
+		("%d of ours wait for one (%d free racketeer%s)." % [waiting, free, "" if free == 1 else "s"]) if waiting > 0 else "Every racket of ours has one.")
+	if c.is_empty():
+		b.text = "RACKETEER\nNobody looking for work"
+		b.disabled = true
+		return
+	var sk: Array = c[2]
+	var st: Dictionary = GameData.UNIT_TYPES["racketeer"]
+	b.text = "RACKETEER  $%d  [%s]   %s\n%s · Talk %d (+%d%% takings)\nWage $%d/day · no gun, can't fight" % [
+		c[3], Keys.hint("hire_racketeer"), GameData.gangster_name(c[1]), st["role"], sk[3], roundi((GameData.racketeer_mult(sk[3]) - 1.0) * 100.0), GameData.wage_of("racketeer", sk)]
+	b.tooltip_text = ("%s, racketeer\n%s\nRight-click one of our rackets with him selected (or pick the racket and press %s) and he walks there and runs it.\n" +
+		"A new racket loses money at first and earns its full takings after %d hours. A raid takes the racketeer to jail.\nEyes %d · Shooting %d · Stealth %d · Talk %d · HP %d · Speed %d") % [
+		GameData.gangster_name(c[1]), st["blurb"], Keys.hint("send_racketeer"), int(GameData.STARTUP_HOURS), sk[0], sk[1], sk[2], sk[3], st["hp"], roundi(st["speed"] * GameData.MOVE_SPEED)]
+	var err: String = hq.enqueue_error(GameData.RACKETEER_SLOT)
+	b.disabled = err != ""
+	if err != "":
+		b.tooltip_text += "\n" + err
+
+
 func _process(delta: float) -> void:
 	var p: int = main.local_family
 	_goals.text = goals_text()
@@ -1805,6 +1873,7 @@ func _process(delta: float) -> void:
 		if err != "":
 			b.tooltip_text += "\n" + err
 	_update_hitman_button(hq)
+	_update_racketeer_button(hq)
 	if hq.queue.is_empty():
 		_queue.text = "Queue: empty"
 	else:
