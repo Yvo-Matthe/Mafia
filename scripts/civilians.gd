@@ -30,6 +30,8 @@ const HATS := [
 var main: Node
 var _people: Array = []  # {pos, from, to, lane, speed, wait, look, r, rank, alpha}
 var _rng := RandomNumberGenerator.new()
+const OFFSCREEN_TURNS := 8
+var _turn := 0
 
 
 ## One passer-by, drawn at `pos` on `ci`. `look` picks coat and hat.
@@ -107,7 +109,20 @@ func _process(delta: float) -> void:
 	if get_tree().paused:
 		return
 	var out := busy_share(main.clock_hours())
+	# Passers-by off screen are moved in turns, an eighth of them each frame
+	# with eight frames' worth of walking: nobody sees them, and on the big
+	# map there are a lot of them.
+	_turn = (_turn + 1) % OFFSCREEN_TURNS
+	var view := _view_rect().grow(60.0)
+	var i := -1
+	var full_delta := delta
 	for p in _people:
+		i += 1
+		delta = full_delta
+		if not view.has_point(p["pos"]):
+			if i % OFFSCREEN_TURNS != _turn:
+				continue
+			delta = full_delta * OFFSCREEN_TURNS
 		var want := 1.0 if p["rank"] < out else 0.0
 		p["alpha"] = move_toward(p["alpha"], want, delta / FADE)
 		if p["alpha"] <= 0.0:
@@ -137,11 +152,18 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
-func _draw() -> void:
+## The part of the city on screen (everything when there is no camera yet).
+func _view_rect() -> Rect2:
 	var cam: Camera2D = main.camera
 	if cam == null:
+		return Rect2(Vector2.ZERO, GameData.WORLD_SIZE)
+	return Rect2(cam.position - get_viewport_rect().size / cam.zoom / 2.0, get_viewport_rect().size / cam.zoom)
+
+
+func _draw() -> void:
+	if main.camera == null:
 		return
-	var view := Rect2(cam.position - get_viewport_rect().size / cam.zoom / 2.0, get_viewport_rect().size / cam.zoom).grow(30.0)
+	var view := _view_rect().grow(30.0)
 	for p in _people:
 		var alpha: float = p["alpha"]
 		if alpha <= 0.02 or not view.has_point(p["pos"]):

@@ -225,6 +225,15 @@ func takeover_error(f: int, money: float) -> String:
 ## Host side: `counts[f]` is how many of family f's crew are inside this
 ## business, and `power[f]` their Talk multipliers added up. Crew of exactly
 ## one team move the meter.
+## Nobody inside and the meter at rest: update_extortion would change nothing.
+func is_settled() -> bool:
+	if contested or inside.max() > 0:
+		return false
+	if owner_family != GameData.NEUTRAL:
+		return control >= 100.0
+	return control <= 0.0 and control_family == GameData.NEUTRAL
+
+
 func update_extortion(delta: float, counts: Array, teams: Array, power: Array = []) -> void:
 	var was := [owner_family, status, control_family, int(control), contested, inside]
 	presence = counts

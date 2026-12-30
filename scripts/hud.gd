@@ -1634,7 +1634,7 @@ func _process(delta: float) -> void:
 
 	_notice_time -= delta
 	_notice.visible = _notice_time > 0.0
-	_minimap.queue_redraw()
+	_minimap.refresh(delta)
 	var zi: int = main.police.hovered if main.police.hovered >= 0 else main.police.precinct_at(main.camera.position)
 	_zone.text = "%s · %s · %s" % [main.police.precincts[zi]["name"], main.police.precincts[zi]["chief"], main.police.status_text(zi)]
 
