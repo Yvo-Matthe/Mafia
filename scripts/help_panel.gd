@@ -174,6 +174,9 @@ static func money_text() -> String:
 	t += _h("Where it comes from")
 	t += "- [b]Clean:[/b] the takings of businesses you own outright (bought out), and dirty money you have laundered.\n"
 	t += "- [b]Dirty:[/b] protection money from businesses you only lean on, your illegal rackets (distillery, numbers, gambling) and the Hitman's contracts.\n"
+	t += "  A [b]Numbers Den[/b] earns %d%% more for every business you hold elsewhere in its district (its runners sell tickets there), so in a district you run it can beat a Gambling Den.\n" % roundi(GameData.RUNNER_BONUS * 100.0)
+	t += "  A [b]Gambling Den[/b] lives off high rollers: it earns extra in rich districts (+%d%% in the richest) and less in poor ones. Each evening it may have a lucky night (%d%% chance, pays %d times as much for a day) or an unlucky one (%d%% chance, a big winner makes it lose money for a day).\n" % [roundi((GameData.racket_mult("gambling", 1.5, 0) - 1.0) * 100.0), roundi(GameData.LUCKY_CHANCE * 100.0), roundi(GameData.LUCKY_MULT), roundi(GameData.UNLUCKY_CHANCE * 100.0)]
+	t += "  Both dens still need liquor from a Distillery and can be raided, so bribe the chief either way.\n"
 	t += "- [b]Bank:[/b] clean money you deposit, interest, and dirty money a bought bank manager washes for you.\n\n"
 
 	t += _h("What each can pay for")

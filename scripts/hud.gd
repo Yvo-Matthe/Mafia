@@ -1238,6 +1238,11 @@ func _update_precinct_panel() -> void:
 	_renew_button.set_pressed_no_signal(pr["renew"])
 
 
+static func _signed_pct(mult: float) -> String:
+	var v := roundi((mult - 1.0) * 100.0)
+	return "%+d%%" % v
+
+
 func _update_lot_panel() -> void:
 	var l = main.selected_lot
 	var p: int = main.local_family
@@ -1250,9 +1255,11 @@ func _update_lot_panel() -> void:
 			lines.append("We hold all %d businesses around it. Start a racket here:" % l.ring.size())
 			for k in GameData.ILLEGAL_ORDER:
 				var info: Dictionary = GameData.ILLEGAL_TYPES[k]
-				lines.append("%s: $%d per hour, %s raid risk each hour" % [info["name"], GameData.hourly(info["income"] * l.wealth), _pct_text(info["raid"] * GameData.econ)])
+				lines.append("%s: $%d per hour, %s raid risk each hour" % [info["name"], GameData.hourly(l.value_of(k, main.runners_if_opened(p, l))), _pct_text(info["raid"] * GameData.econ)])
 			lines.append("Numbers and Gambling dens earn %d%% more with one of our Distilleries" % roundi((GameData.SUPPLIED_MULT - 1.0) * 100.0))
 			lines.append("behind them (each supplies %d dens), %d%% less without." % [GameData.DISTILLERY_SUPPLIES, roundi((1.0 - GameData.UNSUPPLIED_MULT) * 100.0)])
+			lines.append("A Numbers Den's runners add %d%% for each business we hold elsewhere in %s (%d now)." % [roundi(GameData.RUNNER_BONUS * 100.0), dname, main.runners_if_opened(p, l)])
+			lines.append("Gambling's high rollers: %s in a district this rich, and some nights are lucky or unlucky." % _signed_pct(GameData.racket_mult("gambling", l.wealth, 0)))
 			lines.append("Pay off the precinct chief and the cops won't raid it.")
 			lines.append("It needs a racketeer inside to run. It loses money at first and makes its")
 			lines.append("full takings after %d hours of running." % int(GameData.STARTUP_HOURS))
@@ -1279,6 +1286,17 @@ func _update_lot_panel() -> void:
 			lines.append("No Distillery supplies it: %d%% less income. Open one (each supplies %d dens)" % [roundi((1.0 - GameData.UNSUPPLIED_MULT) * 100.0), GameData.DISTILLERY_SUPPLIES])
 		elif l.kind == "distillery":
 			lines.append("Supplies up to %d of its family's Numbers and Gambling dens while it runs" % GameData.DISTILLERY_SUPPLIES)
+		if l.has_runners():
+			lines.append("Runners sell tickets in %d more %s businesses in %s: +%d%% income" % [l.runners, GameData.FAMILY_SHORT[l.owner_family], dname, roundi((l.runner_mult() - 1.0) * 100.0)])
+			lines.append("Each business the family holds elsewhere in the district adds %d%%." % roundi(GameData.RUNNER_BONUS * 100.0))
+		if l.has_high_rollers():
+			lines.append("High rollers in %s: %s income (richer districts pay more)" % [dname, _signed_pct(l.high_roller_mult())])
+			if l.luck == 1:
+				lines.append("Lucky night: pays %d times as much until tomorrow evening" % roundi(GameData.LUCKY_MULT))
+			elif l.luck == 2:
+				lines.append("Unlucky night: a big winner broke the bank, it loses money until tomorrow evening")
+			else:
+				lines.append("Each evening brings a lucky night (%d%%, pays x%d) or an unlucky one (%d%%, loses money)" % [roundi(GameData.LUCKY_CHANCE * 100.0), roundi(GameData.LUCKY_MULT), roundi(GameData.UNLUCKY_CHANCE * 100.0)])
 		if l.closed_hours > 0:
 			lines.append("Shut by a police raid for %d more hours" % l.closed_hours)
 		if l.holder() != l.owner_family:

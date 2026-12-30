@@ -49,6 +49,13 @@ var worker_talk := 1
 ## How far the operation has got past its startup, 0 (just opened, losing
 ## money) to 1 (full income). Climbs every hour it runs.
 var startup := 0.0
+## For a Numbers Den: businesses its family holds in the district outside
+## this block, each adding GameData.RUNNER_BONUS to its income. Set by
+## Main.refresh_supply().
+var runners := 0
+## For a Gambling Den: tonight's luck, 0 ordinary, 1 lucky, 2 unlucky (a big
+## winner). Drawn on the host each evening, see Main.roll_luck().
+var luck := 0
 
 var _holder := GameData.NEUTRAL
 
@@ -98,7 +105,12 @@ func recompute() -> bool:
 func income_per_hour() -> int:
 	if kind == "":
 		return 0
-	return GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult()) * staff_mult()
+	var base := GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult() * kind_mult())
+	var staff := staff_mult()
+	if staff < 0.0:
+		return roundi(base * staff)  # startup costs are the same, lucky night or not
+	# Luck goes on last: hourly() never goes below 0, an unlucky night does.
+	return roundi(base * luck_mult() * staff)
 
 
 ## How the racketeer changes the income: his Talk, and how far the racket has
@@ -137,6 +149,59 @@ func work_error(f: int) -> String:
 	if staffed:
 		return "A racketeer already runs the %s" % type_name()
 	return ""
+
+
+## Income per hour before liquor and luck, with runners and high rollers
+## counted: what the den is worth, for ranking which dens a Distillery supplies.
+func base_income() -> float:
+	return value_of(kind, runners) if kind != "" else 0.0
+
+
+## What racket k would earn here per hour (before liquor, luck and the clock)
+## with r runners: compare a Numbers Den with a Gambling Den on this lot.
+func value_of(k: String, r: int) -> float:
+	return GameData.ILLEGAL_TYPES[k]["income"] * wealth * GameData.racket_mult(k, wealth, r)
+
+
+## Runners for a Numbers Den, high rollers for a Gambling Den.
+func kind_mult() -> float:
+	return GameData.racket_mult(kind, wealth, runners)
+
+
+func has_high_rollers() -> bool:
+	return kind in GameData.HIGH_ROLLER_TYPES
+
+
+func high_roller_mult() -> float:
+	return GameData.racket_mult(kind, wealth, 0) if has_high_rollers() else 1.0
+
+
+func luck_mult() -> float:
+	match luck:
+		1: return GameData.LUCKY_MULT
+		2: return GameData.UNLUCKY_MULT
+	return 1.0
+
+
+func set_luck(v: int) -> void:
+	if v != luck:
+		luck = v
+		queue_redraw()
+
+
+func has_runners() -> bool:
+	return kind in GameData.RUNNER_TYPES
+
+
+## How the runners selling tickets round the district raise the income.
+func runner_mult() -> float:
+	return GameData.racket_mult(kind, wealth, runners) if has_runners() else 1.0
+
+
+func set_runners(v: int) -> void:
+	if v != runners:
+		runners = v
+		queue_redraw()
 
 
 ## How a Distillery behind this den (or the lack of one) changes its income.
@@ -197,6 +262,7 @@ func build(f: int, k: String) -> void:
 	kind = k
 	closed_hours = 0
 	startup = 0.0
+	luck = 0
 	queue_redraw()
 
 
@@ -238,7 +304,7 @@ func door_near(from: Vector2) -> Vector2:
 func pack() -> int:
 	var raid_bits := 0 if raid_progress < 0.0 else 1 + clampi(int(raid_progress * 14.0), 0, 14)
 	var staff_bits := (1 if staffed else 0) | (clampi(int(round(startup * 15.0)), 0, 15) << 1) | (clampi(worker_talk, 0, 7) << 5)
-	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9) | (raid_bits << 12) | (staff_bits << 18)
+	return (owner_family + 1) | ((GameData.ILLEGAL_ORDER.find(kind) + 1) << 3) | (closed_hours << 5) | ((_holder + 1) << 9) | (raid_bits << 12) | (luck << 16) | (staff_bits << 18)
 
 
 func unpack(v: int) -> void:
@@ -248,6 +314,7 @@ func unpack(v: int) -> void:
 	var new_closed := (v >> 5) & 15
 	var new_holder := ((v >> 9) & 7) - 1
 	var raid_bits := (v >> 12) & 15
+	set_luck((v >> 16) & 3)
 	set_raid_progress(-1.0 if raid_bits == 0 else (raid_bits - 1) / 14.0)
 	var staff_bits := (v >> 18) & 255
 	var new_staffed := staff_bits & 1 == 1
@@ -294,17 +361,17 @@ func _draw() -> void:
 		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon.darkened(0.5))
 		draw_rect(Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 20.0)), neon, false, 2.0)
 		draw_string(font, Vector2(rect.position.x, rect.position.y + 25.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, neon.lightened(0.4))
-		if raid_progress < 0.0 or closed_hours > 0:
+		if (raid_progress < 0.0 or closed_hours > 0) and not (staffed and startup < 1.0 and closed_hours == 0):
 			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 12.0), info["letter"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 26, neon.lightened(0.2))
 		draw_string(font, Vector2(rect.position.x, rect.end.y - 12.0), money_text(income_per_hour()) + "/h", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12,
-			(Color(0.95, 0.85, 0.4) if income_per_hour() >= 0 else Color(1.0, 0.45, 0.4)) if lit else Color(0.5, 0.5, 0.5))
+			(Color(0.95, 0.85, 0.4) if income_per_hour() >= 0 and luck != 2 else Color(1.0, 0.45, 0.4)) if lit else Color(0.5, 0.5, 0.5))
 		if not staffed and _holder == owner_family:
 			draw_string(font, Vector2(rect.position.x, rect.get_center().y + 30.0), "NO RACKETEER", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, Color(0.95, 0.6, 0.35))
 		elif startup < 1.0 and closed_hours == 0:
-			var sbar := Rect2(rect.position + Vector2(16, rect.get_center().y + 22.0), Vector2(rect.size.x - 32.0, 5.0))
+			var sbar := Rect2(rect.position + Vector2(14, 34.0), Vector2(rect.size.x - 28.0, 5.0))
 			draw_rect(sbar, Color(0, 0, 0, 0.6))
 			draw_rect(Rect2(sbar.position, Vector2(sbar.size.x * startup, sbar.size.y)), Color(0.95, 0.4, 0.3).lerp(Color(0.4, 0.85, 0.4), startup))
-			draw_string(font, Vector2(rect.position.x, sbar.end.y + 11.0), "STARTING UP", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 9, Color(0.85, 0.8, 0.7))
+			draw_string(font, Vector2(rect.position.x, sbar.end.y + 10.0), "STARTING UP %d%%" % roundi(startup * 100.0), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 9, Color(0.85, 0.8, 0.7))
 		if supply != 0:
 			draw_string(font, Vector2(rect.position.x, rect.end.y - 26.0), "SUPPLIED" if supply > 0 else "NO LIQUOR", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 10,
 				Color(0.62, 0.44, 0.22).lightened(0.35) if supply > 0 else Color(0.95, 0.5, 0.35))

@@ -410,7 +410,11 @@ func _open_operation() -> void:
 		if l.holder() != family or l.kind != "":
 			continue
 		# A den nobody supplies earns less, so open a Distillery for it first.
-		var order := ["distillery", "gambling", "numbers"] if main.unsupplied_dens(family) > 0 or main.operations_of(family) == 0 else ["gambling", "numbers", "distillery"]
+		# Pick whichever den pays more here: Gambling's high rollers in rich districts, Numbers' runners where we hold much of the district.
+		var dens := ["gambling", "numbers"]
+		if l.value_of("numbers", main.runners_if_opened(family, l)) > l.value_of("gambling", 0):
+			dens = ["numbers", "gambling"]
+		var order: Array = ["distillery"] + dens if main.unsupplied_dens(family) > 0 or main.operations_of(family) == 0 else dens + ["distillery"]
 		for k in order:
 			if l.build_error(family, k, cash) == "":
 				main._do_build(family, l.index, k)

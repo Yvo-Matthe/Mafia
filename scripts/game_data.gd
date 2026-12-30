@@ -561,9 +561,9 @@ const ILLEGAL_TYPES := {
 	"distillery": {"name": "Distillery", "letter": "Ds", "cost": 1200, "income": 280, "raid": 0.04,
 		"color": Color(0.62, 0.44, 0.22), "blurb": "Bathtub gin for every bar in town, and liquor for our numbers and gambling dens"},
 	"numbers": {"name": "Numbers Den", "letter": "Nm", "cost": 1600, "income": 380, "raid": 0.07,
-		"color": Color(0.36, 0.62, 0.52), "blurb": "A daily lottery the whole block plays"},
+		"color": Color(0.36, 0.62, 0.52), "blurb": "A daily lottery: its runners sell tickets in every business we hold in the district"},
 	"gambling": {"name": "Gambling Den", "letter": "Gd", "cost": 2200, "income": 520, "raid": 0.10,
-		"color": Color(0.86, 0.26, 0.34), "blurb": "Dice, cards and roulette behind a locked door"},
+		"color": Color(0.86, 0.26, 0.34), "blurb": "Dice, cards and roulette: high rollers pay big in rich districts, and some nights the house loses"},
 }
 # A running Distillery supplies the liquor for its family's Numbers and
 # Gambling dens. A supplied den earns more than its listed income, a den
@@ -573,6 +573,39 @@ const SUPPLIED_TYPES := ["numbers", "gambling"]
 const DISTILLERY_SUPPLIES := 2  # dens one running Distillery can supply
 const SUPPLIED_MULT := 1.25  # income of a den with a Distillery behind it
 const UNSUPPLIED_MULT := 0.7  # income of a den with no Distillery behind it
+# A Numbers Den's runners sell tickets in every business the family holds in
+# the den's district outside the den's own block (protected or owned), so a
+# den in a district we run can earn more than a Gambling Den. It still wants
+# liquor from a Distillery and still gets raided.
+const RUNNER_TYPES := ["numbers"]
+const RUNNER_BONUS := 0.04  # extra income per business held in the district
+# A Gambling Den lives off high rollers: on top of the district's wealth,
+# which every racket gets, it earns HIGH_ROLLERS x (wealth - 1) more, so the
+# richest districts (wealth 1.5) add 50% and the poorest (0.8) take 20% off.
+const HIGH_ROLLER_TYPES := ["gambling"]
+const HIGH_ROLLERS := 1.0
+# Lucky and unlucky nights: each evening at LUCK_HOUR a running Gambling Den
+# draws its luck for the next 24 hours. A lucky night pays LUCKY_MULT times
+# its income; an unlucky one, when a big winner walks out with the bank,
+# makes it LOSE UNLUCKY_MULT times its income every hour (taken from our
+# cash). Other nights are ordinary. On average it pays about its income.
+const LUCK_HOUR := 20
+const LUCKY_CHANCE := 0.2
+const LUCKY_MULT := 2.0
+const UNLUCKY_CHANCE := 0.15
+const UNLUCKY_MULT := -0.4
+
+
+## What sets racket k apart on a lot of the given wealth: a Numbers Den's
+## runners (r businesses held elsewhere in the district), a Gambling Den's
+## high rollers. Multiplies the listed income after the district's wealth.
+static func racket_mult(k: String, wealth: float, r: int) -> float:
+	if k in RUNNER_TYPES:
+		return 1.0 + RUNNER_BONUS * r
+	if k in HIGH_ROLLER_TYPES:
+		return maxf(0.2, 1.0 + HIGH_ROLLERS * (wealth - 1.0))
+	return 1.0
+
 const RAID_CLOSED_HOURS := 4  # a raided operation stays shut this long
 # A racket only runs with a racketeer working inside (see the "racketeer"
 # unit). A new racket costs money to get going: it starts out losing
