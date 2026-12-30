@@ -42,7 +42,7 @@ const POINTS := {
 }
 
 ## Unit kinds in the order the breakdowns list them.
-const TYPE_ORDER := ["boss", "hitman", "gunman", "enforcer", "thug", "lookout",
+const TYPE_ORDER := ["boss", "hitman", "gunman", "enforcer", "thug", "lookout", "guard",
 	"sharpshooter", "ghost", "fixer", "veteran_lookout", "cop", "chief"]
 
 var fam: Array = []

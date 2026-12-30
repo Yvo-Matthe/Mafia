@@ -3230,6 +3230,7 @@ func _do_hire_guard(f: int, index: int) -> bool:
 	g.skills = GameData.GUARD_SKILLS.duplicate()
 	g._go_inside(b, true)
 	b.guards += 1
+	score.add_type(f, "hired", "guard")
 	if f == local_family and hud != null and not autoplay:
 		hud.notify("Hired a guard for %s: $%d, then $%d a day" % [b.business_name, GameData.guard_price(), g.wage()])
 	return true
