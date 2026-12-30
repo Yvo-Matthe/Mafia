@@ -294,8 +294,8 @@ nearest enemy HQ once it has 22 men.
 
 Click one of your gangsters and he answers ("Yeah, boss?"); give him an order
 and he confirms it ("On my way.", "Let 'em have it!", "Let's have a word with
-the owner."). Each gangster keeps one of four voices; the boss has his own deep
-voice, cops tell you to move along and chiefs ask what you want. Clicking a
+the owner."). Each gangster keeps one of four Italian-accented voices; the boss has
+his own deep voice, cops tell you to move along and chiefs ask what you want. Clicking a
 building plays its own sound: a shop bell, the bank's till, a police whistle at
 a station, the clank of the prison gate, a crate on a back lot and a knock on
 your HQ door. Under it all the city hums: real street recordings of traffic
