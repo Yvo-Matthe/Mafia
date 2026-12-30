@@ -61,6 +61,23 @@ static func _solids(c0: Vector2i, c1: Vector2i) -> Array:
 	return out
 
 
+## _solids() of one cell, kept once worked out (cleared if the map changes).
+static var _solid_cache := {}
+static var _solid_map := Vector2i(-1, -1)
+
+
+static func _cell_solids(k: Vector2i) -> Array:
+	var map := Vector2i(GameData.COLS, GameData.ROWS)
+	if map != _solid_map:
+		_solid_map = map
+		_solid_cache.clear()
+	var hit = _solid_cache.get(k)
+	if hit == null:
+		hit = _solids(k, k)
+		_solid_cache[k] = hit
+	return hit
+
+
 ## The grid cell (crossing index) whose block or roads hold `p`.
 static func _cell(p: Vector2) -> Vector2i:
 	var s := step()
@@ -201,32 +218,56 @@ static func nearest_walkable(p: Vector2) -> Vector2:
 
 
 ## Whether a straight walk from a to b stays on sidewalks and crosswalks.
+## Only the grid cells along the segment (and their neighbours, as roads
+## reach a little into the next cell) are checked, nearest to `a` first, so a
+## long blocked walk is found out at once instead of building every wall in
+## the city: that made route planning slow on the big map.
 static func segment_clear(a: Vector2, b: Vector2) -> bool:
-	var lo := _cell(Vector2(minf(a.x, b.x), minf(a.y, b.y)))
-	var hi := _cell(Vector2(maxf(a.x, b.x), maxf(a.y, b.y)))
-	for r in _solids(lo - Vector2i(1, 1), hi + Vector2i(1, 1)):
-		if _segment_hits(a, b, r):
-			return false
+	var s := step()
+	var n := int(ceil(a.distance_to(b) / (minf(s.x, s.y) * 0.5))) + 1
+	var seen := {}
+	for i in n + 1:
+		var c := _cell(a.lerp(b, float(i) / n))
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var k := c + Vector2i(dx, dy)
+				if seen.has(k):
+					continue
+				seen[k] = true
+				for r in _cell_solids(k):
+					if _segment_hits(a, b, r):
+						return false
 	return true
 
 
 ## Liang-Barsky: does the segment a-b pass through the inside of `rect`?
 static func _segment_hits(a: Vector2, b: Vector2, rect: Rect2) -> bool:
+	# Unrolled (no temporary arrays): this runs hundreds of times per route.
+	var lo := rect.position
+	var hi := rect.end
+	if maxf(a.x, b.x) <= lo.x or minf(a.x, b.x) >= hi.x or maxf(a.y, b.y) <= lo.y or minf(a.y, b.y) >= hi.y:
+		return false  # the segment's box misses the rect
 	var d := b - a
 	var t0 := 0.0
 	var t1 := 1.0
-	var p := [-d.x, d.x, -d.y, d.y]
-	var q := [a.x - rect.position.x, rect.end.x - a.x, a.y - rect.position.y, rect.end.y - a.y]
-	for i in 4:
-		if absf(p[i]) < 0.0001:
-			if q[i] <= 0.0:
-				return false  # parallel to this edge and outside it
-			continue
-		var t: float = q[i] / p[i]
-		if p[i] < 0.0:
-			t0 = maxf(t0, t)
-		else:
-			t1 = minf(t1, t)
+	if absf(d.x) < 0.0001:
+		if a.x - lo.x <= 0.0 or hi.x - a.x <= 0.0:
+			return false
+	else:
+		var ta := (lo.x - a.x) / d.x
+		var tb := (hi.x - a.x) / d.x
+		t0 = maxf(t0, minf(ta, tb))
+		t1 = minf(t1, maxf(ta, tb))
+		if t0 >= t1:
+			return false
+	if absf(d.y) < 0.0001:
+		if a.y - lo.y <= 0.0 or hi.y - a.y <= 0.0:
+			return false
+	else:
+		var ta := (lo.y - a.y) / d.y
+		var tb := (hi.y - a.y) / d.y
+		t0 = maxf(t0, minf(ta, tb))
+		t1 = minf(t1, maxf(ta, tb))
 		if t0 >= t1:
 			return false
 	return true
@@ -243,10 +284,16 @@ static func _line_y(k: int) -> float:
 
 
 ## The two lattice lines closest to v.
-static func _near_lines(v: float, count: int, line: Callable) -> Array:
+static func _near_lines(v: float, count: int, line: Callable, pitch: float) -> Array:
+	# Two lines per block column: only the ones around v's column can be closest.
+	var col := int(floor((v - GameData.STREET) / pitch))
 	var best := []
-	for k in count:
+	for k in range(maxi(2 * col - 2, 0), mini(2 * col + 4, count)):
 		best.append([absf(line.call(k) - v), k])
+	if best.size() < 2:
+		best.clear()
+		for k in count:
+			best.append([absf(line.call(k) - v), k])
 	best.sort()
 	return [best[0][1], best[1][1]]
 
@@ -258,8 +305,8 @@ static func _node(i: int, j: int) -> Vector2:
 ## Lattice corners next to `p` that a straight walk from `p` reaches.
 static func _entries(p: Vector2) -> Array:
 	var all := []
-	for i in _near_lines(p.x, 2 * GameData.COLS, _line_x):
-		for j in _near_lines(p.y, 2 * GameData.ROWS, _line_y):
+	for i in _near_lines(p.x, 2 * GameData.COLS, _line_x, step().x):
+		for j in _near_lines(p.y, 2 * GameData.ROWS, _line_y, step().y):
 			all.append(Vector2i(i, j))
 	var out := all.filter(func(n): return segment_clear(p, _node(n.x, n.y)))
 	return out if not out.is_empty() else all

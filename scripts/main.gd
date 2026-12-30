@@ -167,6 +167,8 @@ const GRID_CELL := 200.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().physics_frame.connect(_drop_cache)
+	get_tree().process_frame.connect(_drop_cache)
 	Sfx.start_street(self)
 	autoplay = Net.autoplay
 	if not Net.is_online():
@@ -686,17 +688,80 @@ func discover_hq(f: int, target: int) -> void:
 
 func get_units(family := -1) -> Array:
 	var out := []
-	for n in get_tree().get_nodes_in_group("units"):
+	for n in _frame_cache()["units"]:
 		if n.hp > 0.0 and (family < 0 or n.family == family):
 			out.append(n)
 	return out
 
 
+# --- Per-frame cache ----------------------------------------------------------
+# Units ask about the people round them many times a tick (crowds, targets).
+# Looking through everybody for each question made the big map crawl, so the
+# lists, a grid of who stands where, and the per-family tallies the HUD and
+# HQs read every frame are worked out once per frame and reused.
+
+const CROWD_CELL := 64.0
+var _cache := {}
+
+
+## Thrown away at the start of every physics tick and every frame (the tree's
+## signals come before any node runs, and freed units are gone by then).
+func _drop_cache() -> void:
+	_cache = {}
+
+
+func _frame_cache() -> Dictionary:
+	if _cache.is_empty():
+		var units := get_tree().get_nodes_in_group("units")
+		var cops := get_tree().get_nodes_in_group("cops")
+		_cache = {"units": units, "walkers": units + cops}
+	return _cache
+
+
+## Everyone on the street within reach of `pos` (a superset: callers still
+## check the distance). From a grid built once a frame.
+func walkers_near(pos: Vector2, r: float) -> Array:
+	var c := _frame_cache()
+	if not c.has("grid"):
+		var grid := {}
+		for w in c["walkers"]:
+			if w.is_inside():
+				continue
+			var k := Vector2i((w.position / CROWD_CELL).floor())
+			if grid.has(k):
+				grid[k].append(w)
+			else:
+				grid[k] = [w]
+		c["grid"] = grid
+	var grid: Dictionary = c["grid"]
+	# People move a step or two after the grid is made, and are up to ~20 px wide.
+	var reach := r + 24.0
+	var lo := Vector2i(((pos - Vector2(reach, reach)) / CROWD_CELL).floor())
+	var hi := Vector2i(((pos + Vector2(reach, reach)) / CROWD_CELL).floor())
+	var out := []
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var cell = grid.get(Vector2i(x, y))
+			if cell != null:
+				out.append_array(cell)
+	return out
+
+
+## Gangsters the police are after, out on the street (cops look only at these).
+func wanted_units() -> Array:
+	var c := _frame_cache()
+	if not c.has("wanted"):
+		c["wanted"] = c["units"].filter(func(u): return u.hp > 0.0 and u.is_wanted() and not u.is_inside())
+	return c["wanted"]
+
+
 func find_enemy_unit_near(pos: Vector2, family: int, radius: float):
 	var best = null
 	var best_d := radius
-	for u in get_tree().get_nodes_in_group("units"):
-		if u.hp <= 0.0 or u.is_inside() or not is_enemy(family, u.family) or not can_see(family, u):
+	# A wide search (hitmen) is cheaper over the plain list than the grid.
+	var pool: Array = _frame_cache()["units"] if radius > CROWD_CELL * 4.0 else walkers_near(pos, radius)
+	for u in pool:
+		if u.family == GameData.POLICE or u.hp <= 0.0 or u.is_inside() or not is_enemy(family, u.family) or not can_see(family, u):
 			continue
 		var dist: float = pos.distance_to(u.position) - u.radius
 		if dist < best_d:
@@ -721,7 +786,7 @@ func find_enemy_near(pos: Vector2, family: int, radius: float):
 
 ## Everyone out on the streets who takes up room: gangsters and cops.
 func walkers() -> Array:
-	return get_tree().get_nodes_in_group("units") + get_tree().get_nodes_in_group("cops")
+	return _frame_cache()["walkers"]
 
 
 ## How many people out on the street stand within `r` (plus their own size)
@@ -729,7 +794,7 @@ func walkers() -> Array:
 ## (the rest of a patrol or crew moving together doesn't block the way).
 func crowd_count(pos: Vector2, r: float, except = null, heading := Vector2.ZERO) -> int:
 	var n := 0
-	for other in walkers():
+	for other in walkers_near(pos, r):
 		if other == except or other.is_inside() or other.position.distance_to(pos) >= r + other.radius:
 			continue
 		if heading != Vector2.ZERO and other.walking and other.heading.dot(heading) > 0.5:
@@ -746,7 +811,7 @@ func separation(unit) -> Vector2:
 	var push := Vector2.ZERO
 	if unit.is_inside():
 		return push
-	for other in walkers():
+	for other in walkers_near(unit.position, unit.radius + 2.0):
 		if other == unit or other.is_inside():
 			continue
 		var weight := 1.0
@@ -869,28 +934,61 @@ func _net_money_note(text: String) -> void:
 
 ## Where a family's money comes from each hour.
 func income_breakdown(family: int) -> Dictionary:
-	var out := {"hq": 0, "protection": 0, "owned": 0, "bonus": 0, "illegal": 0}
-	for l in backlots:
-		out["illegal"] += l.income_for(family)
-	if hqs[family] != null and hqs[family].hp > 0.0:
-		out["hq"] = GameData.HQ_INCOME
+	return _tallies()["income"][family]
+
+
+## Per-family counts over the whole city. The HUD and every HQ read these
+## each frame, so they are worked out at most ten times a second, and again
+## straight away when a business changes hands.
+const TALLY_MS := 100
+var _tally := {}
+var _tally_at := -TALLY_MS
+
+
+func _tallies() -> Dictionary:
+	var now := Time.get_ticks_msec()
+	if not _tally.is_empty() and now - _tally_at < TALLY_MS:
+		return _tally
+	_tally_at = now
+	var n := GameData.MAX_FAMILIES
+	var held := GameData.per_family(0)
+	var owned := GameData.per_family(0)
+	var dists := GameData.per_family(0)
+	var income := []
+	for f in n:
+		income.append({"hq": 0, "protection": 0, "owned": 0, "bonus": 0, "illegal": 0})
 	for b in businesses:
-		if b.owner_family == family:
-			out["owned" if b.status == Business.Status.OWNED else "protection"] += b.income()
+		var f: int = b.owner_family
+		if f >= 0 and f < n:
+			held[f] += 1
+			if b.status == Business.Status.OWNED:
+				owned[f] += 1
+				income[f]["owned"] += b.income()
+			else:
+				income[f]["protection"] += b.income()
 	for d in districts:
-		if d.controller == family:
-			out["bonus"] += d.bonus
-	return out
+		var f: int = d.controller
+		if f >= 0 and f < n:
+			dists[f] += 1
+			income[f]["bonus"] += d.bonus
+	for f in n:
+		for l in backlots:
+			income[f]["illegal"] += l.income_for(f)
+		if f < hqs.size() and hqs[f] != null and hqs[f].hp > 0.0:
+			income[f]["hq"] = GameData.HQ_INCOME
+	_tally = {"held": held, "owned": owned, "districts": dists, "income": income}
+	return _tally
 
 
 ## Districts the family runs.
 func districts_owned(family: int) -> int:
-	return districts.filter(func(d): return d.controller == family).size()
+	return _tallies()["districts"][family] if family >= 0 and family < GameData.MAX_FAMILIES else 0
 
 
 func businesses_held(family: int, only_owned := false) -> int:
-	return businesses.filter(func(b):
-		return b.owner_family == family and (not only_owned or b.status == Business.Status.OWNED)).size()
+	if family < 0 or family >= GameData.MAX_FAMILIES:
+		return 0
+	return _tallies()["owned" if only_owned else "held"][family]
 
 
 ## Businesses held plus a bonus per district run: draws better recruits.
@@ -1758,6 +1856,7 @@ func on_payroll_changed(i: int, previous: int) -> void:
 
 
 func _on_business_owner_changed(b, previous: int) -> void:
+	_tally = {}
 	districts[b.district].recompute()
 	var lot = backlots[b.block]
 	var was: int = lot.holder()
@@ -1949,10 +2048,15 @@ func _lot_news(i: int, text: String) -> void:
 
 ## Gangsters inside a business lean on it (good talkers lean harder, and
 ## learn from it); once it's safely theirs they come back out.
+const EXTORT_TURNS := 6
+var _extort_turn := 0
+
+
 func _update_extortion(delta: float) -> void:
 	var counts := {}
 	var power := {}
-	for u in get_units():
+	var crew := get_units()
+	for u in crew:
 		var b = u.inside
 		if b != null:
 			if not counts.has(b):
@@ -1964,9 +2068,18 @@ func _update_extortion(delta: float) -> void:
 				u.gain_xp(GameData.TALK, GameData.XP_EXTORT * delta)
 	var nobody := GameData.per_family(0)
 	var no_power := GameData.per_family(0.0)
-	for b in businesses:
-		b.update_extortion(delta, counts.get(b, nobody), teams, power.get(b, no_power))
-	for u in get_units():
+	# Businesses with crew inside update every tick. The empty rest (most of
+	# the city) take turns, a slice each tick with that many ticks' time, and
+	# are skipped once their meter is at rest.
+	for b in counts:
+		b.update_extortion(delta, counts[b], teams, power[b])
+	_extort_turn = (_extort_turn + 1) % EXTORT_TURNS
+	for i in range(_extort_turn, businesses.size(), EXTORT_TURNS):
+		var b = businesses[i]
+		if counts.has(b) or b.is_settled():
+			continue
+		b.update_extortion(delta * EXTORT_TURNS, nobody, teams, no_power)
+	for u in crew:
 		var b = u.inside
 		if b != null and not b.contested and b.owner_family >= 0 and teams[b.owner_family] == teams[u.family] and b.control >= 99.9:
 			u.leave_building()
@@ -2838,6 +2951,7 @@ func _do_takeover(family: int, index: int) -> String:
 	if err == "":
 		pay_legal(family, b.takeover_cost())
 		b.take_over(family)
+		_tally = {}
 	return err
 
 

@@ -2,11 +2,30 @@ extends Control
 ## Whole-city overview. Click or drag on it to move the camera.
 
 var main: Node
+## The city (800 or so shops) is only redrawn a few times a second; people,
+## pings and the camera box sit on a layer of their own drawn every frame.
+const CITY_REDRAW := 0.25
+var _dots: Control
+var _city_timer := 0.0
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
+	_dots = Control.new()
+	_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dots.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dots.draw.connect(_draw_dots)
+	add_child(_dots)
+
+
+## Called by the HUD every frame.
+func refresh(delta: float) -> void:
+	_city_timer -= delta
+	if _city_timer <= 0.0:
+		_city_timer = CITY_REDRAW
+		queue_redraw()
+	_dots.queue_redraw()
 
 
 func _to_map(p: Vector2) -> Vector2:
@@ -69,23 +88,27 @@ func _draw() -> void:
 		draw_rect(box, GameData.FAMILY_COLORS[k.launderer] if k.launderer >= 0 else Color(0.2, 0.55, 0.25))
 		draw_rect(box, Color(1.0, 0.9, 0.4), false, 1.0)
 		draw_string(font, bc + Vector2(-3, 4), "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 0.95, 0.6))
+
+
+func _draw_dots() -> void:
+	var d := _dots
 	for c in main.police.cops():
-		draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
+		d.draw_rect(Rect2(_to_map(c.position) - Vector2(1, 1), Vector2(2, 2)), Color(0.6, 0.75, 1.0))
 	for u in main.get_units():
 		if u.is_inside() and main.is_enemy(main.local_family, u.family):
 			continue  # rivals inside a building are out of sight
 		if not main.can_see(main.local_family, u):
 			continue
-		draw_rect(Rect2(_to_map(u.position) - Vector2(1.5, 1.5), Vector2(3, 3)), GameData.FAMILY_COLORS[u.family].lightened(0.45))
+		d.draw_rect(Rect2(_to_map(u.position) - Vector2(1.5, 1.5), Vector2(3, 3)), GameData.FAMILY_COLORS[u.family].lightened(0.45))
 		if u.is_wanted():
-			draw_arc(_to_map(u.position), 4.0, 0.0, TAU, 10, Color(0.95, 0.25, 0.2), 1.0)
+			d.draw_arc(_to_map(u.position), 4.0, 0.0, TAU, 10, Color(0.95, 0.25, 0.2), 1.0)
 	for pg in main.pings:
 		var col: Color = GameData.FAMILY_COLORS[pg["family"]].lightened(0.5)
-		draw_arc(_to_map(pg["pos"]), 4.0 + fmod(pg["age"], 1.0) * 10.0, 0.0, TAU, 16, col, 2.0)
+		d.draw_arc(_to_map(pg["pos"]), 4.0 + fmod(pg["age"], 1.0) * 10.0, 0.0, TAU, 16, col, 2.0)
 	var cam: Camera2D = main.camera
 	var view := get_viewport_rect().size / cam.zoom
-	draw_rect(Rect2(_to_map(cam.position - view / 2.0), _to_map(view)), Color.WHITE, false, 1.0)
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.4, 0.4, 0.42), false, 2.0)
+	d.draw_rect(Rect2(_to_map(cam.position - view / 2.0), _to_map(view)), Color.WHITE, false, 1.0)
+	d.draw_rect(Rect2(Vector2.ZERO, size), Color(0.4, 0.4, 0.42), false, 2.0)
 
 
 func _gui_input(event: InputEvent) -> void:

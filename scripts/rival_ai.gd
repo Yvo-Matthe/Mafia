@@ -249,7 +249,13 @@ func _expand(hq) -> void:
 		if all_in > 0:  # an easy family just waits for something to free up
 			main.issue_attack_move(idle, enemy_hq.position if enemy_hq != null else _scout_spot())
 		return
-	targets.sort_custom(func(a, b): return _score(a, origin) > _score(b, origin))
+	# Score each business once: scoring inside the sort's compare ran it tens
+	# of thousands of times on the big map and froze the game for a moment.
+	var scored := []
+	for b in targets:
+		scored.append([_score(b, origin), b])
+	scored.sort_custom(func(a, b): return a[0] > b[0])
+	targets = scored.map(func(e): return e[1])
 
 	var crews := []
 	for i in range(0, idle.size(), crew_size):

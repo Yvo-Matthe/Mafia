@@ -64,7 +64,7 @@ func _find_target(reach: float):
 	# A stealthy gangster has to come closer before a cop spots him.
 	if _is_valid_target(quarry) and position.distance_to(quarry.position) < maxf(reach, GameData.cop_sight_vs(quarry.skill(GameData.STEALTH))):
 		return quarry
-	for u in main.get_units():
+	for u in main.wanted_units():
 		if not _is_valid_target(u):
 			continue
 		var dist: float = position.distance_to(u.position)

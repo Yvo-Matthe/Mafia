@@ -55,6 +55,8 @@ var _detour := 0.0
 var _auto_target := false
 var _auto_anchor := Vector2.ZERO
 var _cooldown := 0.0
+const SCAN_EVERY := 0.2  # seconds between looks round for an enemy
+var _scan := 0.0
 var _flash := 0.0
 var _shot_time := 0.0
 var _shot_to := Vector2.ZERO
@@ -494,7 +496,11 @@ func _physics_process(delta: float) -> void:
 		attack_target = null
 	if attack_target != null and _auto_target and position.distance_to(_auto_anchor) > leash:
 		attack_target = null
-	if attack_target == null and (not has_move_order or attack_move):
+	_scan -= delta
+	if attack_target == null and (not has_move_order or attack_move) and _scan <= 0.0:
+		# Looking round for trouble a few times a second is plenty, and with
+		# everyone doing it every tick the big map slowed right down.
+		_scan = SCAN_EVERY * randf_range(0.8, 1.2)
 		var enemy = _find_target(attack_range() + GameData.aggro_range(skill(GameData.EYES)))
 		if enemy != null:
 			_acquire(enemy)
@@ -615,7 +621,7 @@ func _steer(want: Vector2, dist: float, delta: float, goal: Vector2) -> Vector2:
 ## isn't where we are going anyway.
 func _blocked_ahead(dir: Vector2, goal: Vector2) -> bool:
 	var to_goal := position.distance_to(goal)
-	for other in main.walkers():
+	for other in main.walkers_near(position, radius + 12.0 + GameData.DODGE_LOOK):
 		if other == self or other == attack_target or other.is_inside():
 			continue
 		if other.walking and other.heading.dot(dir) > 0.5:
