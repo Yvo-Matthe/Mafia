@@ -22,6 +22,8 @@ var match_seed := 0
 var difficulty := 1
 ## Computer family difficulty, an index into GameData.AI_LEVELS.
 var ai_level := GameData.DEFAULT_AI_LEVEL
+## Index into GameData.EARNINGS_VIEWS: 1 = earnings hidden until scouted.
+var earnings_view := GameData.DEFAULT_EARNINGS_VIEW
 ## Index into GameData.MAP_SIZES.
 var map_size := GameData.DEFAULT_MAP_SIZE
 ## Index into GameData.CLOCK_SPEEDS.
@@ -149,3 +151,8 @@ static func clean_win_rules(r) -> Dictionary:
 	for i in mini(r["target"].size(), GameData.WIN_CONDITIONS.size()):
 		out["target"][i] = maxi(1, int(r["target"][i])) if i != GameData.WIN_LAST else 0
 	return out
+
+
+## Whether buildings hide what they earn until our crew scouts them.
+func earnings_hidden() -> bool:
+	return earnings_view == 1
