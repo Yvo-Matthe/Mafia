@@ -21,6 +21,7 @@ var _start: Button
 var _difficulty: OptionButton
 var _ai_level: OptionButton
 var _map_size: OptionButton
+var _earnings_view: OptionButton
 var _clock_speed: OptionButton
 ## One row per way to win: [CheckButton, OptionButton or null].
 var _win_rows: Array = []
@@ -193,6 +194,17 @@ func _build() -> void:
 		Net.map_size = idx
 		_sync_lobby())
 	map_row.add_child(_map_size)
+	_label(map_row, "   Building income", 16, Color(0.85, 0.85, 0.9)).custom_minimum_size = Vector2(150, 0)
+	_earnings_view = OptionButton.new()
+	for v in GameData.EARNINGS_VIEWS:
+		_earnings_view.add_item(v["name"])
+		_earnings_view.set_item_tooltip(_earnings_view.item_count - 1, v["tip"])
+	_earnings_view.tooltip_text = "Whether you can see what each building earns.\n" + "\n".join(
+		GameData.EARNINGS_VIEWS.map(func(v): return "%s: %s" % [v["name"], v["tip"]]))
+	_earnings_view.item_selected.connect(func(idx):
+		Net.earnings_view = idx
+		_sync_lobby())
+	map_row.add_child(_earnings_view)
 	_build_win_rows()
 	_lobby_status = _label(_lobby_box, "", 15, Color(1.0, 0.9, 0.6))
 	_lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -345,6 +357,8 @@ func _refresh_lobby() -> void:
 	_clock_speed.disabled = not _can_edit()
 	_map_size.select(Net.map_size)
 	_map_size.disabled = not _can_edit()
+	_earnings_view.select(Net.earnings_view)
+	_earnings_view.disabled = not _can_edit()
 	_refresh_win_rows()
 	var err := _setup_error()
 	_start.visible = _can_edit()
@@ -462,11 +476,12 @@ func _set_team(i: int, team: int) -> void:
 func _sync_lobby() -> void:
 	_refresh_lobby()
 	if Net.mode == Net.Mode.HOST:
-		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size)
+		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _lobby_sync(slots: Array, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int) -> void:
+func _lobby_sync(slots: Array, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int, earnings_view: int) -> void:
+	Net.earnings_view = clampi(earnings_view, 0, GameData.EARNINGS_VIEWS.size() - 1)
 	Net.slots = slots
 	Net.map_size = map_size
 	Net.win_rules = Net.clean_win_rules(win_rules)
@@ -481,13 +496,14 @@ func _on_start() -> void:
 		return
 	var match_seed := randi()
 	if Net.mode == Net.Mode.HOST:
-		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size)
+		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view)
 	else:
-		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size)
+		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view)
 
 
 @rpc("authority", "call_local", "reliable")
-func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int) -> void:
+func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int, earnings_view: int) -> void:
+	Net.earnings_view = clampi(earnings_view, 0, GameData.EARNINGS_VIEWS.size() - 1)
 	Net.slots = slots
 	Net.map_size = map_size
 	Net.win_rules = Net.clean_win_rules(win_rules)
@@ -548,6 +564,8 @@ func _apply_slot_args(args: PackedStringArray) -> void:
 			Net.difficulty = clampi(int(a.trim_prefix("--difficulty=")), 0, GameData.DIFFICULTIES.size() - 1)
 		elif a.begins_with("--map-size="):
 			Net.map_size = clampi(int(a.trim_prefix("--map-size=")), 0, GameData.MAP_SIZES.size() - 1)
+		elif a == "--earnings-hidden":
+			Net.earnings_view = 1
 		elif a.begins_with("--ai-level="):
 			Net.ai_level = clampi(int(a.trim_prefix("--ai-level=")), 0, GameData.AI_LEVELS.size() - 1)
 		elif a.begins_with("--win="):

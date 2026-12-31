@@ -112,6 +112,19 @@ func income_for(f: int) -> int:
 	return total
 
 
+## Takings of the buildings this screen knows the earnings of, and how many
+## it doesn't (with "Building income: Hidden until scouted").
+func known_takings() -> Array:
+	var total := 0
+	var unknown := 0
+	for b in businesses:
+		if b.earnings_shown():
+			total += b.hourly_takings()
+		else:
+			unknown += 1
+	return [total, unknown]
+
+
 func total_takings() -> int:
 	var total := 0
 	for b in businesses:

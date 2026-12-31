@@ -35,6 +35,9 @@ var seen_owner := GameData.NEUTRAL
 var seen_status := Status.FREE
 ## One of our crew is close enough to see what's going on here right now.
 var in_view := false
+## With "Building income: Hidden until scouted", whether this screen's team
+## has had a gangster close enough to find out what the building earns.
+var earnings_known := false
 var highlighted := false:
 	set(v):
 		if v != highlighted:
@@ -112,6 +115,23 @@ func observe(visible: bool) -> bool:
 	if changed:
 		queue_redraw()
 	return changed
+
+
+## Whether this screen may see what the building earns: always, unless the
+## lobby hid earnings and none of our crew has scouted it (our team's own
+## buildings and the ones we're leaning on always show).
+func earnings_shown() -> bool:
+	return main == null or not Net.earnings_hidden() or earnings_known \
+		or _ours(owner_family) or _ours(control_family)
+
+
+## Our crew found out what it earns. Returns true the first time.
+func learn_earnings() -> bool:
+	if earnings_known:
+		return false
+	earnings_known = true
+	queue_redraw()
+	return true
 
 
 ## What it pays a protecting family per hour (at the current money pace).
@@ -387,7 +407,9 @@ func _draw() -> void:
 	draw_string(font, Vector2(body.position.x, top + 30.0), owner_name, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text)
 	draw_string(font, Vector2(body.position.x, top + 43.0), info["name"], HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 11, text.darkened(0.15))
 	var tag := "$%d/h" % hourly_takings()
-	if who != GameData.NEUTRAL:
+	if not earnings_shown():
+		tag = "$?/h"
+	elif who != GameData.NEUTRAL:
 		tag = "$%d / %d" % [protection() if how != Status.OWNED else hourly_takings(), hourly_takings()]
 	draw_string(font, Vector2(body.position.x, top + 58.0), tag, HORIZONTAL_ALIGNMENT_CENTER, body.size.x, 12, Color(0.95, 0.85, 0.4))
 

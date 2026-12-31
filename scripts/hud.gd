@@ -1105,7 +1105,9 @@ func _refresh_territory() -> void:
 			boss = GameData.FAMILY_SHORT[d.shown_controller]
 			boss_col = GameData.FAMILY_COLORS[d.shown_controller].lightened(0.3)
 		_label(_territory_grid, 15, boss_col).text = boss
-		_label(_territory_grid, 15).text = "%d  ($%d takings)" % [d.businesses.size(), d.total_takings()]
+		var known: Array = d.known_takings()
+		_label(_territory_grid, 15).text = "%d  ($%d takings)" % [d.businesses.size(), known[0]] if known[1] == 0 \
+			else "%d  ($%d+ takings, %d unscouted)" % [d.businesses.size(), known[0], known[1]]
 		var held: int = d.held_by(p)
 		var owned: int = d.owned_by(p)
 		total_ours += held
@@ -1608,6 +1610,9 @@ func _update_business_panel() -> void:
 		"%s in %s, %s" % [b.type_name(), main.districts[b.district].district_name, b.status_text()],
 		"Takings $%d/h · protection $%d/h · buy-out $%d" % [b.hourly_takings(), b.protection(), b.takeover_cost(p)],
 	]
+	if not b.earnings_shown():
+		lines[1] = "Takings $?/h · protection $?/h · buy-out $?"
+		lines.append("Send crew close by to find out what it earns (a Lookout can tell from a block away)")
 	for ch in main.police.chiefs:
 		if ch.home_business == b and ch.hp > 0.0 and ch.home_known_by(p):
 			lines.append("%s of the %s lives upstairs (%s)" % [main.police.precincts[ch.precinct]["chief"], main.police.precincts[ch.precinct]["name"], ch.activity()])

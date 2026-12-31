@@ -102,6 +102,7 @@ var end_score: Array = []
 var _bank_test := "--bank-test" in OS.get_cmdline_user_args()
 var _politics_test := "--politics-test" in OS.get_cmdline_user_args()
 var _den_test := "--den-test" in OS.get_cmdline_user_args()
+var _earnings_test := "--earnings-test" in OS.get_cmdline_user_args()
 var _pause_test := "--pause-test" in OS.get_cmdline_user_args()
 var _hq_pick_test := "--hq-pick-test" in OS.get_cmdline_user_args()
 ## --guard-test=N: N of our crew guard a building, 3 rivals come to take it.
@@ -254,8 +255,11 @@ func _ready() -> void:
 	if loaded and save.has("seed"):
 		Net.match_seed = int(save["seed"])  # same HQ buildings, same business list
 	if loaded:
+		if Net.autoplay:
+			print("AUTOPLAY: loaded earnings view %s, %d buildings scouted" % [save.get("earnings_view"), save.get("earnings_known", []).size()])
 		Net.difficulty = clampi(int(save.get("difficulty", Net.difficulty)), 0, GameData.DIFFICULTIES.size() - 1)
 		Net.ai_level = clampi(int(save.get("ai_level", Net.ai_level)), 0, GameData.AI_LEVELS.size() - 1)
+		Net.earnings_view = clampi(int(save.get("earnings_view", 0)), 0, GameData.EARNINGS_VIEWS.size() - 1)
 		Net.map_size = int(save.get("map_size", GameData.DEFAULT_MAP_SIZE))  # saves before map sizes were Large
 	GameData.set_map_size(Net.map_size)
 	GameData.apply_styles(Net.slots)
@@ -615,6 +619,26 @@ func _update_business_view(units: Array, sight: float) -> void:
 	_in_view = now.keys()
 	for d in touched:
 		districts[d].recompute_view()
+	if Net.earnings_hidden():
+		_scout_earnings(units)
+
+
+## "Building income: Hidden until scouted": our team's gangsters learn what
+## the buildings round them earn; a Lookout from much further away.
+func _scout_earnings(units: Array) -> void:
+	if local_family < 0:
+		return
+	for u in units:
+		if teams[u.family] != teams[local_family]:
+			continue
+		var reach: float = GameData.EARNINGS_SCOUT_LOOKOUT if Police.is_lookout(u) else GameData.EARNINGS_SCOUT
+		var lo: Vector2 = u.position - Vector2(reach, reach)
+		var hi: Vector2 = u.position + Vector2(reach, reach)
+		for gy in range(int(lo.y / GRID_CELL), int(hi.y / GRID_CELL) + 1):
+			for gx in range(int(lo.x / GRID_CELL), int(hi.x / GRID_CELL) + 1):
+				for b in _business_grid.get(Vector2i(gx, gy), []):
+					if not b.earnings_known and b.distance_to(u.position) <= reach:
+						b.learn_earnings()
 
 
 # --- The newspaper -------------------------------------------------------------
@@ -1704,6 +1728,41 @@ func _step_ally_test() -> void:
 ## Test switch (--den-test): hands the first family a whole district, the
 ## richest and the poorest block it can find, and compares a Numbers Den with
 ## a Gambling Den on each (runners, high rollers), then draws nights of luck.
+## --earnings-test (with --earnings-hidden): a Thug learns only the
+## buildings right by him, a Lookout a whole block round him.
+func _run_earnings_test() -> void:
+	_earnings_test = false
+	var lf := local_family
+	var shown := func(): return businesses.filter(func(b): return b.earnings_shown()).size()
+	print("AUTOPLAY: earnings test: hidden %s, %d of %d buildings show earnings at the start" % [Net.earnings_hidden(), shown.call(), businesses.size()])
+	# Pick an unscouted building far from everyone.
+	var target = null
+	for b in businesses:
+		if not b.earnings_shown() and b.owner_family == GameData.NEUTRAL:
+			target = b
+			break
+	if target == null:
+		print("AUTOPLAY: earnings test: nothing hidden to scout")
+		return
+	var before: int = shown.call()
+	var thug = spawn_unit(lf, "thug", target.door())
+	await get_tree().create_timer(0.5).timeout
+	print("AUTOPLAY: earnings test: thug at %s's door -> shows %s, %d new buildings known" % [target.business_name, target.earnings_shown(), shown.call() - before])
+	thug.queue_free()
+	var far = null
+	for b in businesses:
+		if not b.earnings_shown() and b.owner_family == GameData.NEUTRAL and b.center().distance_to(target.center()) > 1500.0:
+			far = b
+			break
+	before = shown.call()
+	var lk = spawn_unit(lf, "lookout", far.door())
+	await get_tree().create_timer(0.5).timeout
+	print("AUTOPLAY: earnings test: lookout at %s's door -> shows %s, %d new buildings known" % [far.business_name, far.earnings_shown(), shown.call() - before])
+	var err := save_to("quick")
+	print("AUTOPLAY: earnings test: quick save '%s', known %d" % [err, businesses.filter(func(b): return b.earnings_known).size()])
+	center_camera(far.center())
+
+
 func _run_den_test() -> void:
 	_den_test = false
 	var f: int = active_families()[0]
@@ -2483,6 +2542,8 @@ func _physics_process(delta: float) -> void:
 		_start_bank_test()
 	if autoplay and _politics_test and match_time >= 8.0:
 		_run_politics_test()
+	if autoplay and _earnings_test and match_time >= 3.0:
+		_run_earnings_test()
 	if autoplay and _den_test and match_time >= 3.0:
 		_run_den_test()
 	if autoplay and _cop_intel_test and match_time >= 5.0:
@@ -4218,6 +4279,8 @@ func make_save() -> Dictionary:
 		"win_rules": Net.win_rules.duplicate(true),
 		"difficulty": Net.difficulty,
 		"ai_level": Net.ai_level,
+		"earnings_view": Net.earnings_view,
+		"earnings_known": range(businesses.size()).filter(func(i): return businesses[i].earnings_known),
 		"map_size": Net.map_size,
 		"business_count": businesses.size(),
 		"match_time": match_time,
@@ -4311,6 +4374,9 @@ func _apply_save(s: Dictionary) -> void:
 		for k in hq_shops.size():
 			var b = businesses[businesses.size() - hq_shops.size() + k]
 			print("AUTOPLAY: loaded %s HQ lot as %s, owner %d status %d" % [GameData.FAMILY_SHORT[hq_shops[k]], b.business_name, b.owner_family, b.status])
+	for i in s.get("earnings_known", []):
+		if int(i) < businesses.size():
+			businesses[int(i)].earnings_known = true
 	for d in districts:
 		d.recompute()
 	var lots: Array = s.get("lots", [])

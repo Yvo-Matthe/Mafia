@@ -209,6 +209,10 @@ static func money_text() -> String:
 	t += "- Your HQ washes %s an hour, and every business you own outright %s more. They keep %s.\n" % [_m(GameData.hourly(GameData.HQ_LAUNDER)), _m(GameData.hourly(GameData.FRONT_LAUNDER)), _pct(GameData.FRONT_LAUNDER_CUT)]
 	t += "- Buy a bank's manager for %s and he washes %s an hour straight into your account there, keeping %s. A rival who wants him must pay %s.\n\n" % [_m(GameData.BANK_DEAL_COST), _m(GameData.hourly(GameData.BANK_LAUNDER)), _pct(GameData.BANK_LAUNDER_CUT), _m(GameData.BANK_DEAL_COST * GameData.BANK_STEAL_FACTOR)]
 
+	t += _h("What buildings earn")
+	t += "- Each building shows its takings an hour ($X/h), or what it pays its family and its full takings ($X / Y).\n"
+	t += "- With the lobby setting [b]Building income: Hidden until scouted[/b], a building shows $?/h until one of your gangsters has been close by. A [b]Lookout[/b] finds out from about a block away. Your own buildings always show.\n"
+
 	t += _h("The Treasury")
 	t += "Holding more than %s of dirty cash is risky: every game hour there is a %s chance that Treasury agents seize %s of it. Paying the police chief of your HQ's precinct keeps them away. Launder it or spend it before it piles up.\n" % [_m(GameData.DIRTY_SAFE), _pct(GameData.SEIZE_CHANCE * GameData.econ), _pct(GameData.SEIZE_SHARE)]
 	return t

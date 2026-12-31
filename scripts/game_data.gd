@@ -1081,6 +1081,17 @@ const AI_LEVELS := [
 ]
 const DEFAULT_AI_LEVEL := 1
 
+## Lobby choice: whether every building shows what it earns, or only once
+## one of our gangsters has been close enough to find out (the computer
+## families always know).
+const EARNINGS_VIEWS := [
+	{"name": "Shown", "tip": "Every building shows what it earns an hour."},
+	{"name": "Hidden until scouted", "tip": "A building's earnings show as $? until one of your gangsters has been close by. A Lookout finds out from much further away."},
+]
+const DEFAULT_EARNINGS_VIEW := 0
+const EARNINGS_SCOUT := 110.0  # any gangster this close learns what a building earns
+const EARNINGS_SCOUT_LOOKOUT := 360.0  # a Lookout reads it from about a block away
+
 const AI_GIFT_RICH := 2500  # a computer ally with this much helps out...
 const AI_GIFT_POOR := 300  # ...an ally down to this much
 const AI_GIFT_EVERY := 60.0  # at most once a minute
