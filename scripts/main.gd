@@ -123,7 +123,12 @@ var _hq_burn_test := 1 if "--hq-burn-test" in OS.get_cmdline_user_args() else 0
 var _hq_burn_shop = null
 ## Test switch (--racketeer-test): the first family gets a whole block with a
 ## Gambling Den near its HQ; its racketeer, the startup and a raid are logged.
-var _racketeer_test := "--racketeer-test" in OS.get_cmdline_user_args()
+var _racketeer_test: bool = "--racketeer-test" in OS.get_cmdline_user_args() or "--racketeer-test=lost" in OS.get_cmdline_user_args()
+## --racketeer-test=lost: instead of a raid, a rival takes one building of the
+## block once the racket runs, which must stop it and put the racketeer outside.
+var _racketeer_lost_test := "--racketeer-test=lost" in OS.get_cmdline_user_args()
+var _racketeer_broke_at := -1.0
+var _racketeer_worker = null
 ## Test switch (--mode-test): small set pieces far from everyone, one per
 ## attack mode, printing who picked a fight and who ran.
 var _mode_test := "--mode-test" in OS.get_cmdline_user_args()
@@ -3794,6 +3799,20 @@ func _run_racketeer_test() -> void:
 		print("AUTOPLAY: racketeer test: gambling den on lot %d, %.0f from the HQ: %s" % [best.index, best.center().distance_to(home), err if err != "" else "ok"])
 		return
 	var l = _racketeer_lot
+	if _racketeer_lost_test:
+		if _racketeer_broke_at < 0.0 and l.staffed and l.startup >= 0.2:
+			_racketeer_broke_at = match_time
+			_racketeer_worker = l.worker
+			l.ring[3].set_owner_family(1, Business.Status.OWNED)
+			print("AUTOPLAY: racketeer test: the %ss took one building of the block at startup 20%%+" % GameData.FAMILY_SHORT[1])
+		elif _racketeer_broke_at >= 0.0 and match_time >= _racketeer_broke_at + 40.0:
+			var w = _racketeer_worker
+			var alive: bool = w != null and is_instance_valid(w)
+			print("AUTOPLAY: racketeer test (lost) done: lot staffed %s, running %s, income %d, holder %d; racketeer %s, on the street %s, in HQ %s, works_at %s" % [
+				l.staffed, l.is_running(), l.income_for(f), l.holder(), "alive" if alive else "gone",
+				alive and w.visible, alive and w.in_hq, alive and w.works_at != null])
+			get_tree().quit()
+		return
 	if not _racketeer_raided and l.staffed and l.startup >= 0.5:
 		_racketeer_raided = true
 		print("AUTOPLAY: racketeer test: sending a raid at startup %d%%: %s" % [roundi(l.startup * 100.0), police.start_raid(l)])
@@ -3815,7 +3834,12 @@ func on_work_started(u, l) -> void:
 ## Host side: a racketeer walked out because his family lost the block.
 func on_work_lost(u, l) -> void:
 	_tally.clear()
-	_tell_family(u.family, "We lost the block: %s walked out of the %s" % [u.display_name(), l.type_name()])
+	if autoplay:
+		print("AUTOPLAY: %s racketeer %s is back on the street: the block round lot %d was broken at %.0fs (racket %s, startup now %d%%)" % [
+			GameData.FAMILY_SHORT[u.family], u.display_name(), l.index, match_time, "running" if l.is_running() else "stopped", roundi(l.startup * 100.0)])
+	_tell_family(u.family, "We lost part of the block: the %s has stopped and %s is out on the street. Select him and right-click the HQ to get him to safety" % [
+		l.type_name(), u.display_name()])
+	_ping_family(u.family, u.position)
 
 
 func on_work_refused(u, _l, err: String) -> void:

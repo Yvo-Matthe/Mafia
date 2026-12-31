@@ -111,6 +111,11 @@ func _staff_rackets(hq) -> void:
 		if queued == 0 and hq.enqueue_error(GameData.RACKETEER_SLOT) == "":
 			hq.enqueue(GameData.RACKETEER_SLOT)
 		return
+	# Nothing to run (say the block was just broken): racketeers left standing
+	# on the street go home to the HQ, where rivals can't get at them.
+	for u in mine:
+		if u.works_at == null and u.work_target == null and not u.in_hq and not u.hq_bound and u.visible:
+			u.command_enter_hq()
 
 
 ## Medium and Hard families put hired guards in their best-earning buildings.
