@@ -1161,12 +1161,12 @@ func _tallies() -> Dictionary:
 		var f: int = d.controller
 		if f >= 0 and f < n:
 			dists[f] += 1
-			income[f]["bonus"] += GameData.hourly(d.bonus)
+			income[f]["bonus"] += GameData.earned(d.bonus)
 	for f in n:
 		for l in backlots:
 			income[f]["illegal"] += l.income_for(f)
 		if f < hqs.size() and hqs[f] != null and hqs[f].hp > 0.0:
-			income[f]["hq"] = GameData.hourly(GameData.HQ_INCOME)
+			income[f]["hq"] = GameData.earned(GameData.HQ_INCOME)
 		if city_hall != null:
 			income[f]["owned"] = roundi(income[f]["owned"] * city_hall.trade_mult(f))  # trade licence
 	_tally = {"held": held, "owned": owned, "districts": dists, "income": income, "by_district": by_district}
