@@ -43,10 +43,13 @@ const NEUTRAL := -1
 ## Family index used by the police. They belong to no team.
 const POLICE := MAX_FAMILIES
 
-const START_MONEY := 900  # no starting turf, so a little more cash
+const START_MONEY := 1500  # no starting turf: enough for one cheap thug and a little over
 ## Everything a family earns is paid out on the hour of the city clock (see
 ## CLOCK_SPEEDS for how long an hour lasts).
 const HQ_INCOME := 500  # paid every hour while the HQ stands
+## Everything a family earns per hour (HQ, protection, takings, rackets,
+## district bonuses) is multiplied by this: slows crew growth (Yvo, 2027-01-01).
+const INCOME_MULT := 0.8
 const POP_CAP := 30
 const QUEUE_MAX := 5
 
@@ -108,21 +111,21 @@ const UNIT_ORDER := ["lookout", "thug", "enforcer", "gunman"]
 const UNIT_KINDS := ["thug", "enforcer", "gunman", "lookout", "hitman", "boss", "guard", "racketeer"]
 const UNIT_TYPES := {
 	"thug": {
-		"name": "Thug", "letter": "T", "cost": 600, "build_time": 4.5,
+		"name": "Thug", "letter": "T", "cost": 900, "build_time": 4.5,
 		"hp": 80.0, "damage": 8.0, "range": 40.0, "cooldown": 0.8,
 		"speed": 115.0, "radius": 10.0, "spot": 150.0,
 		"role": "Cheap muscle for rackets",
 		"blurb": "Cheap street muscle. Good at leaning on businesses (often a good talker), weak in a gunfight.",
 	},
 	"enforcer": {
-		"name": "Enforcer", "letter": "E", "cost": 1200, "build_time": 7.5,
+		"name": "Enforcer", "letter": "E", "cost": 1800, "build_time": 7.5,
 		"hp": 230.0, "damage": 14.0, "range": 45.0, "cooldown": 1.0,
 		"speed": 82.0, "radius": 13.0, "spot": 130.0,
 		"role": "Tough, takes a beating",
 		"blurb": "A tough bodyguard with lots of health. Holds the line up close and protects the crew.",
 	},
 	"gunman": {
-		"name": "Gunman", "letter": "G", "cost": 1800, "build_time": 9.0,
+		"name": "Gunman", "letter": "G", "cost": 2700, "build_time": 9.0,
 		"hp": 70.0, "damage": 32.0, "range": 170.0, "cooldown": 1.6,
 		"speed": 95.0, "radius": 9.0, "spot": 260.0,
 		"role": "Shoots hard from range",
@@ -132,7 +135,7 @@ const UNIT_TYPES := {
 	# as anyone else and hits very hard, but not every shot lands (see
 	# hit_chance). Costs a fortune to hire and to keep.
 	"hitman": {
-		"name": "Hitman", "letter": "H", "cost": 6000, "build_time": 12.0,
+		"name": "Hitman", "letter": "H", "cost": 9000, "build_time": 12.0,
 		"hp": 110.0, "damage": 110.0, "range": 380.0, "cooldown": 3.5,
 		"speed": 100.0, "radius": 10.0, "spot": 340.0, "sniper": true,
 		"role": "Sniper for chiefs and bosses",
@@ -141,7 +144,7 @@ const UNIT_TYPES := {
 	# A sharp-eyed runner: weak in a fight, but picks rival gangsters out of
 	# the crowd from far off and finds hidden headquarters.
 	"lookout": {
-		"name": "Lookout", "letter": "L", "cost": 400, "build_time": 3.75,
+		"name": "Lookout", "letter": "L", "cost": 600, "build_time": 3.75,
 		"hp": 45.0, "damage": 4.0, "range": 35.0, "cooldown": 1.0,
 		"speed": 135.0, "radius": 9.0, "spot": 420.0,
 		"role": "Fast scout, spots rivals",
@@ -151,7 +154,7 @@ const UNIT_TYPES := {
 	# shoots rivals coming to the door from the windows and fights anyone who
 	# gets in. Never walks the street and takes no orders.
 	"guard": {
-		"name": "Guard", "letter": "D", "cost": 600, "build_time": 0.0,
+		"name": "Guard", "letter": "D", "cost": 900, "build_time": 0.0,
 		"hp": 120.0, "damage": 12.0, "range": 110.0, "cooldown": 1.0,
 		"speed": 0.0, "radius": 10.0, "spot": 150.0,
 		"role": "Hired to guard one building",
@@ -161,7 +164,7 @@ const UNIT_TYPES := {
 	# walks there and goes in. Carries no gun and never fights, so he needs
 	# protecting on the way; a police raid takes him to jail.
 	"racketeer": {
-		"name": "Racketeer", "letter": "R", "cost": 720, "build_time": 4.5,
+		"name": "Racketeer", "letter": "R", "cost": 1080, "build_time": 4.5,
 		"hp": 60.0, "damage": 0.0, "range": 0.0, "cooldown": 1.0,
 		"speed": 105.0, "radius": 9.0, "spot": 140.0, "unarmed": true,
 		"role": "Runs a racket, can't fight",
@@ -220,6 +223,11 @@ static func set_econ(clock_speed: float) -> void:
 ## A per-hour (or per-day) amount at the current money pace; never below 1.
 static func hourly(v: float) -> int:
 	return 0 if v <= 0.0 else maxi(1, roundi(v * econ))
+
+
+## An hourly earning (income, not a cost) at the current money pace.
+static func earned(v: float) -> int:
+	return hourly(v * INCOME_MULT)
 
 
 ## Chiefs walk to work and home at most this many game hours; on a fast clock
@@ -779,9 +787,9 @@ const SKILL_MAX := 5  # cap for hiring and training
 const SPECIAL_LEVEL := 7  # a specialist's signature skill
 
 ## Hiring price: the type's base cost plus this much per skill at each level,
-## so one 5 costs far more than two 3s. A 1/1/1/1 thug costs $600; a
-## 5/5/5/5 gunman about $6,300. (4x the old prices, Yvo 2026-12-31.)
-const SKILL_PRICE := [0, 0, 120, 320, 640, 1120]
+## so one 5 costs far more than two 3s. A 1/1/1/1 thug costs $900; a
+## 5/5/5/5 gunman about $9,400. (6x the 2026 prices, Yvo asked 2027-01-01.)
+const SKILL_PRICE := [0, 0, 180, 480, 960, 1680]
 ## Which skills each type tends to be good at (rolled with an extra die).
 const TYPE_TALENTS := {
 	"thug": [TALK],
@@ -830,7 +838,7 @@ const SPECIALIST_HP := 1.25  # specialists are tougher too
 ## (and better-trained) gangsters cost more to keep. Specialists draw extra.
 ## A family that can't pay everyone pays the cheapest first; each unpaid
 ## gangster may walk out.
-const WAGE_SHARE := 0.4  # was 0.8 before prices went 4x: wages are 2x the old ones
+const WAGE_SHARE := 0.27  # was 0.8 before prices went 6x: wages are 2x the old ones
 const SPECIALIST_WAGE := 1.5
 const QUIT_CHANCE := 0.5  # per unpaid gangster
 

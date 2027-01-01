@@ -105,7 +105,7 @@ func recompute() -> bool:
 func income_per_hour() -> int:
 	if kind == "":
 		return 0
-	var base := GameData.hourly(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult() * kind_mult())
+	var base := GameData.earned(GameData.ILLEGAL_TYPES[kind]["income"] * wealth * supply_mult() * kind_mult())
 	var staff := staff_mult()
 	if staff < 0.0:
 		return roundi(base * staff)  # startup costs are the same, lucky night or not

@@ -136,13 +136,13 @@ func learn_earnings() -> bool:
 
 ## What it pays a protecting family per hour (at the current money pace).
 func protection() -> int:
-	return GameData.hourly(takings * GameData.PROTECTION_SHARE)
+	return GameData.earned(takings * GameData.PROTECTION_SHARE)
 
 
 ## What it pays its owner per hour (at the current money pace). `takings`
 ## itself is the base value, which also sets the buy-out price.
 func hourly_takings() -> int:
-	return GameData.hourly(takings)
+	return GameData.earned(takings)
 
 
 ## What buying it out costs family f (a building permit makes it cheaper).
