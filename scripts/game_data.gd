@@ -50,6 +50,14 @@ const HQ_INCOME := 500  # paid every hour while the HQ stands
 ## Everything a family earns per hour (HQ, protection, takings, rackets,
 ## district bonuses) is multiplied by this: slows crew growth (Yvo, 2027-01-01).
 const INCOME_MULT := 0.8
+## Controlling a district pays its bonus times this (on top of INCOME_MULT):
+## 1.5 x 0.8 = 1.2x the bonus before 2027-01-01 (Yvo asked for a bit more).
+const DISTRICT_BONUS_MULT := 1.5
+
+
+## A district's hourly bonus for its controller at the current money pace.
+static func district_bonus(bonus: float) -> int:
+	return earned(bonus * DISTRICT_BONUS_MULT)
 const POP_CAP := 30
 const QUEUE_MAX := 5
 

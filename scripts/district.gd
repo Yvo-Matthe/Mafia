@@ -108,7 +108,7 @@ func income_for(f: int) -> int:
 		if b.owner_family == f:
 			total += b.income()
 	if controller == f:
-		total += GameData.earned(bonus)
+		total += GameData.district_bonus(bonus)
 	return total
 
 

@@ -1118,7 +1118,7 @@ func _refresh_territory() -> void:
 				rivals.append("%s %d" % [GameData.FAMILY_SHORT[f], d.shown_held_by(f)])
 		_label(_territory_grid, 14, Color(0.85, 0.7, 0.7)).text = ", ".join(rivals) if not rivals.is_empty() else "-"
 		_label(_territory_grid, 15, Color(0.95, 0.85, 0.4)).text = "$%d" % d.income_for(p)
-		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [GameData.earned(d.bonus), "  (ours)" if d.controller == p else ""]
+		_label(_territory_grid, 14, Color(0.8, 0.8, 0.8)).text = "$%d%s" % [GameData.district_bonus(d.bonus), "  (ours)" if d.controller == p else ""]
 	var parts: Dictionary = main.income_breakdown(p)
 	_territory_totals.text = "Protection $%d  +  Owned businesses $%d  +  Back-room rackets $%d  +  District bonuses $%d  +  Headquarters $%d  =  $%d per hour\nOnly owned businesses pay clean money ($%d). The rest is dirty: our fronts and %d bought bank(s) launder up to $%d of it an hour.\nBusinesses: %d of %d (%d owned)  ·  Whole blocks: %d (%d rackets)  ·  Districts run: %d of %d" % [
 		parts["protection"], parts["owned"], parts["illegal"], parts["bonus"], parts["hq"], main.income_of(p), main.clean_income_of(p), main.banks_of(p).size(), main.launder_capacity(p),

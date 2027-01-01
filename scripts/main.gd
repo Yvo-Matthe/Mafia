@@ -1161,7 +1161,7 @@ func _tallies() -> Dictionary:
 		var f: int = d.controller
 		if f >= 0 and f < n:
 			dists[f] += 1
-			income[f]["bonus"] += GameData.earned(d.bonus)
+			income[f]["bonus"] += GameData.district_bonus(d.bonus)
 	for f in n:
 		for l in backlots:
 			income[f]["illegal"] += l.income_for(f)
