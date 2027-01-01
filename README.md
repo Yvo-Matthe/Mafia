@@ -181,7 +181,7 @@ takes the racket too. Each family's home district starts with four whole
 blocks, so the first rackets can open after the first payday.
 
 **Districts.** Hold more than half the businesses in a district and you run
-it: it shows your colour and pays a district bonus ($200 to $500) every hour.
+it: it shows your colour and pays a district bonus ($300 to $750, before the 80% income cut) every hour.
 Families start with no turf, just their HQ and $1500. The **Territory** screen (Tab)
 lists every district with who runs it, your protected and owned businesses,
 rival holdings and what it earns you, plus a breakdown of your income.
