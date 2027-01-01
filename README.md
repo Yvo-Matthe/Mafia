@@ -191,19 +191,19 @@ Everything pays every hour on top of your HQ's base income ($500).
 
 | Unit | Cost | HP | Damage | Range | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Thug | $150 | 80 | 8 | short | Cheap and fast, good for grabbing blocks |
-| Enforcer | $300 | 230 | 14 | short | Slow, soaks damage |
-| Gunman | $450 | 70 | 32 | long | Fragile, hits hard from range |
-| Lookout | $100 | 45 | 4 | short | Weak, but spots rivals from far off |
-| Hitman | $1500 | 110 | 110 | very long (380) | The special: see below |
+| Thug | $600 | 80 | 8 | short | Cheap and fast, good for grabbing blocks |
+| Enforcer | $1200 | 230 | 14 | short | Slow, soaks damage |
+| Gunman | $1800 | 70 | 32 | long | Fragile, hits hard from range |
+| Lookout | $400 | 45 | 4 | short | Weak, but spots rivals from far off |
+| Hitman | $6000 | 110 | 110 | very long (380) | The special: see below |
 
 (Cost is the base price; better skills cost more on top.)
 
 **The hitman.** Next to the hiring board, every headquarters has one hitman
 offering his services (key **5**). He is a seasoned contract killer: every
 skill at least 3 and Shooting at least 4, whatever your reputation, so he
-costs $2000 or more to hire and draws one and a half times the usual wage,
-about $2500 a day. A family keeps one hitman at a time, and he can't be
+costs $8000 or more to hire and draws one and a half times the usual wage,
+about $5000 a day. A family keeps one hitman at a time, and he can't be
 promoted. He shoots from 380, more than twice as far as a gunman, and one
 hit kills most gangsters, but long shots don't always land: a Shooting 5
 hitman lands 85% of his shots up close and 45% at full range (Shooting 4:
