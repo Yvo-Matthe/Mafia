@@ -236,7 +236,7 @@ plates in its corners. The minimap shows the zones and their numbers, and the
 line above the minimap names the precinct under your mouse.
 
 **Bribes.** Click a police station (or a chief's house) and press **B** to
-put its chief on your payroll ($600) for a game day, plus 8 hours for every
+put its chief on your payroll ($1,800) for a game day, plus 8 hours for every
 Talk point of your best talker in that precinct (96 hours at most: Talk 3
 buys two days, a Fixer more than three). Press **N** (or tick the box in the panel)
 to keep him on the payroll: when the deal runs out, your family pays again by
@@ -249,7 +249,7 @@ Computer families pay off the chief when one of their gangsters is hunted.
 **City Hall: mayors, the governor and elections.** The precincts are grouped
 into wards of about four (Small map 1 ward, Medium 2, Large 3, Extra large 5),
 each with a mayor who works at City Hall by day and walks home at night, like
-the chiefs. Meet a mayor with one of your crew and pay him ($3,000, 48 hours
+the chiefs. Meet a mayor with one of your crew and pay him ($9,000, 48 hours
 plus Talk) and every precinct in his ward treats you as if its chief were
 paid: no arrests, no heat, no raids. The governor works at the State House
 across the block and covers the whole city in one deal (1.25 x a mayor for

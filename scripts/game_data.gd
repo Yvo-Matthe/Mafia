@@ -699,7 +699,7 @@ const JAIL_TIME := 60.0  # seconds an arrested gangster spends locked up
 const PRECINCT_SPAN := 2  # districts per precinct side
 static var PRECINCT_COLS := 4  # DISTRICT_COLS / PRECINCT_SPAN
 static var PRECINCT_ROWS := 3  # DISTRICT_ROWS / PRECINCT_SPAN
-const BRIBE_COST := 600
+const BRIBE_COST := 1800  # 3x the old 600 (Yvo, 2027-01-02: police bribes were too cheap)
 const OUTBID_FACTOR := 2  # buying a rival's chief costs this many times more
 const BRIBE_HOURS := 24.0  # game hours the chief stays bought...
 const BRIBE_HOURS_PER_TALK := 8.0  # ...plus this per Talk point of our best talker there
@@ -721,7 +721,7 @@ const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this
 # Permits are scaled the same way; tip-offs and campaign gifts are one-off
 # payments and are not.
 const WARD_SIZE := 4  # precincts per ward, about
-const MAYOR_BRIBE_COST := 3000
+const MAYOR_BRIBE_COST := 9000  # 3x too, so a mayor still costs more than a chief
 const MAYOR_HOURS := 48.0  # game hours a mayor stays bought, plus Talk hours as chiefs
 const MAYOR_HOURS_MAX := 120.0
 ## The governor costs this many times one mayor for every ward in the city.
