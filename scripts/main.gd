@@ -2683,6 +2683,18 @@ func _on_hour() -> void:
 	if int(clock_hours()) == GameData.LUCK_HOUR:
 		roll_luck()
 	if _state_test and is_authority:
+		if "--state-test=renew" in OS.get_cmdline_user_args():
+			if int(game_hours) == 1:
+				# test: the Morettis have the governor and keep paying; ward 0's mayor works for them too
+				for w in [-1, 0]:
+					var d: Dictionary = city_hall._deal(w)
+					d["payroll"] = 1
+					d["time_left"] = 1.5
+					city_hall.set_renew(w, 1, true)
+				money[1] += 20000
+			print("AUTOPLAY: state test renew: governor %s %.1f h renew %s, mayor 0 %s %.1f h renew %s, Moretti cash %d" % [
+				city_hall.governor["payroll"], city_hall.governor["time_left"], city_hall.governor["renew"],
+				city_hall.wards[0]["payroll"], city_hall.wards[0]["time_left"], city_hall.wards[0]["renew"], cash(1)])
 		if "--state-test=director" in OS.get_cmdline_user_args() and int(game_hours) == 3 and police.director().hp > 0.0:
 			police.director().take_damage(9999.0, null)  # test: no director for two days
 			print("AUTOPLAY: state test shot the director at hour %d" % int(game_hours))
@@ -3596,6 +3608,11 @@ func _do_city(f: int, action: String, arg: int) -> String:
 			if arg < 0 or arg >= backlots.size():
 				return "No such racket"
 			return city_hall.tip_off(f, backlots[arg])
+		"renew_on", "renew_off":
+			var err: String = city_hall.renew_error(arg, f)
+			if err == "":
+				city_hall.set_renew(arg, f, action == "renew_on")
+			return err
 	return "Unknown"
 
 
@@ -3616,6 +3633,10 @@ func request_city(action: String, arg: int) -> void:
 			hud.notify("We gave $%d to our man's campaign in %s" % [GameData.CAMPAIGN_STEP, city_hall.wards[arg]["name"]])
 		"tip":
 			hud.notify("We paid an informer to tip off the police about the %s %s" % [GameData.FAMILY_SHORT[backlots[arg].owner_family], backlots[arg].type_name()])
+		"renew_on", "renew_off":
+			hud.notify(("%s gets an envelope every time the deal runs out" if action == "renew_on" else "No more standing envelopes for %s") % city_hall.official_name(arg))
+			if not is_authority:
+				city_hall.set_renew(arg, local_family, action == "renew_on")  # shown at once; the host confirms
 	if is_authority:
 		_do_city(local_family, action, arg)
 	else:
@@ -3632,6 +3653,8 @@ func city_error(f: int, action: String, arg: int) -> String:
 			return city_hall.campaign_error(f, arg)
 		"tip":
 			return city_hall.tip_error(f, backlots[arg]) if arg >= 0 and arg < backlots.size() else "No such racket"
+		"renew_on", "renew_off":
+			return city_hall.renew_error(arg, f)
 	return "Unknown"
 
 
@@ -5279,6 +5302,10 @@ func bribe_selected() -> void:
 
 ## Turn the standing arrangement with the selected chief on or off.
 func toggle_renew_selected() -> void:
+	if selected_hall == "state" or (selected_hall == "hall" and selected_ward >= 0):
+		var w: int = -1 if selected_hall == "state" else selected_ward
+		request_city("renew_off" if city_hall._deal(w).get("renew", false) else "renew_on", w)
+		return
 	var i := selected_precinct
 	if i < 0 or game_over:
 		return

@@ -14,7 +14,7 @@ var main: Node
 var wards: Array = []
 ## precinct index -> ward index
 var ward_of: Array = []
-var governor := {"name": GameData.GOVERNORS[0], "payroll": GameData.NEUTRAL, "time_left": 0.0, "generation": 0, "vacant_left": 0.0}
+var governor := {"name": GameData.GOVERNORS[0], "payroll": GameData.NEUTRAL, "time_left": 0.0, "generation": 0, "vacant_left": 0.0, "renew": false}
 ## One Official per ward, then the governor last.
 var officials: Array = []
 ## Per family: {"trade": hours left, "build": hours left}
@@ -83,7 +83,7 @@ func _make_wards() -> void:
 			ward_of[i] = w
 		wards.append({
 			"name": "Ward %d" % (w + 1), "precincts": ps, "payroll": GameData.NEUTRAL, "time_left": 0.0,
-			"elected": false, "votes": GameData.per_family(0), "generation": 0, "vacant_left": 0.0,
+			"elected": false, "votes": GameData.per_family(0), "generation": 0, "vacant_left": 0.0, "renew": false,
 		})
 
 
@@ -233,6 +233,8 @@ func bribe(w: int, f: int) -> String:
 	var was: int = d["payroll"]
 	main.pay(f, bribe_cost(w, f))
 	d["time_left"] = bribe_hours(w, f)
+	if was != f:
+		d["renew"] = false
 	d["payroll"] = f
 	main.bribes += 1
 	main.week["bribes"] += 1
@@ -254,6 +256,7 @@ func on_official_killed(w: int, killer: int) -> void:
 	var was: int = d["payroll"]
 	d["payroll"] = GameData.NEUTRAL
 	d["time_left"] = 0.0
+	d["renew"] = false
 	if w >= 0:
 		d["elected"] = false
 	d["vacant_left"] = GameData.CHIEF_REPLACE_TIME
@@ -276,6 +279,7 @@ func on_cop_attacked(f: int, i: int) -> void:
 	if d["payroll"] == f and not d["elected"]:
 		d["payroll"] = GameData.NEUTRAL
 		d["time_left"] = 0.0
+		d["renew"] = false
 		main.city_note(f, "%s dropped us after we shot at his police" % official_name(ward_of[i]))
 
 
@@ -450,6 +454,7 @@ func _hold_elections() -> void:
 		d["votes"] = GameData.per_family(0)
 		d["elected"] = best >= 0
 		d["payroll"] = best
+		d["renew"] = false
 		d["time_left"] = term if best >= 0 else 0.0
 		var who := official_name(w)
 		var text := ("%s wins %s for the %ss with %d votes: their own man until the next election" % [who, d["name"], GameData.FAMILY_SHORT[best], best_v]) if best >= 0 \
@@ -459,6 +464,50 @@ func _hold_elections() -> void:
 			print("AUTOPLAY: election %s: %s" % [d["name"], text])
 	main.week["elections"] = main.week.get("elections", 0) + 1
 	queue_redraw()
+
+
+# --- Keep him on the payroll ------------------------------------------------------
+# Like a police chief, a mayor or the governor can be kept on the payroll:
+# when the deal runs out the envelope goes again on its own (no crew needed),
+# at RENEW_PRICE_FACTOR of the price, if the family has the money. An
+# elected mayor is ours until the next election anyway, so not for him.
+
+func renew_error(w: int, f: int) -> String:
+	if w >= wards.size() or f < 0:
+		return "No such office"
+	var d := _deal(w)
+	if d["payroll"] != f:
+		return "Pay %s first, then we can keep him on the payroll" % official_name(w)
+	if d.get("elected", false):
+		return "%s is our own man until the next election" % official_name(w)
+	return ""
+
+
+## Host side (and the asking client, to show it at once).
+func set_renew(w: int, f: int, on: bool) -> void:
+	if renew_error(w, f) == "":
+		_deal(w)["renew"] = on
+
+
+## Host side: a deal ran out with a standing arrangement. True if paid again.
+func _renew_deal(w: int) -> bool:
+	var d := _deal(w)
+	var f: int = d["payroll"]
+	if not d.get("renew", false) or d.get("elected", false) or official(w).hp <= 0.0:
+		return false
+	var cost := int(bribe_cost(w, f) * GameData.RENEW_PRICE_FACTOR)
+	if main.cash(f) < cost:
+		main.city_note(f, "We couldn't afford to keep %s on the payroll ($%d): the deal ran out" % [official_name(w), cost])
+		return false
+	main.pay(f, cost)
+	d["time_left"] = bribe_hours(w, f)
+	main.bribes += 1
+	main.score.add(f, "bribes")
+	main.score.add(f, "bribe_spent", cost)
+	main.city_note(f, "Our envelope reached %s again: $%d for another %d hours" % [official_name(w), cost, int(d["time_left"])])
+	if main.autoplay:
+		print("AUTOPLAY: %s renewed %s for $%d at %.0fs" % [GameData.FAMILY_SHORT[f], official_name(w), cost, main.match_time])
+	return true
 
 
 # --- Time ----------------------------------------------------------------------
@@ -478,8 +527,11 @@ func _physics_process(delta: float) -> void:
 				main.city_news("%s takes office as the new %s" % [official_name(w), "governor" if w < 0 else "mayor of %s" % d["name"]])
 		if d["payroll"] >= 0:
 			d["time_left"] -= hours
+			if d["time_left"] <= 0.0 and _renew_deal(w):
+				continue
 			if d["time_left"] <= 0.0:
 				var was: int = d["payroll"]
+				d["renew"] = false
 				d["payroll"] = GameData.NEUTRAL
 				d["elected"] = false if w >= 0 else d.get("elected", false)
 				d["time_left"] = 0.0
@@ -501,11 +553,11 @@ func _process(_delta: float) -> void:
 func pack() -> Array:
 	var ws := []
 	for d in wards:
-		ws.append([d["payroll"], d["time_left"], d["elected"], d["votes"].duplicate(), d["generation"], official(ws.size()).hp])
+		ws.append([d["payroll"], d["time_left"], d["elected"], d["votes"].duplicate(), d["generation"], official(ws.size()).hp, d["renew"]])
 	var ps := []
 	for p in permits:
 		ps.append([p["trade"], p["build"]])
-	return [ws, [governor["payroll"], governor["time_left"], governor["generation"], official(-1).hp], ps, tip_wait.duplicate()]
+	return [ws, [governor["payroll"], governor["time_left"], governor["generation"], official(-1).hp, governor["renew"]], ps, tip_wait.duplicate()]
 
 
 func unpack(data: Array) -> void:
@@ -520,11 +572,13 @@ func unpack(data: Array) -> void:
 		d["generation"] = int(e[4])
 		if e.size() > 5:
 			_set_hp(official(w), float(e[5]))
+		d["renew"] = bool(e[6]) if e.size() > 6 else false
 	governor["payroll"] = int(data[1][0])
 	governor["time_left"] = float(data[1][1])
 	if data[1].size() > 3:
 		governor["generation"] = int(data[1][2])
 		_set_hp(official(-1), float(data[1][3]))
+	governor["renew"] = bool(data[1][4]) if data[1].size() > 4 else false
 	for f in mini(data[2].size(), permits.size()):
 		permits[f]["trade"] = float(data[2][f][0])
 		permits[f]["build"] = float(data[2][f][1])

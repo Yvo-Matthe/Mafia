@@ -227,7 +227,8 @@ static func politics_text() -> String:
 	t += _h("Mayors and wards")
 	t += "The city's police precincts are grouped into [b]wards[/b] of about %d (Small map 1 ward, Medium 2, Large 3, Extra large 5). Each ward has a [b]mayor[/b]. He works at City Hall by day (in by 7:00, out after 19:00) and walks home at night, like a police chief.\n" % GameData.WARD_SIZE
 	t += "- Meet him with one of your crew and pay [b]%s[/b] (less with a good talker): for %d hours, plus %d per Talk point (most %d), the cops of every precinct in his ward leave your crew alone, add no heat for kills there and won't raid your rackets.\n" % [_m(GameData.MAYOR_BRIBE_COST * GameData.econ), int(GameData.MAYOR_HOURS), int(GameData.BRIBE_HOURS_PER_TALK), int(GameData.MAYOR_HOURS_MAX)]
-	t += "- A rival can buy him away for %d times the price. Shooting a cop in his ward ends your deal with him.\n\n" % GameData.OUTBID_FACTOR
+	t += "- A rival can buy him away for %d times the price. Shooting a cop in his ward ends your deal with him.\n" % GameData.OUTBID_FACTOR
+	t += "- [b]Keep paying[/b] (or [b]Keep him on the payroll[/b] for the governor and every police chief, the State Police chief too): when the deal runs out the envelope goes again on its own, if you have the money. An elected mayor is yours until the next election anyway.\n\n"
 	t += _h("The governor")
 	t += "He works at the [b]State House[/b], across the block from City Hall, and walks home at night too. One deal with him covers [b]every ward in the city[/b]: it costs %s times a mayor for every ward (%s on the Large map) and lasts %d hours plus Talk (most %d). With the State Police on, he keeps their troopers off you too.\n\n" % [_x(GameData.GOVERNOR_FACTOR), _m(GameData.MAYOR_BRIBE_COST * GameData.econ * GameData.GOVERNOR_FACTOR * 3), int(GameData.GOVERNOR_HOURS), int(GameData.GOVERNOR_HOURS_MAX)]
 	t += _h("Seeing them")

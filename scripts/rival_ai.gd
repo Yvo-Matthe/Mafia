@@ -555,6 +555,7 @@ func _politics() -> void:
 			and not d["elected"] and spare > ch.bribe_cost(w, family) * 2:
 		if ch.bribe_error(w, family) == "":
 			main._do_city(family, "bribe", w)
+			ch.set_renew(w, family, true)
 		else:
 			_send_runner(ch.official(w).position)
 		return
