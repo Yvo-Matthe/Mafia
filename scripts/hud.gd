@@ -1482,7 +1482,13 @@ func _fill_hall_box() -> void:
 		gift.text = "Campaign: give $%d" % GameData.CAMPAIGN_STEP
 		gift.pressed.connect(func(): main.request_city("campaign", ward))
 		row.add_child(gift)
-		_hall_rows.append([info, bribe, gift])
+		var keep := CheckButton.new()
+		keep.focus_mode = Control.FOCUS_NONE
+		keep.text = "Keep paying"
+		keep.tooltip_text = "Keep him on the payroll: pay again on its own when the deal runs out"
+		keep.toggled.connect(func(on): main.request_city("renew_on" if on else "renew_off", ward))
+		row.add_child(keep)
+		_hall_rows.append([info, bribe, gift, keep])
 	var head := _label(_hall_box, 14, Color(0.95, 0.85, 0.5))
 	head.text = "Permits (a week each, clean money):"
 	var prow := HBoxContainer.new()
@@ -1554,6 +1560,10 @@ func _update_hall_panel() -> void:
 		var e2: String = ch.campaign_error(p, w)
 		row[2].disabled = e2 != ""
 		row[2].tooltip_text = e2 if e2 != "" else "Votes in %s at the next election" % ch.wards[w]["name"]
+		var keep_ok: bool = ch.renew_error(w, p) == ""
+		if row[3].visible != keep_ok:
+			row[3].visible = keep_ok
+		row[3].set_pressed_no_signal(ch.wards[w].get("renew", false))
 	for k in _permit_buttons.size():
 		var kind: String = GameData.PERMIT_ORDER[k]
 		var info: Dictionary = GameData.PERMITS[kind]
@@ -1583,6 +1593,8 @@ func _update_state_panel() -> void:
 	_biz_button.disabled = err != ""
 	_biz_button.text = "%s: $%d for %d hours  [%s]" % ["Buy him away" if ch.governor["payroll"] >= 0 and ch.governor["payroll"] != p else "Bribe the governor", ch.bribe_cost(-1, p), int(ch.bribe_hours(-1, p)), Keys.hint("bribe")]
 	_biz_button.tooltip_text = err
+	_renew_button.visible = ch.renew_error(-1, p) == ""
+	_renew_button.set_pressed_no_signal(ch.governor.get("renew", false))
 
 
 func _update_business_panel() -> void:
@@ -1600,7 +1612,7 @@ func _update_business_panel() -> void:
 		_bank_row.visible = false
 	if showing != "hall":
 		_hall_box.visible = false
-	if showing != "precinct":
+	if showing != "precinct" and showing != "state":
 		_renew_button.visible = false
 	if showing != "business":
 		_guards_button.visible = false
