@@ -99,7 +99,14 @@ func match_slots() -> Array:
 	return out
 
 
+## Browsers can't open UDP sockets, so the web version has no online play.
+static func online_available() -> bool:
+	return not OS.has_feature("web")
+
+
 func host(port: int) -> Error:
+	if not online_available():
+		return ERR_UNAVAILABLE
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_server(port, MAX_CLIENTS)
 	if err != OK:
@@ -112,6 +119,8 @@ func host(port: int) -> Error:
 
 
 func join(address: String, port: int) -> Error:
+	if not online_available():
+		return ERR_UNAVAILABLE
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(address, port)
 	if err != OK:

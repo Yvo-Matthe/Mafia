@@ -88,7 +88,7 @@ func _build() -> void:
 	_buttons.append(_button(_main_box, "Load a saved game", _show_load.bind(true)))
 	_buttons.append(_button(_main_box, "Settings: controls and sound", _show_controls))
 
-	_label(_main_box, "Online, up to 4 players", 20, Color(0.92, 0.92, 0.92))
+	var online_title := _label(_main_box, "Online, up to 4 players", 20, Color(0.92, 0.92, 0.92))
 	var host_row := HBoxContainer.new()
 	_main_box.add_child(host_row)
 	_port = LineEdit.new()
@@ -113,9 +113,17 @@ func _build() -> void:
 	_cancel.visible = false
 	_status = _label(_main_box, "", 15, Color(1.0, 0.9, 0.6))
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label(_main_box, "Over the internet the host must forward UDP port %d on their router." % Net.DEFAULT_PORT,
-		13, Color(0.6, 0.6, 0.6)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_buttons.append(_button(_main_box, "Quit", func(): get_tree().quit()))
+	var online_note := _label(_main_box, "Over the internet the host must forward UDP port %d on their router." % Net.DEFAULT_PORT,
+		13, Color(0.6, 0.6, 0.6))
+	online_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var quit_btn := _button(_main_box, "Quit", func(): get_tree().quit())
+	_buttons.append(quit_btn)
+	if not Net.online_available():
+		# Browser version: no online play and nothing to quit to.
+		for c in [online_title, host_row, join_row, online_note, quit_btn]:
+			c.visible = false
+		_label(_main_box, "Online play needs the Windows version. This browser version is against the computer only.",
+			13, Color(0.6, 0.6, 0.6)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	_load_box = VBoxContainer.new()
 	_load_box.add_theme_constant_override("separation", 12)
@@ -125,7 +133,8 @@ func _build() -> void:
 	_label(_load_box, "Load a saved game", 30, Color(0.95, 0.85, 0.5))
 	_label(_load_box, "Pick up a match where you saved it. Saved online matches carry on here against the computer.",
 		14, Color(0.7, 0.7, 0.7)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label(_load_box, "Saves are kept in " + GamePaths.saves_dir_for_display(),
+	_label(_load_box, ("Saves are kept in this browser, on this computer." if OS.has_feature("web")
+		else "Saves are kept in " + GamePaths.saves_dir_for_display()),
 		12, Color(0.55, 0.55, 0.55)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_load_rows = VBoxContainer.new()
 	_load_rows.add_theme_constant_override("separation", 8)

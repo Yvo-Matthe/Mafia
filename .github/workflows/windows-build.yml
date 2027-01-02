@@ -3,6 +3,12 @@ name: Windows build
 # Builds Mafia.exe (no Godot install needed to play) on every push to main,
 # and publishes it as the "windows-latest" release so there is one fixed
 # download link: https://github.com/Yvo-Matthe/Mafia/releases/tag/windows-latest
+#
+# The same run also builds the browser version (single player against the
+# computer; online play needs the .exe). It goes into the release as
+# Mafia-web.zip. It is only put on a website (GitHub Pages) when the
+# repository variable WEB_PAGES is set to "on" (Settings > Secrets and
+# variables > Actions > Variables) and Pages uses "GitHub Actions" as source.
 
 on:
   push:
@@ -32,9 +38,9 @@ jobs:
           path: |
             ~/godot
             ~/.local/share/godot/export_templates
-          key: godot-${{ env.GODOT_VERSION }}-windows
+          key: godot-${{ env.GODOT_VERSION }}-windows-web
 
-      - name: Download Godot and Windows templates
+      - name: Download Godot, Windows and web templates
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
@@ -45,7 +51,8 @@ jobs:
           dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
           mkdir -p "$dest"
           unzip -qoj /tmp/templates.tpz templates/version.txt \
-            templates/windows_release_x86_64.exe templates/windows_release_x86_64_console.exe -d "$dest"
+            templates/windows_release_x86_64.exe templates/windows_release_x86_64_console.exe \
+            templates/web_nothreads_release.zip -d "$dest"
           rm /tmp/godot.zip /tmp/templates.tpz
 
       # Godot puts icon.ico into Mafia.exe with rcedit, which runs under Wine here.
@@ -74,11 +81,32 @@ jobs:
             || echo "::warning::Mafia.exe still has the default Godot icon"
           cd export/windows && zip -9 ../Mafia.zip Mafia.exe
 
+      # No-threads web build: runs on any static host, no special server headers.
+      - name: Export the browser version
+        run: |
+          godot=~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          mkdir -p export/web
+          $godot --headless --export-release "Web" export/web/index.html
+          test -s export/web/index.wasm && test -s export/web/index.pck
+          cd export/web && zip -9 -r ../Mafia-web.zip .
+
+      - name: Upload the browser version for Pages
+        if: github.ref == 'refs/heads/main' && vars.WEB_PAGES == 'on'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: export/web
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: Mafia
           path: export/windows/Mafia.exe
+
+      - name: Upload the browser version as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mafia-web
+          path: export/web
 
       - name: Publish the windows-latest release
         if: github.ref == 'refs/heads/main'
@@ -86,7 +114,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete windows-latest --cleanup-tag --yes || true
-          gh release create windows-latest export/Mafia.zip \
+          gh release create windows-latest export/Mafia.zip export/Mafia-web.zip \
             --target "$GITHUB_SHA" --prerelease \
             --title "Mafia for Windows (latest main)" \
-            --notes "Built from ${GITHUB_SHA::7}. Download Mafia.zip, unzip it and double-click Mafia.exe. No Godot install needed. Windows may show a SmartScreen warning because the file isn't signed: click More info, then Run anyway."
+            --notes "Built from ${GITHUB_SHA::7}. Download Mafia.zip, unzip it and double-click Mafia.exe. No Godot install needed. Windows may show a SmartScreen warning because the file isn't signed: click More info, then Run anyway. Mafia-web.zip is the browser version (against the computer only) for putting on a web server."
+
+  # Puts the browser version on GitHub Pages. Off until WEB_PAGES is "on".
+  pages:
+    needs: export
+    if: github.ref == 'refs/heads/main' && vars.WEB_PAGES == 'on'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
