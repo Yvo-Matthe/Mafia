@@ -234,6 +234,9 @@ HQ again.
 street (in the paying family's colour when a chief is bought), with name
 plates in its corners. The minimap shows the zones and their numbers, and the
 line above the minimap names the precinct under your mouse.
+Police stations, the prison, banks, City Hall (white front with columns)
+and the State House (dome, in the governor's payer's colour once you know it)
+all have an icon on the minimap.
 
 **Bribes.** Click a police station (or a chief's house) and press **B** to
 put its chief on your payroll ($600) for a game day, plus 8 hours for every
