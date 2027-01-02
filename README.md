@@ -32,6 +32,8 @@ Online play is hidden there because browsers can't open the game's UDP
 connections; use the Windows version for that. Saves and settings are kept in
 the browser. Setting the repository variable `WEB_PAGES` to `on` (and Pages to
 "GitHub Actions") also publishes it on GitHub Pages on every push to `main`.
+To play it inside the Claude app, `python3 tools/make_artifact.py` turns
+`export/web` into `export/artifact`, whose files can be a Claude artifact.
 
 **From the source, any system:**
 
