@@ -23,6 +23,18 @@ SmartScreen warning because the file isn't signed: click **More info**, then
 **Run anyway**. Online play needs the host to allow Mafia through the Windows
 firewall when asked.
 
+**In a web browser (against the computer only):** the same workflow builds a
+browser version, `Mafia-web.zip` in the same release. Put the unzipped files
+on any web server (it needs no special server headers) and open `index.html`;
+opening the file straight from disk does not work. To try it locally:
+`python3 -m http.server` in the unzipped folder, then http://localhost:8000.
+Online play is hidden there because browsers can't open the game's UDP
+connections; use the Windows version for that. Saves and settings are kept in
+the browser. Setting the repository variable `WEB_PAGES` to `on` (and Pages to
+"GitHub Actions") also publishes it on GitHub Pages on every push to `main`.
+To play it inside the Claude app, `python3 tools/make_artifact.py` turns
+`export/web` into `export/artifact`, whose files can be a Claude artifact.
+
 **From the source, any system:**
 
 1. Install [Godot 4.3 or newer](https://godotengine.org/download) (standard
@@ -371,8 +383,10 @@ scripts/overlay.gd     Selection box and order markers
 ## Exporting a build
 
 In Godot: **Editor > Manage Export Templates > Download**, then
-**Project > Export**, add a Windows Desktop, macOS or Linux preset, and click
-**Export Project**.
+**Project > Export**, pick the Windows Desktop or Web preset (or add a macOS
+or Linux one), and click **Export Project**. From the command line:
+`godot --headless --export-release "Web" export/web/index.html` (needs the
+`web_nothreads_release.zip` export template).
 
 ## Testing without a screen
 
