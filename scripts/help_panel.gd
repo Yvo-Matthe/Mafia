@@ -215,6 +215,10 @@ static func money_text() -> String:
 
 	t += _h("The Treasury")
 	t += "Holding more than %s of dirty cash is risky: every game hour there is a %s chance that Treasury agents seize %s of it. Paying the police chief of your HQ's precinct keeps them away. Launder it or spend it before it piles up.\n" % [_m(GameData.DIRTY_SAFE), _pct(GameData.SEIZE_CHANCE * GameData.econ), _pct(GameData.SEIZE_SHARE)]
+
+	t += _h("State Police and State Security (lobby options)")
+	t += "- [b]State Police[/b]: khaki troopers from their own office on the City Hall block. They walk the whole city, across precinct borders, hunt gangsters the police hunt anywhere, and raid rackets now and then (%s as often as the local police). Local chiefs, mayors and the governor can't call them off. Their own chief can be bribed like a precinct chief, for %s, and then covers us city-wide.\n" % [_pct(GameData.STATE_RAID_SHARE), _m(int(round(GameData.STATE_BRIBE_COST * GameData.econ / 10.0)) * 10)]
+	t += "- [b]State Security[/b]: agents next door who open a file on any family holding more than %s of dirty cash. Get under the line within %d game hours (launder or spend it) and the case is dropped. Otherwise, %s of the time, dark-suited agents walk out to your HQ, to seize %s of the dirty cash, and to your best racket, to shut it down for good and jail its racketeer. Shoot every agent of a squad to stop it. They can't be bribed.\n" % [_m(GameData.SECURITY_DIRTY), int(GameData.SECURITY_HOURS), _pct(GameData.SECURITY_RAID_CHANCE), _pct(GameData.SECURITY_SEIZE)]
 	return t
 
 

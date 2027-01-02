@@ -49,8 +49,10 @@ func setup(m: Node, p: Node, i: int, home) -> void:
 	precinct = i
 	name = "Chief_%d" % i
 	z_index = 3
-	office = police.precincts[i]["station"]
-	_set_route(office + Vector2(0, police.STATION_SIZE.y / 2.0 + 16.0), home)
+	office = police.deal(i)["station"]
+	if police.is_state(i):
+		office_text = "the State Police office"
+	_set_route(police.door_of(i), home)
 	add_to_group("chiefs")
 
 
@@ -154,7 +156,7 @@ func _draw() -> void:
 	_draw_home()
 	if not shown():
 		return  # indoors: the station and the house show a lit window instead
-	var col := Color.WHITE if _flash > 0.0 else Color(0.16, 0.2, 0.42)
+	var col := Color.WHITE if _flash > 0.0 else (GameData.STATE_COP_COLOR if police.is_state(precinct) else Color(0.16, 0.2, 0.42))
 	if main.selected_precinct == precinct:
 		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 24, Color(0.45, 1.0, 0.45), 2.0)
 	var payer: int = police.shown_payroll(precinct)
@@ -168,7 +170,7 @@ func _draw() -> void:
 	draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.4), Color(0.92, 0.92, 0.95))
 	draw_rect(Rect2(-radius * 0.9, -radius * 0.38, radius * 1.8, 2.0), Color(0.95, 0.8, 0.3))
 	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(-40, radius + 14.0), "Chief", HORIZONTAL_ALIGNMENT_CENTER, 80, 11, Color(0.85, 0.88, 1.0))
+	draw_string(font, Vector2(-50, radius + 14.0), "State chief" if police.is_state(precinct) else "Chief", HORIZONTAL_ALIGNMENT_CENTER, 100, 11, Color(0.85, 0.88, 1.0))
 	# Like cops, chiefs always show their health.
 	var w := radius * 2.4
 	var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))

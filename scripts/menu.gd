@@ -22,6 +22,8 @@ var _difficulty: OptionButton
 var _ai_level: OptionButton
 var _map_size: OptionButton
 var _earnings_view: OptionButton
+var _state_police: CheckBox
+var _state_security: CheckBox
 var _clock_speed: OptionButton
 ## One row per way to win: [CheckButton, OptionButton or null].
 var _win_rows: Array = []
@@ -205,6 +207,25 @@ func _build() -> void:
 		Net.earnings_view = idx
 		_sync_lobby())
 	map_row.add_child(_earnings_view)
+	var state_row := HBoxContainer.new()
+	state_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_lobby_box.add_child(state_row)
+	_state_police = CheckBox.new()
+	_state_police.text = "Enable State Police"
+	_state_police.tooltip_text = "State troopers from their own office walk the whole city, across precinct borders.\nThey hunt gangsters the police hunt anywhere and raid rackets now and then, far less than the local police.\nOnly a bribe to their own chief keeps them off you."
+	_state_police.toggled.connect(func(on):
+		Net.state_police = on
+		_sync_lobby())
+	state_row.add_child(_state_police)
+	_label(state_row, "    ", 16, Color(0.85, 0.85, 0.9))
+	_state_security = CheckBox.new()
+	_state_security.text = "Enable State Security"
+	_state_security.tooltip_text = "Agents who open a file on any family holding over $%s of dirty cash.\nStill over the line after %d game hours? Sometimes agents walk to your HQ to seize %d%% of it\nand shut down your best racket. Shoot them to stop them. They can't be bribed." % [
+		GameData.money_text(GameData.SECURITY_DIRTY), int(GameData.SECURITY_HOURS), roundi(GameData.SECURITY_SEIZE * 100.0)]
+	_state_security.toggled.connect(func(on):
+		Net.state_security = on
+		_sync_lobby())
+	state_row.add_child(_state_security)
 	_build_win_rows()
 	_lobby_status = _label(_lobby_box, "", 15, Color(1.0, 0.9, 0.6))
 	_lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -359,6 +380,10 @@ func _refresh_lobby() -> void:
 	_map_size.disabled = not _can_edit()
 	_earnings_view.select(Net.earnings_view)
 	_earnings_view.disabled = not _can_edit()
+	_state_police.set_pressed_no_signal(Net.state_police)
+	_state_police.disabled = not _can_edit()
+	_state_security.set_pressed_no_signal(Net.state_security)
+	_state_security.disabled = not _can_edit()
 	_refresh_win_rows()
 	var err := _setup_error()
 	_start.visible = _can_edit()
@@ -476,12 +501,13 @@ func _set_team(i: int, team: int) -> void:
 func _sync_lobby() -> void:
 	_refresh_lobby()
 	if Net.mode == Net.Mode.HOST:
-		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view)
+		_lobby_sync.rpc(Net.slots, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view, Net.state_bits())
 
 
 @rpc("authority", "call_remote", "reliable")
-func _lobby_sync(slots: Array, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int, earnings_view: int) -> void:
+func _lobby_sync(slots: Array, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int, earnings_view: int, state_bits: int = 0) -> void:
 	Net.earnings_view = clampi(earnings_view, 0, GameData.EARNINGS_VIEWS.size() - 1)
+	Net.set_state_bits(state_bits)
 	Net.slots = slots
 	Net.map_size = map_size
 	Net.win_rules = Net.clean_win_rules(win_rules)
@@ -496,14 +522,15 @@ func _on_start() -> void:
 		return
 	var match_seed := randi()
 	if Net.mode == Net.Mode.HOST:
-		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view)
+		start_match.rpc(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view, Net.state_bits())
 	else:
-		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view)
+		start_match(Net.match_slots(), match_seed, Net.difficulty, Net.clock_speed, Net.win_rules, Net.ai_level, Net.map_size, Net.earnings_view, Net.state_bits())
 
 
 @rpc("authority", "call_local", "reliable")
-func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int, earnings_view: int) -> void:
+func start_match(slots: Array, match_seed: int, difficulty: int, clock_speed: int, win_rules: Dictionary, ai_level: int, map_size: int, earnings_view: int, state_bits: int = 0) -> void:
 	Net.earnings_view = clampi(earnings_view, 0, GameData.EARNINGS_VIEWS.size() - 1)
+	Net.set_state_bits(state_bits)
 	Net.slots = slots
 	Net.map_size = map_size
 	Net.win_rules = Net.clean_win_rules(win_rules)
@@ -566,6 +593,10 @@ func _apply_slot_args(args: PackedStringArray) -> void:
 			Net.map_size = clampi(int(a.trim_prefix("--map-size=")), 0, GameData.MAP_SIZES.size() - 1)
 		elif a == "--earnings-hidden":
 			Net.earnings_view = 1
+		elif a == "--state-police":
+			Net.state_police = true
+		elif a == "--state-security":
+			Net.state_security = true
 		elif a.begins_with("--ai-level="):
 			Net.ai_level = clampi(int(a.trim_prefix("--ai-level=")), 0, GameData.AI_LEVELS.size() - 1)
 		elif a.begins_with("--win="):

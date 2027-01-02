@@ -311,6 +311,10 @@ static func special_lots() -> Array:
 	out.append({"kind": "prison", "block": PRISON_CROSSING + Vector2i(0, -1), "lot": Vector2i(0, 2)})
 	out.append({"kind": "city_hall", "block": CITY_HALL_BLOCK, "lot": CITY_HALL_LOT})
 	out.append({"kind": "state_house", "block": CITY_HALL_BLOCK, "lot": STATE_HOUSE_LOT})
+	if Net.state_police:
+		out.append({"kind": "state_police", "block": CITY_HALL_BLOCK, "lot": STATE_POLICE_LOT})
+	if Net.state_security:
+		out.append({"kind": "state_security", "block": CITY_HALL_BLOCK, "lot": STATE_SECURITY_LOT})
 	for i in BANKS.size():
 		out.append({"kind": "bank", "block": BANKS[i]["block"], "lot": BANK_LOT, "bank": i})
 	return out
@@ -708,6 +712,44 @@ const BRIBE_HOURS_MAX := 96.0
 ## coming without anyone having to visit, at this share of the usual price.
 const RENEW_PRICE_FACTOR := 1.0
 const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this long
+
+# --- State Police and State Security (lobby options, off by default) ----------
+# State Police: troopers from their own office on the City Hall block. They
+# walk the whole city, across precinct borders, chase hunted gangsters
+# anywhere and raid rackets now and then, far less often than the local
+# police. Bribes to local chiefs, mayors or the governor don't stop them:
+# only their own chief, bribed like a precinct chief.
+# State Security: agents with an office next door who open a file on any
+# family holding more than SECURITY_DIRTY of dirty cash. Nobody can bribe
+# them. Get under the line within SECURITY_HOURS (a game day), by laundering
+# or spending, and the case is dropped. Otherwise the case is complete and
+# sometimes (SECURITY_RAID_CHANCE) their agents walk out to raid the HQ
+# (seize SECURITY_SEIZE of the dirty cash) and the best racket (shut down for
+# good). Shoot all the agents of a squad to stop it.
+const STATE_POLICE_LOT := Vector2i(0, 1)  # on the City Hall block, door to the west
+const STATE_SECURITY_LOT := Vector2i(2, 1)  # on the City Hall block, door to the east
+const STATE_COP_COLOR := Color(0.55, 0.45, 0.25)  # khaki troopers
+const STATE_PATROLS := 2  # trooper patrols walking the whole city
+const STATE_PATROL_SIZE := 2  # troopers per patrol
+const STATE_HUNTERS := 2  # troopers who join the hunt for each hunted gangster
+const STATE_MAX_HUNTERS := 6
+const STATE_RAID_SHARE := 0.2  # raid chance: this share of the local police's
+const STATE_BRIBE_COST := 2700  # 1.5x a precinct chief: he covers his troopers city-wide
+const STATE_CHIEF := "Commissioner Harlan"
+const STATE_CHIEFS := ["Commissioner Harlan", "Commissioner Voss", "Commissioner Ridley", "Commissioner Stanton", "Commissioner Crane"]
+const SECURITY_DIRTY := 10000  # dirty cash on hand over this opens a file
+const SECURITY_HOURS := 24.0  # game hours over the line before they strike
+const SECURITY_SEIZE := 0.5  # share of the dirty cash they take
+## When a case is complete they only sometimes act on it: this is the chance
+## their agents come. Otherwise the file goes back in the drawer.
+const SECURITY_RAID_CHANCE := 0.5
+## The agents walk from their office: one squad to the HQ (seizes the dirty
+## cash), one to the family's best racket (shuts it down for good and jails
+## its racketeer). Shoot every agent of a squad to stop it.
+const SECURITY_SQUAD := 3
+const SECURITY_WORK_TIME := 12.0  # seconds at the door to do the job
+const SECURITY_GIVE_UP := 240.0  # seconds before a squad that can't get there goes home
+const AGENT_COLOR := Color(0.13, 0.13, 0.15)  # dark suits
 # --- City Hall: mayors, the governor, permits, tip-offs, elections ------------
 # The precincts are grouped into wards of about four (Small 1 ward, Medium 2
 # of 3, Large 3 of 4, Extra large 5 of 4). Each ward has a mayor; paying him
