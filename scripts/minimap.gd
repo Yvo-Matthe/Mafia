@@ -90,6 +90,36 @@ func _draw() -> void:
 		draw_rect(box, GameData.FAMILY_COLORS[k.launderer] if k.launderer >= 0 else Color(0.2, 0.55, 0.25))
 		draw_rect(box, Color(1.0, 0.9, 0.4), false, 1.0)
 		draw_string(font, bc + Vector2(-3, 4), "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 0.95, 0.6))
+	# City Hall (the mayors) and the State House (the governor): known to
+	# everyone from the start, like the stations, the prison and the banks.
+	var ch = main.city_hall
+	if ch != null:
+		if ch.hall_rect.size != Vector2.ZERO:
+			_draw_hall_icon(_to_map(ch.hall_rect.get_center()), Color(0.85, 0.82, 0.74))
+		if ch.state_rect.size != Vector2.ZERO:
+			var gp: int = ch.shown_payer(-1)
+			_draw_state_icon(_to_map(ch.state_rect.get_center()), GameData.FAMILY_COLORS[gp] if gp >= 0 else Color(0.62, 0.42, 0.34))
+
+
+## City Hall: a white front with a roof and three columns, in about one
+## lot's height (the State House is the lot just south of it).
+func _draw_hall_icon(c: Vector2, fill: Color) -> void:
+	c += Vector2(0, -1)
+	var box := Rect2(c + Vector2(-4, -1), Vector2(8, 4))
+	draw_colored_polygon(PackedVector2Array([c + Vector2(-5, -1), c + Vector2(5, -1), c + Vector2(0, -4)]), fill.lightened(0.2))
+	draw_rect(box, fill)
+	for k in 3:
+		draw_line(c + Vector2(-2.5 + k * 2.5, -0.5), c + Vector2(-2.5 + k * 2.5, 3), Color(0.3, 0.28, 0.25), 1.0)
+	draw_rect(box, Color(1, 1, 1), false, 1.0)
+
+
+## State House: a red-brick front under a dome.
+func _draw_state_icon(c: Vector2, fill: Color) -> void:
+	c += Vector2(0, 1)
+	var box := Rect2(c + Vector2(-4, 0), Vector2(8, 4))
+	draw_circle(c + Vector2(0, 0), 2.6, fill.lightened(0.3))
+	draw_rect(box, fill)
+	draw_rect(box, Color(1, 1, 1), false, 1.0)
 
 
 func _draw_dots() -> void:
