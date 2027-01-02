@@ -4,7 +4,7 @@ extends Chief
 ## day (mayors at City Hall, the governor at the State House), walks home
 ## along the streets at nightfall and sleeps in a flat above one of the
 ## shops. Families pay him off by sending one of their crew to meet him.
-## Bodyguards go everywhere with him, so he can't be shot.
+## He can be shot like a chief; City Hall puts a new man in a while later.
 ##
 ## He is only drawn while one of our crew sees him out on the street, and
 ## his home looks like any other shop until one of our Lookouts finds it.
@@ -30,9 +30,20 @@ func setup_official(m: Node, h: Node, w: int, office_at: Vector2, door: Vector2,
 	add_to_group("officials")
 
 
-## The governor's and mayors' bodyguards: nobody gets a shot at them.
-func take_damage(_amount: float, _from: Node2D) -> void:
-	pass
+## Like a chief: shooting at him makes the shooter wanted at once, and
+## killing him ends his deal (City Hall replaces him a while later).
+func take_damage(amount: float, from: Node2D) -> void:
+	if hp <= 0.0:
+		return
+	if from is Unit and is_instance_valid(from) and from.family != GameData.POLICE and from.heat < GameData.WANTED_HEAT:
+		from.add_heat(GameData.WANTED_HEAT - from.heat)
+	hp = maxf(hp - amount, 0.0)
+	_flash = 0.12
+	if hp <= 0.0:
+		main.add_kill_mark(global_position)
+		if from is Unit and is_instance_valid(from):
+			from.add_heat(GameData.HEAT_PER_CHIEF_KILL)
+		hall.on_official_killed(ward, from.family if from is Unit and is_instance_valid(from) else GameData.NEUTRAL)
 
 
 func official_name() -> String:
@@ -59,6 +70,11 @@ func _draw() -> void:
 		draw_rect(Rect2(-radius * 0.55, -radius * 0.62, radius * 1.1, 2.5), Color(0.95, 0.8, 0.3))
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(-50, radius + 14.0), title, HORIZONTAL_ALIGNMENT_CENTER, 100, 11, Color(1.0, 0.92, 0.75))
+	# Like the chiefs, they show their health.
+	var w := radius * 2.4
+	var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))
+	draw_rect(bar, Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(bar.position, Vector2(w * hp / GameData.CHIEF_HP, 4.0)), Color(0.95, 0.4, 0.3))
 
 
 ## A small sign on the building he lives in (once we know it), lit while he's home.

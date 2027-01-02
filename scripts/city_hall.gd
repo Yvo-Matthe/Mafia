@@ -14,7 +14,7 @@ var main: Node
 var wards: Array = []
 ## precinct index -> ward index
 var ward_of: Array = []
-var governor := {"name": GameData.GOVERNORS[0], "payroll": GameData.NEUTRAL, "time_left": 0.0}
+var governor := {"name": GameData.GOVERNORS[0], "payroll": GameData.NEUTRAL, "time_left": 0.0, "generation": 0, "vacant_left": 0.0}
 ## One Official per ward, then the governor last.
 var officials: Array = []
 ## Per family: {"trade": hours left, "build": hours left}
@@ -83,7 +83,7 @@ func _make_wards() -> void:
 			ward_of[i] = w
 		wards.append({
 			"name": "Ward %d" % (w + 1), "precincts": ps, "payroll": GameData.NEUTRAL, "time_left": 0.0,
-			"elected": false, "votes": GameData.per_family(0), "generation": 0,
+			"elected": false, "votes": GameData.per_family(0), "generation": 0, "vacant_left": 0.0,
 		})
 
 
@@ -105,7 +105,7 @@ func state_house_at(p: Vector2) -> bool:
 
 func official_name(w: int) -> String:
 	if w < 0:
-		return governor["name"]
+		return GameData.GOVERNORS[int(governor.get("generation", 0)) % GameData.GOVERNORS.size()]
 	return GameData.MAYORS[(w + wards[w]["generation"] * wards.size()) % GameData.MAYORS.size()]
 
 
@@ -213,6 +213,8 @@ func bribe_error(w: int, f: int) -> String:
 			return "%s was elected on the %s ticket. Nobody can buy him until the next election" % [who, GameData.FAMILY_SHORT[d["payroll"]]]
 		if not main.is_enemy(f, d["payroll"]):
 			return "%s already works for our allies" % who
+	if official(w).hp <= 0.0:
+		return "There is no %s until a new one takes office" % ("governor" if w < 0 else "mayor in %s" % d["name"])
 	if d.get("elected", false) and d["payroll"] == f:
 		return "%s is our own man until the next election" % who
 	if main.cash(f) < bribe_cost(w, f):
@@ -234,7 +236,7 @@ func bribe(w: int, f: int) -> String:
 	d["payroll"] = f
 	main.bribes += 1
 	main.week["bribes"] += 1
-	var what := "every police precinct in the city" if w < 0 else ward_precincts_text(w)
+	var what := ("every police precinct in the city" + (" and the State Police" if main.police.state_on else "")) if w < 0 else ward_precincts_text(w)
 	main.city_note(f, "%s is on our payroll for %d hours: the cops of %s leave our crew alone" % [official_name(w), int(d["time_left"]), what])
 	if was >= 0 and was != f:
 		main.city_note(was, "The %ss bought %s away from us" % [GameData.FAMILY_SHORT[f], official_name(w)])
@@ -242,6 +244,27 @@ func bribe(w: int, f: int) -> String:
 		print("AUTOPLAY: %s bribed %s at %.0fs" % [GameData.FAMILY_SHORT[f], official_name(w), main.match_time])
 	queue_redraw()
 	return ""
+
+
+## Host side: an official was shot dead, like a chief: his deal ends (an
+## elected mayor's too), and a new one takes office CHIEF_REPLACE_TIME later.
+func on_official_killed(w: int, killer: int) -> void:
+	var d := _deal(w)
+	var who := official_name(w)
+	var was: int = d["payroll"]
+	d["payroll"] = GameData.NEUTRAL
+	d["time_left"] = 0.0
+	if w >= 0:
+		d["elected"] = false
+	d["vacant_left"] = GameData.CHIEF_REPLACE_TIME
+	main.score.add_type(killer, "kills", "chief")
+	main.week["chiefs"].append(who)
+	main.city_news("Somebody shot %s. A new %s takes office soon" % [who, "governor" if w < 0 else "mayor"])
+	if was >= 0:
+		main.city_note(was, "%s was shot: our deal with him died with him" % who)
+	if main.autoplay:
+		print("AUTOPLAY: %s shot %s at %.0fs" % [GameData.FAMILY_SHORT[killer] if killer >= 0 else "someone", who, main.match_time])
+	queue_redraw()
 
 
 ## Host side: one of family f's crew shot at a cop in precinct i. The mayor
@@ -446,6 +469,13 @@ func _physics_process(delta: float) -> void:
 	var hours: float = delta / main.seconds_per_hour()
 	for w in range(-1, wards.size()):
 		var d := _deal(w)
+		var o = official(w)
+		if o.hp <= 0.0:
+			d["vacant_left"] = d.get("vacant_left", 0.0) - delta
+			if d["vacant_left"] <= 0.0:
+				d["generation"] = int(d.get("generation", 0)) + 1
+				o.hp = GameData.CHIEF_HP
+				main.city_news("%s takes office as the new %s" % [official_name(w), "governor" if w < 0 else "mayor of %s" % d["name"]])
 		if d["payroll"] >= 0:
 			d["time_left"] -= hours
 			if d["time_left"] <= 0.0:
@@ -471,11 +501,11 @@ func _process(_delta: float) -> void:
 func pack() -> Array:
 	var ws := []
 	for d in wards:
-		ws.append([d["payroll"], d["time_left"], d["elected"], d["votes"].duplicate(), d["generation"]])
+		ws.append([d["payroll"], d["time_left"], d["elected"], d["votes"].duplicate(), d["generation"], official(ws.size()).hp])
 	var ps := []
 	for p in permits:
 		ps.append([p["trade"], p["build"]])
-	return [ws, [governor["payroll"], governor["time_left"]], ps, tip_wait.duplicate()]
+	return [ws, [governor["payroll"], governor["time_left"], governor["generation"], official(-1).hp], ps, tip_wait.duplicate()]
 
 
 func unpack(data: Array) -> void:
@@ -488,14 +518,25 @@ func unpack(data: Array) -> void:
 		for f in mini(e[3].size(), GameData.MAX_FAMILIES):
 			d["votes"][f] = int(e[3][f])
 		d["generation"] = int(e[4])
+		if e.size() > 5:
+			_set_hp(official(w), float(e[5]))
 	governor["payroll"] = int(data[1][0])
 	governor["time_left"] = float(data[1][1])
+	if data[1].size() > 3:
+		governor["generation"] = int(data[1][2])
+		_set_hp(official(-1), float(data[1][3]))
 	for f in mini(data[2].size(), permits.size()):
 		permits[f]["trade"] = float(data[2][f][0])
 		permits[f]["build"] = float(data[2][f][1])
 	if data.size() > 3:
 		for f in mini(data[3].size(), tip_wait.size()):
 			tip_wait[f] = float(data[3][f])
+
+
+func _set_hp(o, hp: float) -> void:
+	if hp < o.hp:
+		o._flash = 0.12
+	o.hp = hp
 
 
 ## Saved with the match, plus which officials' homes each family knows.

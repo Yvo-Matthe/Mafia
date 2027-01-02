@@ -365,6 +365,8 @@ const DIRTY_SAFE := 4000  # dirty cash on hand above this draws the Treasury
 const SEIZE_CHANCE := 0.12  # per hour while over DIRTY_SAFE
 const SEIZE_SHARE := 0.4  # of the dirty cash on hand
 const AI_BANK_DIRTY := 2500  # computer families buy a bank manager past this
+const AI_SECURITY_MARGIN := 0.7  # with State Security on, past this share of its line...
+const AI_MAX_BANKS := 3  # ...they buy more managers, up to this many
 const PRISON_REACH := 140.0
 
 # --- Rackets -----------------------------------------------------------------
@@ -717,8 +719,8 @@ const GRUDGE_TIME := 90.0  # a chief won't take money from cop shooters for this
 # State Police: troopers from their own office on the City Hall block. They
 # walk the whole city, across precinct borders, chase hunted gangsters
 # anywhere and raid rackets now and then, far less often than the local
-# police. Bribes to local chiefs, mayors or the governor don't stop them:
-# only their own chief, bribed like a precinct chief.
+# police. Bribes to local chiefs or mayors don't stop them: only their own
+# chief, bribed like a precinct chief, or the governor.
 # State Security: agents with an office next door who open a file on any
 # family holding more than SECURITY_DIRTY of dirty cash. Nobody can bribe
 # them. Get under the line within SECURITY_HOURS (a game day), by laundering
@@ -733,13 +735,21 @@ const STATE_PATROLS := 2  # trooper patrols walking the whole city
 const STATE_PATROL_SIZE := 2  # troopers per patrol
 const STATE_HUNTERS := 2  # troopers who join the hunt for each hunted gangster
 const STATE_MAX_HUNTERS := 6
-const STATE_RAID_SHARE := 0.2  # raid chance: this share of the local police's
+## Chance each game hour that the State Police raid one racket somewhere in
+## the city (scaled by the money pace like police raids: about 1 in 24 an
+## hour, roughly one raid a game day, on the default clock).
+const STATE_RAID_CHANCE := 0.2
 const STATE_BRIBE_COST := 2700  # 1.5x a precinct chief: he covers his troopers city-wide
 const STATE_CHIEF := "Commissioner Harlan"
 const STATE_CHIEFS := ["Commissioner Harlan", "Commissioner Voss", "Commissioner Ridley", "Commissioner Stanton", "Commissioner Crane"]
 const SECURITY_DIRTY := 10000  # dirty cash on hand over this opens a file
 const SECURITY_HOURS := 24.0  # game hours over the line before they strike
 const SECURITY_SEIZE := 0.5  # share of the dirty cash they take
+## Their director can be shot (he can't be bribed). Without one State
+## Security does nothing: no new cases, no agents, open cases on hold.
+## A new director takes office this many game hours later.
+const SECURITY_VACANT_HOURS := 48.0
+const SECURITY_DIRECTORS := ["Director Kessler", "Director Thorne", "Director Whitlock", "Director Ames", "Director Brandt"]
 ## When a case is complete they only sometimes act on it: this is the chance
 ## their agents come. Otherwise the file goes back in the drawer.
 const SECURITY_RAID_CHANCE := 0.5
@@ -757,7 +767,8 @@ const AGENT_COLOR := Color(0.13, 0.13, 0.15)  # dark suits
 # our crew alone and won't raid our rackets there. The governor covers every
 # ward in the city in one deal. Mayors work at City Hall, the governor at the
 # State House; both walk home at night like the chiefs, and are paid the same
-# way, by one of our crew meeting them. Bodyguards keep them from being shot.
+# way, by one of our crew meeting them. Like chiefs they can be shot:
+# the deal ends and a new one takes office CHIEF_REPLACE_TIME later.
 # Prices are the numbers below, cut by Talk like a chief's bribe, and like it
 # scaled by the money pace (econ: about a fifth on the default 5-minute day).
 # Permits are scaled the same way; tip-offs and campaign gifts are one-off
