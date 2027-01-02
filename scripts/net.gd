@@ -24,6 +24,19 @@ var difficulty := 1
 var ai_level := GameData.DEFAULT_AI_LEVEL
 ## Index into GameData.EARNINGS_VIEWS: 1 = earnings hidden until scouted.
 var earnings_view := GameData.DEFAULT_EARNINGS_VIEW
+## Lobby options: State Police troopers, State Security agents.
+var state_police := false
+var state_security := false
+
+
+## Both state options in one number for the lobby and start RPCs.
+func state_bits() -> int:
+	return (1 if state_police else 0) | (2 if state_security else 0)
+
+
+func set_state_bits(bits: int) -> void:
+	state_police = bits & 1 != 0
+	state_security = bits & 2 != 0
 ## Index into GameData.MAP_SIZES.
 var map_size := GameData.DEFAULT_MAP_SIZE
 ## Index into GameData.CLOCK_SPEEDS.

@@ -6,7 +6,7 @@ extends Unit
 
 ## The wanted gangster this cop has been sent after, or null on patrol.
 var quarry = null
-## The precinct whose streets it patrols.
+## The precinct whose streets it patrols (Police.state_index() for a State trooper).
 var home := 0
 ## The back-room racket this cop's squad was sent to raid, or null.
 var raid = null
@@ -14,18 +14,23 @@ var raid = null
 var returning := false
 ## What the cop is doing, as sent to joined players: see TASKS.
 var task_code := 0
-const TASKS := ["walking the beat", "hunting a wanted gangster", "on a raid", "heading back to the station"]
+const TASKS := ["walking the beat", "hunting a wanted gangster", "on a raid", "heading back to the station", "a State Security agent on a raid"]
+## State Security agents: the family whose HQ or racket they are raiding.
+## They shoot at that family's gangsters, wanted or not (host side).
+var agent_family := -1
 
 
 ## Officer's name, made up from the cop's id so every player sees the same one.
 func display_name() -> String:
 	var name_id := ((net_id * 40503) & 0xFFFF) & ~(31 << 5)  # no nickname
-	return "Officer " + GameData.gangster_name(name_id)
+	return ("Agent " if main.police.is_agent(self) else ("Trooper " if main.police.is_trooper(self) else "Officer ")) + GameData.gangster_name(name_id)
 
 
 func current_task() -> int:
 	if not main.is_authority:
 		return task_code
+	if main.police.is_agent(self):
+		return 4
 	if returning:
 		return 3
 	if raid != null:
@@ -47,15 +52,17 @@ func setup(m: Node, _f: int, _t: String, pos: Vector2) -> void:
 func take_damage(amount: float, from: Node2D) -> void:
 	if from is Unit and from.family != GameData.POLICE and is_instance_valid(from):
 		# Shooting a cop makes you wanted at once, and no chief covers it.
-		main.police.on_cop_attacked(from)
+		main.police.on_cop_attacked(from, home if main.police.is_trooper(self) else -1)
 		if from.heat < GameData.WANTED_HEAT:
 			from.add_heat(GameData.WANTED_HEAT - from.heat)
 	super.take_damage(amount, from)
 
 
 func _is_valid_target(t) -> bool:
+	if agent_family >= 0:
+		return t != null and is_instance_valid(t) and t is Unit and t.hp > 0.0 and t.family == agent_family and not t.is_inside()
 	return t != null and is_instance_valid(t) and t is Unit and t.hp > 0.0 \
-		and t.family != GameData.POLICE and t.is_wanted() and not t.is_inside() and not main.police.is_covered(t)
+		and t.family != GameData.POLICE and t.is_wanted() and not t.is_inside() and not main.police.cop_covers(self, t)
 
 
 func _find_target(reach: float):
@@ -64,7 +71,8 @@ func _find_target(reach: float):
 	# A stealthy gangster has to come closer before a cop spots him.
 	if _is_valid_target(quarry) and position.distance_to(quarry.position) < maxf(reach, GameData.cop_sight_vs(quarry.skill(GameData.STEALTH))):
 		return quarry
-	for u in main.wanted_units():
+	var pool: Array = main.get_units(agent_family) if agent_family >= 0 else main.wanted_units()
+	for u in pool:
 		if not _is_valid_target(u):
 			continue
 		var dist: float = position.distance_to(u.position)
@@ -80,13 +88,15 @@ func _after_step() -> void:
 
 
 func _body_color() -> Color:
-	return GameData.COP_COLOR
+	if main.police.is_agent(self):
+		return GameData.AGENT_COLOR
+	return GameData.STATE_COP_COLOR if main.police.is_trooper(self) else GameData.COP_COLOR
 
 
 func _draw() -> void:
 	if main.selected_cop == self:
 		draw_arc(Vector2.ZERO, radius + 6.0, 0.0, TAU, 24, Color(0.6, 0.8, 1.0), 2.0)
-	if current_task() == 2:
+	if current_task() == 2 or current_task() == 4:
 		# Raid squads wear a red armband so you can tell them from the beat.
 		draw_arc(Vector2.ZERO, radius + 2.5, 0.0, TAU, 20, Color(0.95, 0.3, 0.25), 2.5)
 	var payer: int = main.police.cop_owner_shown(self)

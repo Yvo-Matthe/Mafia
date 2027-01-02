@@ -1143,18 +1143,19 @@ func _on_panel_button() -> void:
 ## A cop on the street: who he is and what he's up to. Cops take no orders.
 func _update_cop_panel() -> void:
 	var c = main.selected_cop
-	var pr: Dictionary = main.police.precincts[c.home]
+	var pr: Dictionary = main.police.deal(c.home)
 	_biz_title.text = c.display_name()
 	var task: int = c.current_task()
 	_set_hp_bar(c.hp / c.max_hp)
+	var trooper: bool = main.police.is_trooper(c)
 	var lines := [
-		"%s, under %s" % [pr["name"], pr["chief"]],
+		"%s, under %s" % ["State trooper" if trooper else pr["name"], pr["chief"]],
 		"Right now: %s" % Cop.TASKS[task],
 		"Health %d / %d · Shooting %d · Eyes %d" % [ceili(c.hp), int(c.max_hp), GameData.COP_SKILLS[GameData.SHOOTING], GameData.COP_SKILLS[GameData.EYES]],
 	]
 	var payer: int = main.police.cop_owner_shown(c)
 	if payer == main.local_family:
-		lines.append("Bribed by us: he leaves our crew alone in his precinct")
+		lines.append("Bribed by us: he leaves our crew alone %s" % ("anywhere in the city" if trooper else "in his precinct"))
 	elif payer >= 0:
 		lines.append("Bribed by the %ss (our Lookout nearby can tell): he leaves their crew alone" % GameData.FAMILY_SHORT[payer])
 	elif main.police.lookout_near(c):
@@ -1166,7 +1167,7 @@ func _update_cop_panel() -> void:
 		lines.append("A raid squad: stop it before it searches the place, or the racket shuts.")
 		lines.append("Shooting a cop makes our gangster wanted at once.")
 	elif task == 1:
-		lines.append("Hunting a gangster the police want. Pay the chief to call it off.")
+		lines.append("Hunting a gangster the police want. Pay %s to call it off." % ("the State Police chief" if trooper else "the chief"))
 	else:
 		lines.append("Cops only go after wanted gangsters and anyone who shoots at them.")
 	_biz_info.text = "\n".join(lines)
@@ -1246,11 +1247,36 @@ func _set_hp_bar(frac: float) -> void:
 		fill.bg_color = Color(0.85, 0.2, 0.15).lerp(Color(0.3, 0.8, 0.3), clampf(frac, 0.0, 1.0))
 
 
+## State Security's office: what they do and how far their file on us is.
+func _update_security_panel() -> void:
+	var ss = main.state_security
+	var p: int = main.local_family
+	_biz_title.text = "State Security"
+	_biz_button.visible = false
+	var lines := [
+		"Agents who go after dirty money. Hold more than $%s of dirty cash" % GameData.money_text(GameData.SECURITY_DIRTY),
+		"and they open a file on us. Get under the line within %d game hours" % int(GameData.SECURITY_HOURS),
+		"(launder or spend it) and the case is dropped. If not, %d%% of the time" % roundi(GameData.SECURITY_RAID_CHANCE * 100.0),
+		"agents walk to our HQ (seize %d%% of the dirty cash) and our best racket" % roundi(GameData.SECURITY_SEIZE * 100.0),
+		"(shut down for good). Shoot them before they get in. Nobody can bribe them.",
+	]
+	if ss == null:
+		pass
+	elif ss.file_text(p) != "":
+		lines.append("")
+		lines.append(ss.file_text(p))
+	else:
+		lines.append("")
+		lines.append("No case against us right now. Our dirty cash: $%s" % GameData.money_text(main.dirty[p]))
+	_biz_info.text = "\n".join(lines)
+
+
 func _update_precinct_panel() -> void:
 	var i: int = main.selected_precinct
-	var pr: Dictionary = main.police.precincts[i]
+	var pr: Dictionary = main.police.deal(i)
 	var p: int = main.local_family
-	_biz_title.text = "%s police station" % pr["name"]
+	var state_office: bool = main.police.is_state(i)
+	_biz_title.text = "State Police office" if state_office else "%s police station" % pr["name"]
 	var chief = main.police.chiefs[i]
 	var lines := []
 	if chief.hp <= 0.0:
@@ -1268,18 +1294,24 @@ func _update_precinct_panel() -> void:
 		lines.append("Nobody pays him off right now")
 	if pr["grudge"] == p:
 		lines.append("He holds a grudge: we shot his men, so he won't take our money for now")
-	lines.append("Meet him with one of our crew to pay him. Paid off, his cops ignore our")
-	lines.append("crew here, even wanted ones, and kills here add no heat. Shooting a cop")
-	lines.append("ends the deal. Shoot a rival's chief to end theirs, but expect a manhunt.")
+	if state_office:
+		lines.append("State troopers walk the whole city, across precinct borders. They hunt")
+		lines.append("gangsters the police hunt anywhere, and raid rackets now and then (less")
+		lines.append("than the local police). Local chiefs, mayors and the governor can't call")
+		lines.append("them off: only this chief can. Meet him with one of our crew to pay him.")
+	else:
+		lines.append("Meet him with one of our crew to pay him. Paid off, his cops ignore our")
+		lines.append("crew here, even wanted ones, and kills here add no heat. Shooting a cop")
+		lines.append("ends the deal. Shoot a rival's chief to end theirs, but expect a manhunt.")
 	_biz_info.text = "\n".join(lines)
-	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else maxi(10, int(round(GameData.BRIBE_COST * GameData.econ / 10.0)) * 10)
+	var cost: int = main.police.bribe_cost(i, p) if shown >= 0 or pr["payroll"] < 0 else maxi(10, int(round((GameData.STATE_BRIBE_COST if state_office else GameData.BRIBE_COST) * GameData.econ / 10.0)) * 10)
 	var err: String = main.police.bribe_error(i, p, main.cash(p))
 	_biz_button.visible = true
 	_biz_button.disabled = err != ""
 	var verb := "Keep him paid" if pr["payroll"] == p else ("Buy him away" if pr["payroll"] >= 0 else "Bribe the chief")
 	var hours: float = main.police.bribe_hours(i, p)
 	_biz_button.text = "%s: $%d for %d hours  [%s]" % [verb, cost, int(hours), Keys.hint("bribe")]
-	_biz_button.tooltip_text = err if err != "" else "A day, plus %d hours per Talk point of our best talker in this precinct (most %d hours)" % [GameData.BRIBE_HOURS_PER_TALK, GameData.BRIBE_HOURS_MAX]
+	_biz_button.tooltip_text = err if err != "" else "A day, plus %d hours per Talk point of our best talker %s (most %d hours)" % [GameData.BRIBE_HOURS_PER_TALK, "near him" if state_office else "in this precinct", GameData.BRIBE_HOURS_MAX]
 	_renew_button.visible = pr["payroll"] == p
 	_renew_button.set_pressed_no_signal(pr["renew"])
 
@@ -1548,7 +1580,7 @@ func _update_business_panel() -> void:
 	# Hide only the rows the shown panel doesn't use. Hiding a button and showing it
 	# again in the same frame cancels a click in progress, so a row that stays on
 	# screen must never be switched off and back on here.
-	var showing := "hall" if main.selected_hall == "hall" else "state" if main.selected_hall == "state" else "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
+	var showing := "hall" if main.selected_hall == "hall" else "state" if main.selected_hall == "state" else "security" if main.selected_hall == "security" else "bank" if main.selected_bank != null else ("cop" if main.selected_cop != null else ("lot" if main.selected_lot != null else ("prison" if main.prison_selected else ("precinct" if main.selected_precinct >= 0 else ("unit" if main.selected_business == null and not main.selected.is_empty() else "business")))))
 	if showing != "lot":
 		_lot_row.visible = false
 		if _send_racketeer_btn.visible:
@@ -1573,6 +1605,10 @@ func _update_business_panel() -> void:
 	if showing == "state":
 		_biz_panel.visible = true
 		_update_state_panel()
+		return
+	if showing == "security":
+		_biz_panel.visible = true
+		_update_security_panel()
 		return
 	if main.selected_bank != null:
 		_biz_panel.visible = true
@@ -1615,7 +1651,7 @@ func _update_business_panel() -> void:
 		lines.append("Send crew close by to find out what it earns (a Lookout can tell from a block away)")
 	for ch in main.police.chiefs:
 		if ch.home_business == b and ch.hp > 0.0 and ch.home_known_by(p):
-			lines.append("%s of the %s lives upstairs (%s)" % [main.police.precincts[ch.precinct]["chief"], main.police.precincts[ch.precinct]["name"], ch.activity()])
+			lines.append("%s of the %s lives upstairs (%s)" % [main.police.deal(ch.precinct)["chief"], main.police.deal(ch.precinct)["name"], ch.activity()])
 	for o in main.city_hall.officials:
 		if o.home_business == b and o.home_known_by(p):
 			lines.append("%s lives upstairs (%s)" % [o.official_name(), o.activity()])
@@ -1857,9 +1893,11 @@ func _process(delta: float) -> void:
 	_goals.text = goals_text()
 	var units: Array = main.get_units(p)
 	_wanted.text = wanted_text(units)
+	if main.state_security != null and main.state_security.file_text(p) != "":
+		_wanted.text = (_wanted.text + "\n" if _wanted.text != "" else "") + main.state_security.file_text(p)
 	_money.text = "%s  $%d · dirty $%d · bank $%d" % [GameData.FAMILY_SHORT[p], main.money[p], main.dirty[p], main.savings[p]]
 	_money.tooltip_text = "Clean money is legal: it buys businesses and counts toward a fortune.\nDirty money from the street pays crew, bribes, bail and rackets.\nOur fronts and bought banks launder $%d of it an hour.%s" % [
-		main.launder_capacity(p), "\nOver $%d dirty at home draws the Treasury!" % GameData.DIRTY_SAFE if main.dirty[p] > GameData.DIRTY_SAFE else ""]
+		main.launder_capacity(p), ("\nOver $%d dirty at home draws the Treasury!" % GameData.DIRTY_SAFE if main.dirty[p] > GameData.DIRTY_SAFE else "") + ("\nOver $%d dirty opens a State Security file!" % GameData.SECURITY_DIRTY if main.state_security != null and main.dirty[p] > GameData.SECURITY_DIRTY else "")]
 	_money.add_theme_color_override("font_color", Color(1.0, 0.55, 0.4) if main.dirty[p] > GameData.DIRTY_SAFE else Color(0.95, 0.85, 0.4))
 	var h: float = main.clock_hours()
 	var day: int = main.day_number()

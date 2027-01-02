@@ -28,6 +28,7 @@ const ROWS := [
 	{"key": "bribes", "label": "Bribes paid"},
 	{"key": "bribe_spent", "label": "Spent on bribes", "money": true},
 	{"key": "arrested", "label": "Crew arrested"},
+	{"key": "security_seized", "label": "Seized by State Security", "money": true},
 	{"header": "Fights"},
 	{"key": "kills", "label": "Kills", "types": "kills"},
 	{"key": "deaths", "label": "Deaths", "types": "deaths"},

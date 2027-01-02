@@ -99,6 +99,18 @@ func _draw() -> void:
 		if ch.state_rect.size != Vector2.ZERO:
 			var gp: int = ch.shown_payer(-1)
 			_draw_state_icon(_to_map(ch.state_rect.get_center()), GameData.FAMILY_COLORS[gp] if gp >= 0 else Color(0.62, 0.42, 0.34))
+	# State Police office (khaki square, the payer's colour when we know it)
+	# and State Security (dark grey with a gold rim), on the City Hall block.
+	var pol = main.police
+	if pol.state_on:
+		var sc := _to_map(pol.state["station"])
+		var sp: int = pol.shown_payroll(pol.state_index())
+		draw_rect(Rect2(sc - Vector2(3, 3), Vector2(6, 6)), GameData.FAMILY_COLORS[sp] if sp >= 0 else GameData.STATE_COP_COLOR.lightened(0.2))
+		draw_rect(Rect2(sc - Vector2(3, 3), Vector2(6, 6)), Color(0.95, 0.8, 0.3), false, 1.0)
+	if main.state_security != null:
+		var ssc := _to_map(main.state_security.rect.get_center())
+		draw_rect(Rect2(ssc - Vector2(3, 3), Vector2(6, 6)), Color(0.2, 0.22, 0.26))
+		draw_rect(Rect2(ssc - Vector2(3, 3), Vector2(6, 6)), Color(0.95, 0.8, 0.3), false, 1.0)
 
 
 ## City Hall: a white front with a roof and three columns, in about one
