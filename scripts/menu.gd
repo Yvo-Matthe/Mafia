@@ -212,7 +212,7 @@ func _build() -> void:
 	_lobby_box.add_child(state_row)
 	_state_police = CheckBox.new()
 	_state_police.text = "Enable State Police"
-	_state_police.tooltip_text = "State troopers from their own office walk the whole city, across precinct borders.\nThey hunt gangsters the police hunt anywhere and raid rackets now and then, far less than the local police.\nOnly a bribe to their own chief keeps them off you."
+	_state_police.tooltip_text = "State troopers from their own office walk the whole city, across precinct borders.\nThey hunt gangsters the police hunt anywhere and now and then raid one racket of a family drawn at random.\nOnly a bribe to their own chief, or to the governor, keeps them off you."
 	_state_police.toggled.connect(func(on):
 		Net.state_police = on
 		_sync_lobby())

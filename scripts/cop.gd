@@ -104,6 +104,34 @@ func _draw() -> void:
 		# On a family's payroll (as far as we can tell): a ring in its colour.
 		draw_arc(Vector2.ZERO, radius + 4.5, 0.0, TAU, 20, GameData.FAMILY_COLORS[payer], 2.0)
 	super._draw()
+	if not main.can_see(main.local_family, self):
+		return
+	if main.police.is_agent(self):
+		_draw_agent()
+		return
+	if main.police.is_trooper(self):
+		# Wide-brimmed brown campaign hat with a gold star.
+		draw_rect(Rect2(-radius * 1.1, -radius * 0.62, radius * 2.2, radius * 0.22), Color(0.3, 0.2, 0.1))
+		draw_rect(Rect2(-radius * 0.55, -radius * 0.95, radius * 1.1, radius * 0.38), Color(0.36, 0.25, 0.12))
+		draw_circle(Vector2(0, -radius * 0.76), 2.4, GameData.FAMILY_COLORS[payer] if payer >= 0 else Color(0.95, 0.8, 0.3))
+		return
 	# Peaked cap and a little badge: gold, or the paying family's colour.
 	draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.35), Color(0.06, 0.08, 0.16))
 	draw_circle(Vector2(0, -radius * 0.58), 2.6 if payer >= 0 else 2.2, GameData.FAMILY_COLORS[payer] if payer >= 0 else Color(0.95, 0.8, 0.3))
+
+
+## State Security agent: black suit, white shirt and black tie, dark
+## glasses, no hat, and "SE" on the chest.
+func _draw_agent() -> void:
+	var r := radius
+	# Cover the "P" with the suit, then the shirt and tie.
+	draw_circle(Vector2.ZERO, r - 2.0, GameData.AGENT_COLOR)
+	draw_colored_polygon(PackedVector2Array([Vector2(-r * 0.35, -r * 0.1), Vector2(r * 0.35, -r * 0.1), Vector2(0, r * 0.75)]), Color(0.95, 0.95, 0.95))
+	draw_colored_polygon(PackedVector2Array([Vector2(-r * 0.1, -r * 0.05), Vector2(r * 0.1, -r * 0.05), Vector2(0, r * 0.6)]), Color(0.05, 0.05, 0.05))
+	# Slicked hair and dark glasses.
+	draw_rect(Rect2(-r * 0.75, -r * 0.85, r * 1.5, r * 0.25), Color(0.02, 0.02, 0.02))
+	draw_rect(Rect2(-r * 0.7, -r * 0.5, r * 0.6, r * 0.22), Color(0.0, 0.0, 0.0))
+	draw_rect(Rect2(r * 0.1, -r * 0.5, r * 0.6, r * 0.22), Color(0.0, 0.0, 0.0))
+	draw_line(Vector2(-r * 0.1, -r * 0.42), Vector2(r * 0.1, -r * 0.42), Color(0.5, 0.5, 0.5), 1.0)
+	var font := ThemeDB.fallback_font
+	draw_string(font, Vector2(-30, r + 13.0), "SE", HORIZONTAL_ALIGNMENT_CENTER, 60, 11, Color(0.95, 0.85, 0.5))

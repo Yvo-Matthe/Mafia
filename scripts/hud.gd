@@ -1260,6 +1260,15 @@ func _update_security_panel() -> void:
 		"agents walk to our HQ (seize %d%% of the dirty cash) and our best racket" % roundi(GameData.SECURITY_SEIZE * 100.0),
 		"(shut down for good). Shoot them before they get in. Nobody can bribe them.",
 	]
+	var dir = main.police.director()
+	if dir != null:
+		var dp: Dictionary = main.police.deal(main.police.agent_index())
+		if dir.hp <= 0.0:
+			lines.append("Their director was shot: State Security does nothing until a new one")
+			lines.append("takes office in about %d game hours." % ceili(dp["vacant_left"] / main.seconds_per_hour()))
+		else:
+			lines.append("Run by %s, who is %s. He can't be bribed, but he can be shot:" % [dp["chief"], dir.activity()])
+			lines.append("then State Security does nothing for %d game hours." % int(GameData.SECURITY_VACANT_HOURS))
 	if ss == null:
 		pass
 	elif ss.file_text(p) != "":
@@ -1277,7 +1286,7 @@ func _update_precinct_panel() -> void:
 	var p: int = main.local_family
 	var state_office: bool = main.police.is_state(i)
 	_biz_title.text = "State Police office" if state_office else "%s police station" % pr["name"]
-	var chief = main.police.chiefs[i]
+	var chief = main.police.chief_of(i)
 	var lines := []
 	if chief.hp <= 0.0:
 		lines.append("The chief was shot. A new one takes office in %d seconds" % int(pr["vacant_left"]))
@@ -1296,9 +1305,9 @@ func _update_precinct_panel() -> void:
 		lines.append("He holds a grudge: we shot his men, so he won't take our money for now")
 	if state_office:
 		lines.append("State troopers walk the whole city, across precinct borders. They hunt")
-		lines.append("gangsters the police hunt anywhere, and raid rackets now and then (less")
-		lines.append("than the local police). Local chiefs, mayors and the governor can't call")
-		lines.append("them off: only this chief can. Meet him with one of our crew to pay him.")
+		lines.append("gangsters the police hunt anywhere, and now and then raid one racket of a")
+		lines.append("family drawn at random. Local chiefs and mayors can't call them off: only")
+		lines.append("this chief or the governor can. Meet him with one of our crew to pay him.")
 	else:
 		lines.append("Meet him with one of our crew to pay him. Paid off, his cops ignore our")
 		lines.append("crew here, even wanted ones, and kills here add no heat. Shooting a cop")
@@ -1566,6 +1575,8 @@ func _update_state_panel() -> void:
 		"alone and nobody raids our rackets, like having every mayor at once.",
 		"Meet him with one of our crew to hand him the envelope.",
 	]
+	if main.police.state_on:
+		lines.insert(4, "He keeps the State Police troopers off us too (State Security: nobody).")
 	_biz_info.text = "\n".join(lines)
 	var err: String = ch.bribe_error(-1, p)
 	_biz_button.visible = true

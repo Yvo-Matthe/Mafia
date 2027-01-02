@@ -52,6 +52,8 @@ func setup(m: Node, p: Node, i: int, home) -> void:
 	office = police.deal(i)["station"]
 	if police.is_state(i):
 		office_text = "the State Police office"
+	elif police.is_agency(i):
+		office_text = "the State Security office"
 	_set_route(police.door_of(i), home)
 	add_to_group("chiefs")
 
@@ -156,7 +158,7 @@ func _draw() -> void:
 	_draw_home()
 	if not shown():
 		return  # indoors: the station and the house show a lit window instead
-	var col := Color.WHITE if _flash > 0.0 else (GameData.STATE_COP_COLOR if police.is_state(precinct) else Color(0.16, 0.2, 0.42))
+	var col := Color.WHITE if _flash > 0.0 else (GameData.STATE_COP_COLOR if police.is_state(precinct) else (GameData.AGENT_COLOR if police.is_agency(precinct) else Color(0.16, 0.2, 0.42)))
 	if main.selected_precinct == precinct:
 		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 24, Color(0.45, 1.0, 0.45), 2.0)
 	var payer: int = police.shown_payroll(precinct)
@@ -166,11 +168,20 @@ func _draw() -> void:
 	draw_circle(Vector2(2, 3), radius, Color(0, 0, 0, 0.35))
 	draw_circle(Vector2.ZERO, radius, col.darkened(0.4))
 	draw_circle(Vector2.ZERO, radius - 2.0, col)
-	# White peaked cap with gold braid.
-	draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.4), Color(0.92, 0.92, 0.95))
-	draw_rect(Rect2(-radius * 0.9, -radius * 0.38, radius * 1.8, 2.0), Color(0.95, 0.8, 0.3))
+	if police.is_agency(precinct):
+		# Like his agents: black suit, white shirt, dark glasses, no hat, gold tie pin.
+		draw_colored_polygon(PackedVector2Array([Vector2(-radius * 0.35, -radius * 0.1), Vector2(radius * 0.35, -radius * 0.1), Vector2(0, radius * 0.75)]), Color(0.95, 0.95, 0.95))
+		draw_colored_polygon(PackedVector2Array([Vector2(-radius * 0.1, -radius * 0.05), Vector2(radius * 0.1, -radius * 0.05), Vector2(0, radius * 0.6)]), Color(0.05, 0.05, 0.05))
+		draw_circle(Vector2(0, radius * 0.2), 1.8, Color(0.95, 0.8, 0.3))
+		draw_rect(Rect2(-radius * 0.75, -radius * 0.85, radius * 1.5, radius * 0.25), Color(0.6, 0.6, 0.62))  # grey hair
+		draw_rect(Rect2(-radius * 0.7, -radius * 0.5, radius * 0.6, radius * 0.22), Color(0, 0, 0))
+		draw_rect(Rect2(radius * 0.1, -radius * 0.5, radius * 0.6, radius * 0.22), Color(0, 0, 0))
+	else:
+		# White peaked cap with gold braid.
+		draw_rect(Rect2(-radius * 0.9, -radius * 0.75, radius * 1.8, radius * 0.4), Color(0.92, 0.92, 0.95))
+		draw_rect(Rect2(-radius * 0.9, -radius * 0.38, radius * 1.8, 2.0), Color(0.95, 0.8, 0.3))
 	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(-50, radius + 14.0), "State chief" if police.is_state(precinct) else "Chief", HORIZONTAL_ALIGNMENT_CENTER, 100, 11, Color(0.85, 0.88, 1.0))
+	draw_string(font, Vector2(-50, radius + 14.0), "State chief" if police.is_state(precinct) else ("SE Director" if police.is_agency(precinct) else "Chief"), HORIZONTAL_ALIGNMENT_CENTER, 100, 11, Color(0.85, 0.88, 1.0))
 	# Like cops, chiefs always show their health.
 	var w := radius * 2.4
 	var bar := Rect2(Vector2(-w / 2.0, -radius - 9.0), Vector2(w, 4.0))

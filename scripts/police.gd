@@ -53,6 +53,9 @@ func setup(m: Node) -> void:
 			precincts[s["precinct"]]["station"] = lot.get_center()
 		elif s["kind"] == "prison":
 			_prison = lot.get_center()
+		elif s["kind"] == "state_security":
+			agency_on = true
+			agency["station"] = lot.get_center()
 		elif s["kind"] == "state_police":
 			state_on = true
 			state = {
@@ -84,6 +87,17 @@ func setup(m: Node) -> void:
 		chief.setup(m, self, precincts.size(), far[homes.randi() % far.size()])
 		add_child(chief)
 		chiefs.append(chief)
+	if agency_on:
+		# The State Security director: office on the City Hall block, a flat
+		# somewhere well away from it.
+		var taken := {}
+		for ch in chiefs:
+			taken[ch.home_business] = true
+		var far: Array = m.businesses.filter(func(b): return not taken.has(b) and b.center().distance_to(agency["station"]) > 700.0)
+		var chief := Chief.new()
+		chief.setup(m, self, agent_index(), far[homes.randi() % far.size()])
+		add_child(chief)
+		chiefs.append(chief)
 
 
 # --- State Police ------------------------------------------------------------------
@@ -107,12 +121,15 @@ func is_state(i: int) -> bool:
 ## The deal of precinct i, or the State Police's for state_index().
 func deal(i: int) -> Dictionary:
 	if i == agent_index():
-		return AGENCY
+		return agency
 	return state if i >= precincts.size() else precincts[i]
 
 
-## State Security agents are cops with this home: nobody can pay them.
-const AGENCY := {"name": "State Security", "chief": "the State Security director", "payroll": -1, "time_left": 0.0,
+## State Security: its agents are cops with home agent_index(), and its
+## director is the chief with that index. Nobody can pay them; the "deal"
+## only keeps the director's name and the wait for a new one.
+var agency_on := false
+var agency := {"name": "State Security", "chief": GameData.SECURITY_DIRECTORS[0], "payroll": -1, "time_left": 0.0,
 	"renew": false, "grudge": -1, "grudge_left": 0.0, "generation": 0, "vacant_left": 0.0, "station": Vector2.ZERO}
 
 
@@ -120,17 +137,46 @@ func agent_index() -> int:
 	return precincts.size() + 1
 
 
+func is_agency(i: int) -> bool:
+	return agency_on and i == precincts.size() + 1
+
+
 func is_agent(c) -> bool:
 	return c.home == precincts.size() + 1
 
 
-## Precincts plus the State Police, if it is on.
-func deal_count() -> int:
-	return precincts.size() + (1 if state_on else 0)
+## Every deal index in use: the precincts, then the State Police and State
+## Security when they are on.
+func deal_indices() -> Array:
+	var out: Array = range(precincts.size())
+	if state_on:
+		out.append(state_index())
+	if agency_on:
+		out.append(agent_index())
+	return out
+
+
+func has_deal(i: int) -> bool:
+	return (i >= 0 and i < precincts.size()) or is_state(i) or is_agency(i)
 
 
 func all_deals() -> Array:
-	return precincts + ([state] if state_on else [])
+	return deal_indices().map(func(i): return deal(i))
+
+
+## The chief of deal i (precinct, State Police or the State Security director).
+func chief_of(i: int):
+	if i >= 0 and i < precincts.size():
+		return chiefs[i]
+	for k in range(precincts.size(), chiefs.size()):
+		if chiefs[k].precinct == i:
+			return chiefs[k]
+	return null
+
+
+## The State Security director, or null when State Security is off.
+func director():
+	return chief_of(agent_index()) if agency_on else null
 
 
 func is_trooper(c) -> bool:
@@ -142,6 +188,8 @@ func is_trooper(c) -> bool:
 func door_of(i: int) -> Vector2:
 	if is_state(i):
 		return state["station"] + Vector2(-STATION_SIZE.x / 2.0 - 14.0, 0)
+	if is_agency(i):
+		return agency["station"] + Vector2(STATION_SIZE.x / 2.0 + 14.0, 0)
 	return deal(i)["station"] + Vector2(0, STATION_SIZE.y / 2.0 + 14.0)
 
 
@@ -152,8 +200,16 @@ func cop_covers(c, u) -> bool:
 	if is_agent(c):
 		return false
 	if is_trooper(c):
-		return state["payroll"] == u.family
+		return state_covers(u.family)
 	return is_covered(u)
+
+
+## True when family f has the State Police chief on its payroll, or the
+## governor (who also keeps the troopers off his friends).
+func state_covers(f: int) -> bool:
+	if f < 0 or not state_on:
+		return false
+	return state["payroll"] == f or (main.city_hall != null and main.city_hall.governor["payroll"] == f)
 
 
 var _prison := Vector2.ZERO
@@ -181,7 +237,7 @@ func shown_payroll(i: int) -> int:
 	var lf: int = main.local_family
 	if main.teams[payer] == main.teams[lf]:
 		return payer
-	var chief = chiefs[i]
+	var chief = chief_of(i)
 	if chief.hp <= 0.0:
 		return GameData.NEUTRAL
 	var sight: float = main.sight_factor()
@@ -262,7 +318,7 @@ func payroll_visible(i: int) -> bool:
 
 ## A gangster of the family close enough to the chief to hand him money.
 func courier(i: int, family: int):
-	var chief = chiefs[i]
+	var chief = chief_of(i)
 	if chief.hp <= 0.0:
 		return null
 	for u in main.get_units(family):
@@ -276,13 +332,16 @@ func on_chief_killed(i: int, killer: int) -> void:
 	var p: Dictionary = deal(i)
 	p["time_left"] = 0.0
 	_set_payroll(i, GameData.NEUTRAL)
-	p["vacant_left"] = GameData.CHIEF_REPLACE_TIME
+	p["vacant_left"] = GameData.SECURITY_VACANT_HOURS * main.seconds_per_hour() if is_agency(i) else GameData.CHIEF_REPLACE_TIME
 	main.on_chief_killed(i, killer)
 
 
 func _set_generation(i: int, g: int) -> void:
 	var p: Dictionary = deal(i)
 	p["generation"] = g
+	if is_agency(i):
+		p["chief"] = GameData.SECURITY_DIRECTORS[g % GameData.SECURITY_DIRECTORS.size()]
+		return
 	p["chief"] = GameData.STATE_CHIEFS[g % GameData.STATE_CHIEFS.size()] if is_state(i) else GameData.CHIEFS[(i + g * 5) % GameData.CHIEFS.size()]
 
 
@@ -333,7 +392,7 @@ func precinct_rect(i: int) -> Rect2:
 ## One line about who the precinct's chief works for, as this screen knows it.
 func status_text(i: int) -> String:
 	var p: Dictionary = deal(i)
-	if chiefs.size() > i and chiefs[i].hp <= 0.0:
+	if chief_of(i) != null and chief_of(i).hp <= 0.0:
 		return "no chief right now"
 	var payer := shown_payroll(i)
 	if payer == main.local_family:
@@ -381,16 +440,18 @@ func bribe_cost(i: int, family: int) -> int:
 
 ## "" if the family can pay this chief now, otherwise why not.
 func bribe_error(i: int, family: int, cash: int) -> String:
-	if i < 0 or i >= deal_count():
+	if not has_deal(i):
 		return "No such precinct"
-	if chiefs[i].hp <= 0.0:
+	if is_agency(i):
+		return "Nobody can bribe State Security"
+	if chief_of(i).hp <= 0.0:
 		return "The %s has no chief until a new one takes office" % deal(i)["name"]
 	if deal(i)["grudge"] == family:
 		return "%s won't take our money after we shot his men" % deal(i)["chief"]
 	if cash < bribe_cost(i, family):
 		return "Not enough money"
 	if courier(i, family) == null:
-		return "Send one of our crew to meet %s first (he's %s)" % [deal(i)["chief"], chiefs[i].activity()]
+		return "Send one of our crew to meet %s first (he's %s)" % [deal(i)["chief"], chief_of(i).activity()]
 	return ""
 
 
@@ -421,7 +482,7 @@ func set_renew(i: int, family: int, on: bool) -> void:
 func _deal_ran_out(i: int) -> void:
 	var p: Dictionary = deal(i)
 	var f: int = p["payroll"]
-	if p["renew"] and chiefs[i].hp > 0.0 and p["grudge"] != f:
+	if p["renew"] and chief_of(i).hp > 0.0 and p["grudge"] != f:
 		var cost := int(bribe_cost(i, f) * GameData.RENEW_PRICE_FACTOR)
 		if main.cash(f) >= cost:
 			main.pay(f, cost)
@@ -458,22 +519,27 @@ func on_cop_attacked(u, i := -1) -> void:
 
 func pack() -> Array:
 	var out := []
-	for p in all_deals():
-		out.append([p["payroll"], p["time_left"], p["grudge"], p["generation"], chiefs[out.size()].hp, p["renew"]])
+	for i in deal_indices():
+		var p := deal(i)
+		out.append([p["payroll"], p["time_left"], p["grudge"], p["generation"], chief_of(i).hp, p["renew"]])
 	return out
 
 
 func unpack(data: Array) -> void:
-	for i in mini(data.size(), deal_count()):
-		deal(i)["time_left"] = data[i][1]
-		deal(i)["grudge"] = data[i][2]
-		deal(i)["renew"] = data[i][5]
-		if data[i][3] != deal(i)["generation"]:
-			_set_generation(i, data[i][3])
-		if data[i][4] < chiefs[i].hp:
-			chiefs[i]._flash = 0.12
-		chiefs[i].hp = data[i][4]
-		_set_payroll(i, data[i][0])
+	var idx := deal_indices()
+	for k in mini(data.size(), idx.size()):
+		var i: int = idx[k]
+		var e: Array = data[k]
+		var chief = chief_of(i)
+		deal(i)["time_left"] = e[1]
+		deal(i)["grudge"] = e[2]
+		deal(i)["renew"] = e[5]
+		if e[3] != deal(i)["generation"]:
+			_set_generation(i, e[3])
+		if e[4] < chief.hp:
+			chief._flash = 0.12
+		chief.hp = e[4]
+		_set_payroll(i, e[0])
 
 
 func cops() -> Array:
@@ -500,8 +566,9 @@ func _physics_process(delta: float) -> void:
 	if not main.is_authority or main.game_over:
 		return
 	_update_raids(delta)
-	for i in deal_count():
+	for i in deal_indices():
 		var p: Dictionary = deal(i)
+		var chief = chief_of(i)
 		if p["payroll"] >= 0:
 			p["time_left"] -= delta / main.seconds_per_hour()
 			if p["time_left"] <= 0.0:
@@ -510,11 +577,11 @@ func _physics_process(delta: float) -> void:
 			p["grudge_left"] -= delta
 			if p["grudge_left"] <= 0.0:
 				p["grudge"] = GameData.NEUTRAL
-		if chiefs[i].hp <= 0.0:
+		if chief.hp <= 0.0:
 			p["vacant_left"] -= delta
 			if p["vacant_left"] <= 0.0:
 				_set_generation(i, p["generation"] + 1)
-				chiefs[i].hp = GameData.CHIEF_HP
+				chief.hp = GameData.CHIEF_HP
 				main.on_new_chief(i)
 	_spawn -= delta
 	_state_spawn -= delta
@@ -552,7 +619,8 @@ func _update_raids(delta: float) -> void:
 		var squad: Array = r["squad"].filter(func(c): return is_instance_valid(c) and c.hp > 0.0)
 		r["squad"] = squad
 		r["age"] += delta
-		var covered: bool = deal(r.get("home", precinct_at(l.center())))["payroll"] == l.owner_family
+		var home: int = r.get("home", precinct_at(l.center()))
+		var covered: bool = state_covers(l.owner_family) if is_state(home) else deal(home)["payroll"] == l.owner_family
 		if squad.is_empty():
 			r["done"] = true
 			main.on_raid_ended(l, "beaten")
@@ -663,7 +731,7 @@ func _run_manhunt() -> void:
 ## precinct borders, and a few troopers for every hunted gangster anywhere,
 ## unless his family pays the State Police chief. Local deals don't count.
 func _run_state_force(force: Array) -> void:
-	var hunted: Array = main.get_units().filter(func(u): return u.is_hunted() and state["payroll"] != u.family)
+	var hunted: Array = main.get_units().filter(func(u): return u.is_hunted() and not state_covers(u.family))
 	for c in force:
 		if c.quarry != null and (not is_instance_valid(c.quarry) or not hunted.has(c.quarry)):
 			c.quarry = null

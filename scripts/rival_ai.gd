@@ -55,6 +55,7 @@ func _physics_process(delta: float) -> void:
 	var hq = main.hqs[family]
 	if hq == null or main.eliminated[family]:
 		return  # a burned HQ can't hire, but the family fights on
+	_held = _state_police_budget()  # kept back from hiring
 	_recruit(hq)
 	_promote()
 	_set_modes()
@@ -68,9 +69,11 @@ func _physics_process(delta: float) -> void:
 	_open_operation()
 	_staff_rackets(hq)
 	_use_bank()
+	_dodge_security()
 	_politics()
 	_buy_out()
 	_hire_guards()
+	_pay_state_police()  # last, so the runner's walk isn't overridden
 
 
 ## Attack modes for our own crew: runners and the wounded keep out of fights,
@@ -157,7 +160,7 @@ func _recruit(hq) -> void:
 		if not early and not _can_afford_wages(GameData.wage_of(c[0], c[2])):
 			continue
 		# Never hire with the money the next payday needs.
-		if main.cash(family) - c[3] < main.wages_of(family) + GameData.wage_of(c[0], c[2]):
+		if main.cash(family) - c[3] < main.wages_of(family) + GameData.wage_of(c[0], c[2]) + _held:
 			continue
 		var score: float = -c[3] if early else float(GameData.skill_total(c[2]) + GameData.UNIT_ORDER.find(c[0]) * 2) * 100.0 / c[3]
 		if want_lookout and c[0] == "lookout":
@@ -455,8 +458,10 @@ func _repair(hq) -> void:
 		main.set_hq_repair(family, true)
 
 
-func _use_bank() -> void:
-	if not main.banks_of(family).is_empty() or main.dirty[family] < GameData.AI_BANK_DIRTY:
+func _use_bank(extra := false) -> void:
+	if main.dirty[family] < GameData.AI_BANK_DIRTY:
+		return
+	if main.banks_of(family).size() >= (GameData.AI_MAX_BANKS if extra else 1):
 		return
 	var hq = main.hqs[family]
 	var best = null
@@ -477,6 +482,54 @@ func _use_bank() -> void:
 	var runner = _nearest(best.door(), runners)
 	if runner != null:
 		runner.command_move(best.door())
+
+
+## State Security: with a case open on us, or the dirty pile getting close
+## to their line, wash more of it: buy another bank manager (up to
+## GameData.AI_MAX_BANKS). Bribes and hiring spend dirty cash first anyway.
+func _dodge_security() -> void:
+	var ss = main.state_security
+	if ss == null:
+		return
+	if ss.files[family] > 0.0 or main.dirty[family] > GameData.SECURITY_DIRTY * GameData.AI_SECURITY_MARGIN:
+		_use_bank(true)
+
+
+## Money kept back from hiring for the State Police chief, 0 if we don't want him.
+var _held := 0
+
+
+## State Police: once we run a racket (or they hunt one of ours), we want
+## their chief. Never outbid an ally, and nothing to do while the governor
+## (or the chief already) is ours.
+func _state_police_budget() -> int:
+	var pol = main.police
+	if not pol.state_on:
+		return 0
+	var payer: int = pol.state["payroll"]
+	if pol.state_covers(family) or (payer >= 0 and not main.is_enemy(family, payer)):
+		return 0
+	var chief = pol.chief_of(pol.state_index())
+	if chief == null or chief.hp <= 0.0 or pol.state["grudge"] == family:
+		return 0
+	if main.operations_of(family) == 0 and not _crew().any(func(u): return u.is_hunted()):
+		return 0
+	return pol.bribe_cost(pol.state_index(), family)
+
+
+## Pay the State Police chief once someone of ours reaches him, and keep him paid.
+func _pay_state_police() -> void:
+	var pol = main.police
+	var cost := _state_police_budget()
+	if cost <= 0:
+		return
+	var i: int = pol.state_index()
+	var spare: int = main.cash(family) - main.wages_of(family)
+	if pol.courier(i, family) == null:
+		_send_runner(pol.chief_of(i).position)  # on his way while the money comes in
+	elif spare >= cost and pol.bribe_error(i, family, spare) == "":
+		main._do_bribe(family, i)
+		pol.set_renew(i, family, true)
 
 
 ## City Hall: with money to spare, pay the mayor of our home ward (to keep

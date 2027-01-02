@@ -39,8 +39,17 @@ func door() -> Vector2:
 	return Vector2(rect.end.x + 14.0, rect.get_center().y)
 
 
+## Whether State Security has a director. Without one it does nothing:
+## no cases move, no agents go out.
+func active() -> bool:
+	var d = main.police.director()
+	return d != null and d.hp > 0.0
+
+
 ## Host side, on the hour.
 func on_hour() -> void:
+	if not active():
+		return
 	for f in main.active_families():
 		if main.eliminated[f]:
 			continue
@@ -119,7 +128,14 @@ func _send_squad(f: int, kind: String, target, spot: Vector2) -> void:
 func _physics_process(delta: float) -> void:
 	if not main.is_authority or main.game_over or missions.is_empty():
 		return
+	if not active():
+		# The director is dead: every squad out there is called back.
+		for m in missions:
+			m["done"] = true
+			main._money_note(m["family"], "With their director dead, the State Security agents turned back.")
 	for m in missions:
+		if m.get("done", false):
+			continue
 		var squad: Array = m["squad"].filter(func(c): return is_instance_valid(c) and c.hp > 0.0)
 		m["squad"] = squad
 		m["age"] += delta
@@ -186,6 +202,8 @@ func _do_job(m: Dictionary) -> void:
 func file_text(f: int) -> String:
 	if f < 0 or f >= files.size() or files[f] <= 0.0:
 		return ""
+	if not active():
+		return "State Security's case on us is on hold: they have no director"
 	var left := ceili((1.0 - files[f]) * GameData.SECURITY_HOURS)
 	if main.dirty[f] > GameData.SECURITY_DIRTY:
 		return "State Security is investigating us: agents may come in about %d hours unless our dirty cash drops under $%s" % [left, GameData.money_text(GameData.SECURITY_DIRTY)]
@@ -233,7 +251,7 @@ func _draw() -> void:
 	var seal := r.get_center() + Vector2(0, -10)
 	draw_circle(seal, 17.0, Color(0.85, 0.72, 0.35))
 	draw_circle(seal, 13.0, Color(0.12, 0.16, 0.3))
-	draw_string(font, seal + Vector2(-13, 5), "SS", HORIZONTAL_ALIGNMENT_CENTER, 26, 13, Color(0.95, 0.85, 0.5))
+	draw_string(font, seal + Vector2(-13, 5), "SE", HORIZONTAL_ALIGNMENT_CENTER, 26, 13, Color(0.95, 0.85, 0.5))
 	# Door on the east side.
 	draw_rect(Rect2(Vector2(r.end.x - 6, r.get_center().y - 10), Vector2(6, 20)), Color(0.6, 0.55, 0.4))
 	draw_string(font, Vector2(r.position.x, r.end.y - 26.0), "STATE", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, Color(0.9, 0.9, 0.95))
